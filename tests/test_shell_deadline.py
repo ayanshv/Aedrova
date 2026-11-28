@@ -1,4 +1,5 @@
 import asyncio
+import sys
 
 import pytest
 
@@ -65,6 +66,7 @@ def test_unrecognized_stalled_shell_cancels_without_waiting_whole_build(tmp_path
     assert stopped == [True]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows builds read the project only")
 def test_agent_can_search_the_web_and_read_the_users_files_but_not_secrets(tmp_path, monkeypatch):
     import json
     from pathlib import Path

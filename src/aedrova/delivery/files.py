@@ -133,7 +133,7 @@ def inventory(root):
 
 def make_review(project):
     project = Path(project).resolve(strict=True)
-    info = json.loads((project.parent / "snapshot-info.json").read_text())
+    info = json.loads((project.parent / "snapshot-info.json").read_text(encoding="utf-8"))
     baseline = project.parent / "baseline"
     if not baseline.is_dir():
         raise ValueError("This build predates review support. Create a new plan and build first.")
@@ -206,7 +206,8 @@ def apply_review(review, *, guard=lambda: None):
                 ],
             },
             indent=2,
-        )
+        ),
+        encoding="utf-8",
     )
     written = []
     try:

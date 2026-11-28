@@ -118,6 +118,7 @@ def test_packaged_runtime_prefers_bundled_codex_and_fails_closed_if_missing(tmp_
 
     monkeypatch.setattr(runtime, "__file__", str(tmp_path / "runtime.py"))
     monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(
         runtime.shutil, "which", lambda _: pytest.fail("No external runtime fallback")
     )

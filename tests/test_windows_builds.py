@@ -1,0 +1,193 @@
+"""Agent builds in the Windows app. The platform is simulated; Codex itself is not run."""
+
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from aedrova.agents import runtime, windows_sandbox
+from aedrova.agents.checkout import git
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+import windows_runtime  # noqa: E402
+
+
+@pytest.fixture
+def windows(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+
+
+def packaged(monkeypatch, tmp_path):
+    agents = tmp_path / "agents"
+    monkeypatch.setattr(runtime, "__file__", str(agents / "runtime.py"))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    for name in windows_runtime.FILES:
+        path = agents / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"synthetic")
+        path.chmod(0o700)
+    return agents
+
+
+def test_packaged_app_finds_the_bundled_windows_runtime(windows, monkeypatch, tmp_path):
+    agents = packaged(monkeypatch, tmp_path)
+
+    assert runtime.executable("codex") == str(agents / "bin/codex.exe")
+
+    (agents / "codex-resources/codex-windows-sandbox-setup.exe").unlink()
+    with pytest.raises(ValueError, match="bundled"):
+        runtime.executable("codex")
+
+
+def test_agent_process_gets_windows_variables_but_no_secrets(windows, monkeypatch):
+    for name in ("USERPROFILE", "TEMP", "APPDATA", "COMSPEC", "PATHEXT"):
+        monkeypatch.setenv(name, "value-" + name)
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic")
+
+    result = runtime.environment()
+
+    assert result["USERPROFILE"] == "value-USERPROFILE"
+    assert {"TEMP", "APPDATA", "COMSPEC", "PATHEXT"} <= set(result)
+    assert "GITHUB_TOKEN" not in result and "ANTHROPIC_API_KEY" not in result
+    assert "/opt/homebrew/bin" not in result["PATH"]
+
+
+def test_windows_build_is_sandboxed_and_limited_to_the_project_copy(
+    windows, monkeypatch, tmp_path
+):
+    packaged(monkeypatch, tmp_path)
+    home = tmp_path / "home"
+    project = home / "builds/one/project"
+    project.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("COMSPEC", "cmd.exe")
+    seen = {}
+    monkeypatch.setattr(
+        "aedrova.agents.codex_approvals.run",
+        lambda runner, folder, prompt, **kw: seen.update(kw) or "done",
+    )
+    runner = runtime.LocalRunner(lambda _: None)
+    runner.permission_mode = "full"  # the other modes start read-only
+
+    assert runner.run("codex", project, "request", plan=False) == "done"
+
+    settings = dict(
+        value.split("=", 1)
+        for flag, value in zip(seen["command"], seen["command"][1:], strict=False)
+        if flag == "-c"
+    )
+    assert settings["windows.sandbox"] == '"elevated"'
+    assert settings["permissions.aedrova.network.enabled"] == "false"
+    files = settings["permissions.aedrova.filesystem"]
+    assert json.dumps(str(project.resolve())) + '="write"' in files
+    assert json.dumps(str(home.resolve())) + "=" not in files  # no grant on the whole profile
+    scratch = windows_sandbox.scratch_folder(project)
+    assert json.dumps(str(scratch)) + '="write"' in files
+    shell = settings["shell_environment_policy.set"]
+    assert "TEMP=" + json.dumps(str(scratch)) in shell and 'COMSPEC="cmd.exe"' in shell
+    assert "USERPROFILE" not in shell
+
+
+def test_sandbox_setup_is_kept_between_runs_and_sign_in_is_not(windows):
+    with runtime.codex_home("unused") as first:
+        home = Path(first)
+        (home / ".sandbox").mkdir()
+        (home / ".sandbox/setup_marker.json").write_text("{}", encoding="utf-8")
+        (home / "cap_sid").write_text("sid", encoding="utf-8")
+        (home / "auth.json").write_text("synthetic", encoding="utf-8")
+        (home / "sessions").mkdir()
+
+    with runtime.codex_home("unused") as second:
+        assert second == first
+        assert sorted(p.name for p in Path(second).iterdir()) == [".sandbox", "cap_sid"]
+
+
+def test_other_platforms_still_use_a_temporary_codex_home(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with runtime.codex_home("aedrova-test-") as home:
+        assert Path(home).is_dir()
+    assert not Path(home).exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "curl.exe https://example.com",
+        "C:\\Windows\\System32\\curl.exe x",
+        'powershell.exe -Command "iwr https://example.com"',
+        'powershell.exe -Command "curl https://example.com"',
+        "Invoke-WebRequest https://example.com",
+        "$r = (irm https://example.com)",
+        "Start-BitsTransfer -Source x",
+    ],
+)
+def test_windows_network_clients_are_rejected_early(windows, command):
+    assert runtime.network_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["python -m pytest", "git diff", "cat curl.txt", "echo 'curling'", "type confirm.txt"],
+)
+def test_ordinary_windows_commands_are_allowed(windows, command):
+    assert not runtime.network_command(command)
+
+
+def test_sandbox_failure_explains_the_windows_approval(windows):
+    runner = runtime.LocalRunner(lambda _: None)
+    runner.managed = SimpleNamespace()
+
+    assert str(runner.failure("windows sandbox setup failed")) == windows_sandbox.SETUP_FAILED
+
+
+def test_missing_git_says_what_to_install(monkeypatch, tmp_path):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError(2, "No such file", "git")
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    with pytest.raises(ValueError, match="Install it from git-scm.com"):
+        git(tmp_path, "status")
+
+
+def test_windows_opens_the_editor_program_directly(windows, monkeypatch, tmp_path):
+    from aedrova.desktop import projects
+
+    program = tmp_path / "local/Programs/Microsoft VS Code/Code.exe"
+    program.parent.mkdir(parents=True)
+    program.write_bytes(b"synthetic")
+    monkeypatch.setenv("PROGRAMFILES", str(tmp_path / "files"))
+    opened = []
+    monkeypatch.setattr(projects.subprocess, "Popen", opened.append)
+    window = SimpleNamespace(
+        settings=SimpleNamespace(value=lambda key, default: "Visual Studio Code")
+    )
+
+    projects.open_editor(window, tmp_path)
+
+    assert opened == [[str(program), str(tmp_path.resolve())]]
+    window.settings.value = lambda key, default: "Cursor"
+    with pytest.raises(ValueError, match="Install Cursor"):
+        projects.open_editor(window, tmp_path)
+
+
+def test_packaging_accepts_only_the_pinned_runtime_files(monkeypatch, tmp_path):
+    for name in windows_runtime.FILES:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+    pinned = {n: hashlib.sha256(n.encode()).hexdigest() for n in windows_runtime.FILES}
+    monkeypatch.setattr(windows_runtime, "FILES", pinned)
+    monkeypatch.setenv("AEDROVA_CODEX_PACKAGE", str(tmp_path))
+
+    assert windows_runtime.locate() == tmp_path
+
+    (tmp_path / "bin/codex.exe").write_bytes(b"something else")
+    with pytest.raises(ValueError, match="not the file from the Codex"):
+        windows_runtime.locate()

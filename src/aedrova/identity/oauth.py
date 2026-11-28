@@ -38,7 +38,9 @@ def apple_login_enabled():
     config = Path(__file__).parents[1] / "desktop/assets/public-config.json"
     if not getattr(sys, "frozen", False) and "AEDROVA_APPLE_LOGIN_ENABLED" in os.environ:
         return os.environ["AEDROVA_APPLE_LOGIN_ENABLED"] == "true"
-    return config.is_file() and json.loads(config.read_text()).get("apple_login_enabled") is True
+    if not config.is_file():
+        return False
+    return json.loads(config.read_text(encoding="utf-8")).get("apple_login_enabled") is True
 
 
 def google_sign_in(service, cancel=None, **options):

@@ -34,6 +34,7 @@ from aedrova.agents.runtime import (
     LocalRunner,
     clarification_question,
     instructions,
+    readable_error,
 )
 from aedrova.desktop.clarification import ClarificationForm
 from aedrova.desktop.controls import (
@@ -138,7 +139,7 @@ class ContextJob(QRunnable):
         except ReadInterrupted:
             result = {"error": "Context collection cancelled."}
         except (PermissionError, ValueError, InterruptedError, TimeoutError) as exc:
-            result = {"error": str(exc)}
+            result = {"error": readable_error(exc, str(exc))}
         except Exception:
             result = {
                 "error": "Could not retrieve workspace context. Check your connection "
@@ -360,7 +361,8 @@ class BuildJob(QRunnable):
                 "project": self.project,
             }
         except (ValueError, TimeoutError, RuntimeError, PermissionError) as exc:
-            outcome = {"ok": False, "text": str(exc), "project": self.project}
+            text = readable_error(exc, str(exc))
+            outcome = {"ok": False, "text": text, "project": self.project}
         except Exception:
             outcome = {
                 "ok": False,
@@ -1640,7 +1642,8 @@ def _start_background_build(window, task, *, teammate=None, bud=None, origin_cha
         and dialog.repository.text() == str(dialog.project)
     ):
         try:
-            info = json.loads((dialog.project.parent / "snapshot-info.json").read_text())
+            snapshot = dialog.project.parent / "snapshot-info.json"
+            info = json.loads(snapshot.read_text(encoding="utf-8"))
             keep_iteration = Path(info["source"]).resolve() == Path(saved["folder"]).resolve()
         except (OSError, ValueError, KeyError):
             pass

@@ -28,7 +28,8 @@ def validate_origin(value):
 
 def application_origin():
     path = Path(__file__).parents[1] / "desktop/assets/public-config.json"
-    bundled = json.loads(path.read_text()).get("managed_origin", "") if path.exists() else ""
+    config = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    bundled = config.get("managed_origin", "")
     value = (
         bundled if getattr(sys, "frozen", False) else os.getenv("AEDROVA_MANAGED_ORIGIN", bundled)
     )
@@ -38,7 +39,7 @@ def application_origin():
 def connector_origin():
     """Independent Bud endpoint; AI and meeting traffic retain their existing origin."""
     path = Path(__file__).parents[1] / "desktop/assets/public-config.json"
-    config = json.loads(path.read_text()) if path.exists() else {}
+    config = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     value = config.get("connector_origin", "")
     if not getattr(sys, "frozen", False):
         value = os.getenv("AEDROVA_CONNECTOR_ORIGIN", value)
@@ -52,7 +53,7 @@ def ai_access_mode():
     Frozen apps ignore environment overrides so gateway failures never fall back.
     """
     path = Path(__file__).parents[1] / "desktop/assets/public-config.json"
-    config = json.loads(path.read_text()) if path.exists() else {}
+    config = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     mode = config.get("ai_access_mode", "included" if application_origin() else "local")
     if not getattr(sys, "frozen", False):
         mode = os.getenv("AEDROVA_AI_ACCESS_MODE", mode)

@@ -72,7 +72,7 @@ def main():
                 "packaged": bool(getattr(sys, "frozen", False)),
                 "platform": sys.platform,
             }
-            args.smoke_report.write_text(json.dumps(report, indent=2) + "\n")
+            args.smoke_report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
             app.exit(0 if saved and report["last_row_visible"] else 1)
 
         QTimer.singleShot(200, finish)

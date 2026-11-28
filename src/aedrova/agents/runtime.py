@@ -12,29 +12,84 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from aedrova.agents import windows_sandbox
+
+# Keeps console windows from flashing up over the desktop app. Zero outside Windows.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+NETWORK_CLIENTS = "curl|wget|ssh|scp|sftp|nc|ncat|netcat|socat|telnet|ftp"
 
 
 class BuildCancelled(Exception):
     pass
 
 
+def readable_error(error, fallback):
+    """The text of an error written for people, otherwise a plain fallback.
+
+    Aedrova raises ValueError, RuntimeError and friends with messages meant for the reply.
+    Python and the operating system raise subclasses of the same types, whose text is
+    internal detail (codec positions, parser offsets, local paths).
+    """
+    if isinstance(error, (UnicodeError, json.JSONDecodeError)) or (
+        isinstance(error, OSError) and error.errno is not None
+    ):
+        return (
+            "Something went wrong inside Aedrova, so this request did not finish. "
+            "Send it again. If it keeps happening, report this error name: "
+            + type(error).__name__
+            + "."
+        )
+    if isinstance(error, (ValueError, RuntimeError, PermissionError, TimeoutError)):
+        return str(error)
+    return fallback
+
+
 def network_command(command):
     """Early rejection for direct network clients; OS isolation remains the boundary."""
+    if re.search(
+        r"(?:^|[;&|(\s])(?:/[\w/.-]+/)?(?:" + NETWORK_CLIENTS + r")(?:\s|$)", command
+    ):
+        return True
+    # Windows spells these with .exe or as PowerShell commands, often inside quotes.
+    windows = (
+        r"(?:" + NETWORK_CLIENTS + r")\.exe|iwr|irm|invoke-webrequest|invoke-restmethod|"
+        r"start-bitstransfer|bitsadmin(?:\.exe)?"
+    )
+    if sys.platform == "win32":
+        windows += "|" + NETWORK_CLIENTS
     return bool(
         re.search(
-            r"(?:^|[;&|(\s])(?:/[\w/.-]+/)?"
-            r"(?:curl|wget|ssh|scp|sftp|nc|ncat|netcat|socat|telnet|ftp)(?:\s|$)",
+            r"(?:^|[;&|({\s\"'\\])(?:" + windows + r")(?=$|[\s\"';|)}])",
             command,
+            re.IGNORECASE,
         )
+    )
+
+
+def bundled_runtime():
+    return Path(__file__).parent / "bin" / ("codex.exe" if sys.platform == "win32" else "codex")
+
+
+def runtime_companions():
+    """Files the Windows runtime needs beside it, laid out as in OpenAI's own package."""
+    root = Path(__file__).parent
+    return (
+        root / "bin" / "codex-code-mode-host.exe",
+        root / "codex-resources" / "codex-command-runner.exe",
+        root / "codex-resources" / "codex-windows-sandbox-setup.exe",
+        root / "codex-path" / "rg.exe",
     )
 
 
 def executable(name):
     if name == "codex" and getattr(sys, "frozen", False):
-        bundled = Path(__file__).parent / "bin" / "codex"
-        if bundled.is_file() and os.access(bundled, os.X_OK):
+        bundled = bundled_runtime()
+        complete = sys.platform != "win32" or all(p.is_file() for p in runtime_companions())
+        if bundled.is_file() and os.access(bundled, os.X_OK) and complete:
             return str(bundled)
         raise ValueError("The bundled coding runtime is missing. Reinstall Aedrova.")
     found = shutil.which(name)
@@ -53,6 +108,7 @@ def executable(name):
 
 def environment(*, anthropic=False):
 
+    windows = sys.platform == "win32"
     allowed = {
         "HOME",
         "USER",
@@ -65,17 +121,29 @@ def environment(*, anthropic=False):
         "SYSTEMROOT",
         "ANTHROPIC_API_KEY",
     }
-    result = {k: v for k, v in os.environ.items() if k in allowed}
+    if windows:
+        allowed |= windows_sandbox.HOST_VARIABLES
+    # Windows variable names are case-insensitive.
+    result = {
+        (k.upper() if windows else k): v
+        for k, v in os.environ.items()
+        if (k.upper() if windows else k) in allowed
+    }
     if not anthropic:
         result.pop("ANTHROPIC_API_KEY", None)
-    result["PATH"] = os.pathsep.join(
-        [
-            str(Path.home() / ".local/bin"),
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            result.get("PATH", "/usr/bin:/bin"),
-        ]
-    )
+    if windows:
+        search = Path(__file__).parent / "codex-path"
+        extra = [str(search)] if search.is_dir() else []
+        result["PATH"] = os.pathsep.join([*extra, result.get("PATH", "")])
+    else:
+        result["PATH"] = os.pathsep.join(
+            [
+                str(Path.home() / ".local/bin"),
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                result.get("PATH", "/usr/bin:/bin"),
+            ]
+        )
     return result
 
 
@@ -142,17 +210,25 @@ def codex_permissions(project, *, plan):
         str(root): "read" if plan else "write",
         str(root.parent / "workspace-context.jsonl"): "read",
     }
+    windows = sys.platform == "win32"
+    if windows:
+        paths[str(windows_sandbox.scratch_folder(root))] = "write"
 
-    for path in ("/opt/homebrew", "/usr/local"):
+    for path in () if windows else ("/opt/homebrew", "/usr/local"):
         if Path(path).is_dir():
             paths[path] = "read"
     runtime = Path(executable("codex")).resolve()
-    for binary in (runtime, runtime.resolve(), runtime.resolve().with_name("codex-code-mode-host")):
+    host = "codex-code-mode-host.exe" if windows else "codex-code-mode-host"
+    companions = runtime_companions() if windows else ()
+    for binary in (runtime, runtime.resolve(), runtime.resolve().with_name(host), *companions):
         if binary.is_file():
             paths[str(binary)] = "read"
             paths[str(binary.parent)] = "read"
     home = Path.home().resolve()
-    if home.is_dir() and home != root:
+    # Windows enforces a denied path by editing file permissions. Granting the whole home
+    # folder would mean rewriting permissions on the person's own files, so Windows builds
+    # read the project copy only.
+    if not windows and home.is_dir() and home != root:
         # The agent may search the user's files. Reading is never writing, and credential
         # stores and browser profiles stay out of reach.
         paths[str(home)] = "read"
@@ -396,6 +472,21 @@ def codex_failure(message):
     )
 
 
+@contextmanager
+def codex_home(prefix):
+    """A private Codex home for one run. Windows keeps its sandbox setup between runs."""
+    if sys.platform != "win32":
+        with TemporaryDirectory(prefix=prefix) as home:
+            os.chmod(home, 0o700)
+            yield home
+        return
+    home = windows_sandbox.state_folder()
+    try:
+        yield str(home)
+    finally:
+        windows_sandbox.discard_run_state(home)
+
+
 def pipe_events(process):
     """Bounded pipe reads; Windows selectors support sockets, not subprocess pipes."""
     if sys.platform != "win32":
@@ -535,9 +626,7 @@ class LocalRunner:
 
     def codex(self, project, prompt, *, plan):
         if self.managed:
-
-
-            with TemporaryDirectory(prefix="aedrova-managed-codex-") as managed_home:
+            with codex_home("aedrova-managed-codex-") as managed_home:
                 return self._codex(project, prompt, plan=plan, managed_home=managed_home)
         return self._codex(project, prompt, plan=plan)
 
@@ -548,6 +637,17 @@ class LocalRunner:
             self.permission_mode = normalize(self.permission_mode)
         if self.managed and self.managed.provider != "codex":
             raise ValueError("Managed provider does not match this build.")
+        windows = sys.platform == "win32"
+        shell_variables = {
+            "PATH": environment()["PATH"]
+            if windows
+            else "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        if windows:
+            shell_variables.update(windows_sandbox.shell_environment(project))
         command = [
             str(Path(executable("codex")).resolve()),
             "exec",
@@ -567,17 +667,7 @@ class LocalRunner:
             "allow_login_shell=false",
             "-c",
             "shell_environment_policy.set={"
-            + ",".join(
-                key + "=" + json.dumps(value)
-                for key, value in {
-                    "PATH": environment()["PATH"]
-                    if sys.platform == "win32"
-                    else "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
-                    "GIT_CONFIG_GLOBAL": os.devnull,
-                    "GIT_CONFIG_SYSTEM": os.devnull,
-                    "GIT_CONFIG_NOSYSTEM": "1",
-                }.items()
-            )
+            + ",".join(key + "=" + json.dumps(value) for key, value in shell_variables.items())
             + "}",
             "-C",
             str(project),
@@ -589,6 +679,8 @@ class LocalRunner:
         for feature in ("hooks", "plugins", "multi_agent", "multi_agent_v2", "apps", "browser_use"):
             command[2:2] = ["-c", "features." + feature + "=false"]
         command[2:2] = ["-c", 'web_search="live"']
+        if windows:
+            command[2:2] = windows_sandbox.SANDBOX_ARGUMENTS
         if self.browser:
             command[2:2] = codex_browser(self.browser)
         provider_env = environment()
@@ -629,6 +721,7 @@ class LocalRunner:
             stderr=subprocess.PIPE,
             env=provider_env,
             start_new_session=True,
+            creationflags=NO_WINDOW,
             **(
                 {"pass_fds": (self.lease_fd,)}
                 if self.lease_fd is not None and sys.platform != "win32"
@@ -735,6 +828,8 @@ class LocalRunner:
             self.job = None
 
     def failure(self, message):
+        if sys.platform == "win32" and "sandbox" in str(message).lower():
+            return RuntimeError(windows_sandbox.SETUP_FAILED)
         if self.managed:
             return RuntimeError(
                 "The included AI run did not complete. Check your workspace plan, remaining "

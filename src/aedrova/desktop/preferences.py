@@ -1,5 +1,6 @@
 """Working account and desktop preferences; no placeholder account actions."""
 
+import sys
 from urllib.parse import quote
 
 from PySide6.QtCore import QUrl
@@ -250,7 +251,12 @@ class SettingsDialog(AppDialog):
             )
             self.editor = ChoiceBox()
             self.editor.setAccessibleName("Preferred editor")
-            for name in ("Visual Studio Code", "Cursor", "Xcode", "Finder"):
+            editors = (
+                ("Visual Studio Code", "Cursor", "File Explorer")
+                if sys.platform == "win32"
+                else ("Visual Studio Code", "Cursor", "Xcode", "Finder")
+            )
+            for name in editors:
                 self.editor.addItem(name)
             self.editor.setCurrentText(window.settings.value("editor", "Visual Studio Code"))
             self.editor.currentTextChanged.connect(

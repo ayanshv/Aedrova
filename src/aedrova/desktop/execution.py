@@ -440,7 +440,7 @@ class RunHistory(AppDialog):
         studio.context = SimpleNamespace(channel_ids=channels)
         try:
             studio.command_results = json.loads(
-                (studio.project.parent / "observed-checks.json").read_text()
+                (studio.project.parent / "observed-checks.json").read_text(encoding="utf-8")
             )
         except (OSError, ValueError):
             studio.command_results = []

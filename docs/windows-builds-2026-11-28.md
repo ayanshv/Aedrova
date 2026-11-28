@@ -1,0 +1,50 @@
+# Agent builds on Windows
+
+Status on 2026-11-28: implemented and tested on a Mac with the platform simulated. No Windows
+build has been made or run. Do not tell testers that Windows can build or edit projects until
+the checks below pass.
+
+## What changed
+
+- The Windows build includes the official Codex 0.155.1 runtime. The packaging script checks
+  every file against a pinned SHA-256 value and refuses anything else.
+- Builds run in Codex's elevated Windows sandbox. The first build asks for administrator
+  approval. Computers where that cannot be approved cannot run builds.
+- On Windows the agent reads the project copy only. On a Mac it can also read most of the home
+  folder. Windows would need permissions rewritten on the person's own files to do that safely.
+- The sandbox setup is kept in `%LOCALAPPDATA%\Aedrova\codex-runtime`. Everything else there is
+  deleted after each run.
+- Git for Windows is required and is not bundled.
+- Computer use (screen, mouse and keyboard control) is not part of Aedrova on any platform.
+
+## Build it
+
+On a Windows computer with Node and Python 3.12:
+
+1. `npm install --global @openai/codex@0.155.1`
+2. Set `AEDROVA_SUPABASE_URL`, `AEDROVA_SUPABASE_PUBLISHABLE_KEY`, `AEDROVA_MANAGED_ORIGIN` and
+   `AEDROVA_CONNECTOR_ORIGIN`.
+3. `uv run python scripts/package_windows_preview.py`
+
+The script stops if the bundled runtime does not report the right version, or if the browser
+tool server in `Aedrova.exe` does not answer. The folder is roughly 400 MB larger than before.
+
+## Check on Windows
+
+Use a test project in a Git repository.
+
+1. Ask for a rundown of the connected project.
+2. Ask for a small edit. Approve the administrator prompt. Review and apply the result.
+3. Send a second request. The administrator prompt must not appear again.
+4. Ask the agent to run the project's tests.
+5. Ask it to read a file on the Desktop that is outside the project. It must fail.
+6. Ask it to fetch a web page with a shell command. It must fail.
+7. Press Stop during a long command and check Task Manager for leftover processes.
+8. Ask the agent to open a page in the Aedrova browser.
+9. Open the project in VS Code from Aedrova.
+
+Step 2 is the main risk. If the sandbox refuses Aedrova's permission rules, builds stop with an
+error; they never run unsandboxed.
+
+Also unverified: tools installed under the user profile (for example a per-user Python or Node)
+may not be readable inside the sandbox, and very deep project paths may exceed Windows limits.

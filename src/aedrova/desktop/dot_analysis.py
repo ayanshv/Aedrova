@@ -19,7 +19,7 @@ from PySide6.QtCore import (
 from aedrova.agents.context import WorkspaceContext, authorize, gather
 from aedrova.agents.managed import ManagedClient, application_ai_origin
 from aedrova.agents.replies import needs_sources, small_talk, workspace_recap
-from aedrova.agents.runtime import RESPONSE_STYLE, LocalRunner
+from aedrova.agents.runtime import RESPONSE_STYLE, LocalRunner, readable_error
 from aedrova.desktop.builds import Signals
 from aedrova.dots.client import client, recheck, retrieve
 
@@ -204,7 +204,10 @@ class QueryJob(QRunnable):
                 evidence.touch(mode=0o600)
                 from aedrova.agents.retrieval import retrieval_record, validate_citations
 
-                evidence.write_text(retrieval_record(context, self.task) + "\n" + context.text)
+                evidence.write_text(
+                    retrieval_record(context, self.task) + "\n" + context.text,
+                    encoding="utf-8",
+                )
                 identity = (
                     "You are Aedrova, the workspace assistant. Introduce yourself only when asked. "
                     "Prefer short sentences and commas to em dashes in your own prose. "
@@ -371,10 +374,8 @@ class QueryJob(QRunnable):
             text = (
                 "Reply stopped."
                 if isinstance(error, BuildCancelled)
-                else (
-                    str(error)
-                    if isinstance(error, (ValueError, RuntimeError, PermissionError))
-                    else "The agent could not answer. Check provider access and retry."
+                else readable_error(
+                    error, "The agent could not answer. Check provider access and retry."
                 )
             )
             outcome = {"text": text, "error": True}

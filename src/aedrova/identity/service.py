@@ -65,7 +65,7 @@ class Connection:
         path = Path(__file__).parents[1] / "desktop" / "assets" / "public-config.json"
         if not path.exists():
             return None
-        config = json.loads(path.read_text())
+        config = json.loads(path.read_text(encoding="utf-8"))
         return cls(config["supabase_url"], config["supabase_publishable_key"])
 
     @classmethod
@@ -82,7 +82,7 @@ class IdentityService:
         self._read_state = local()
         if meeting_context_enabled is None:
             path = Path(__file__).parents[1] / "desktop/assets/public-config.json"
-            configuration = json.loads(path.read_text()) if path.exists() else {}
+            configuration = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
             meeting_context_enabled = configuration.get("meeting_context_enabled", False)
 
             if (

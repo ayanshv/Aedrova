@@ -13,8 +13,7 @@ from aedrova.security.credentials import credential_rules
 def git(root, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-    result = subprocess.run(
-        [
+    command = [
             "git",
             "-c",
             "core.hooksPath=/dev/null",
@@ -23,12 +22,23 @@ def git(root, *args):
             "-C",
             str(root),
             *args,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        env=env,
-    )
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except FileNotFoundError as exc:
+        raise ValueError(
+            "Aedrova needs Git to work on a project. Install it from git-scm.com, "
+            "then reopen Aedrova and send the request again."
+        ) from exc
     if result.returncode:
         raise ValueError(
             "Git operation failed. Select a local repository with a committed history."
@@ -161,7 +171,7 @@ def prepare(repository, builds):
                 "This older build has no review baseline. "
                 "Select the original project and create a new plan."
             )
-        original = json.loads(inherited.read_text())["source"]
+        original = json.loads(inherited.read_text(encoding="utf-8"))["source"]
         shutil.copytree(root.parent / "baseline", destination / "baseline")
     else:
         original = str(root)
@@ -192,7 +202,8 @@ def prepare(repository, builds):
                 "The original folder is unchanged.",
             },
             indent=2,
-        )
+        ),
+        encoding="utf-8",
     )
     return project
 
@@ -204,7 +215,7 @@ def changes(project):
 def original_folder(project):
     """The folder the person chose, recorded when the safe copy was made."""
     try:
-        info = json.loads((Path(project).parent / "snapshot-info.json").read_text())
+        info = json.loads((Path(project).parent / "snapshot-info.json").read_text(encoding="utf-8"))
         return Path(info["source"])
     except (OSError, ValueError, KeyError, TypeError):
         return None

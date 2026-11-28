@@ -1,8 +1,10 @@
 """Per-account, per-workspace project bindings kept locally on this Mac."""
 
 import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QUrl, Signal, Slot
@@ -15,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from aedrova.agents.runtime import readable_error
 from aedrova.delivery.github import GitHub, repository_name
 from aedrova.desktop.controls import AppDialog, CodingProviderChoice, choose_project
 from aedrova.desktop.dialogs import button, icon_button, label
@@ -144,10 +147,26 @@ def use_named_project(window, name, where="documents", home=None):
     return folder
 
 
+def windows_editor(name):
+    """The editor's program file. Its `code` command is a script, which is not run directly."""
+    folder, program = {
+        "Visual Studio Code": ("Microsoft VS Code", "Code.exe"),
+        "Cursor": ("cursor", "Cursor.exe"),
+    }[name]
+    roots = [os.getenv("LOCALAPPDATA", ""), os.getenv("PROGRAMFILES", "")]
+    if roots[0]:
+        roots[0] = str(Path(roots[0]) / "Programs")
+    for root in filter(None, roots):
+        candidate = Path(root) / folder / program
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 def open_editor(window, project):
     project = Path(project).resolve(strict=True)
     editor = window.settings.value("editor", "Visual Studio Code")
-    if editor == "Finder":
+    if editor in {"Finder", "File Explorer"}:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(project)))
         return
     apps = {
@@ -157,6 +176,12 @@ def open_editor(window, project):
     }
     if editor not in apps:
         raise ValueError("Choose an installed editor in Settings.")
+    if sys.platform == "win32":
+        program = windows_editor(editor) if editor != "Xcode" else None
+        if not program:
+            raise ValueError(f"Install {editor}, or choose another editor in Settings.")
+        subprocess.Popen([program, str(project)])
+        return
     try:
         result = subprocess.run(
             ["/usr/bin/open", "-b", apps[editor], str(project)], capture_output=True, timeout=10
@@ -181,7 +206,7 @@ class Job(QRunnable):
         try:
             result = {"value": self.operation()}
         except (ValueError, PermissionError) as exc:
-            result = {"error": str(exc)}
+            result = {"error": readable_error(exc, str(exc))}
         except Exception:
             result = {
                 "error": "The action did not finish. Check the connection and current "

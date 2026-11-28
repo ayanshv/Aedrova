@@ -10,6 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+import windows_runtime  # noqa: E402
+
 from aedrova.agents.managed import application_origin, connector_origin  # noqa: E402
 from aedrova.identity.service import Connection  # noqa: E402
 
@@ -26,6 +28,7 @@ def main():
         check=True,
         cwd=ROOT,
     )
+    runtime = windows_runtime.locate()
     command = [
         sys.executable,
         "-m",
@@ -51,6 +54,7 @@ def main():
         f"{source / 'desktop/assets'}{os.pathsep}aedrova/desktop/assets",
         "--add-data",
         f"{source / 'localization/models.json'}{os.pathsep}aedrova/localization",
+        *windows_runtime.data_arguments(runtime),
     ]
     # The beta build talks to the staging service; its public settings come from the environment.
     connection = Connection.from_environment()
@@ -99,6 +103,7 @@ def main():
     smoke = json.loads(report.read_text(encoding="utf-8"))
     if not smoke["packaged"] or not smoke["screenshot_saved"]:
         raise RuntimeError("The frozen Windows preview did not pass the startup smoke check.")
+    windows_runtime.check_build(output / "Aedrova")
     with exe.open("rb") as artifact:
         digest = hashlib.file_digest(artifact, "sha256").hexdigest()
     (output / "manifest.json").write_text(
@@ -107,6 +112,7 @@ def main():
                 "executable_sha256": digest,
                 "scope": "unsigned internal preview",
                 "public_release": False,
+                "codex_version": windows_runtime.CODEX_VERSION,
                 "smoke": smoke,
             },
             indent=2,

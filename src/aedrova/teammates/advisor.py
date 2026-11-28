@@ -74,5 +74,7 @@ def advise(role, provider, runner=None):
 
         git(Path(root), "init")
 
-        (Path(root) / "README.md").write_text("Role suggestion only. No user project.\n")
+        (Path(root) / "README.md").write_text(
+            "Role suggestion only. No user project.\n", encoding="utf-8"
+        )
         return parse_advice(runner.run(provider, Path(root), prompt, plan=True))

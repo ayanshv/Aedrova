@@ -75,6 +75,7 @@ class GitHub:
             input=json.dumps(payload) if payload is not None else None,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=90,
             env=env,
             cwd=Path.home(),

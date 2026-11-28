@@ -7,21 +7,25 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from aedrova.agents.permissions import normalize
 
 
 def run(runner, project, prompt, *, plan, command, env):
-    from aedrova.agents.runtime import BuildCancelled, pipe_events, stop_process
+    from aedrova.agents.runtime import (
+        NO_WINDOW,
+        BuildCancelled,
+        codex_home,
+        pipe_events,
+        stop_process,
+    )
 
     configs = []
     for index, arg in enumerate(command[:-1]):
         if arg == "-c" and not command[index + 1].startswith("approval_policy="):
             configs.extend(["-c", command[index + 1]])
     selected = normalize(runner.permission_mode)
-    with TemporaryDirectory(prefix="aedrova-approval-runtime-") as home:
-        os.chmod(home, 0o700)
+    with codex_home("aedrova-approval-runtime-") as home:
         if not runner.managed:
 
             source = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "auth.json"
@@ -37,6 +41,7 @@ def run(runner, project, prompt, *, plan, command, env):
             stderr=subprocess.PIPE,
             env=clean,
             start_new_session=True,
+            creationflags=NO_WINDOW,
             **(
                 {"pass_fds": (runner.lease_fd,)}
                 if runner.lease_fd is not None and sys.platform != "win32"
