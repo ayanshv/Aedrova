@@ -2,7 +2,6 @@
 
 from PySide6.QtCore import (
     Property,
-    QEasingCurve,
     QEvent,
     QObject,
     QPoint,
@@ -28,7 +27,9 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QWidget,
 )
+from shiboken6 import isValid
 
+from aedrova.desktop import motion
 from aedrova.desktop.theme import LIGHT
 
 
@@ -135,47 +136,71 @@ class SpringMotion(QObject):
     def __init__(self, widget):
         super().__init__(widget)
         self.widget = widget
-        self.effect = ScaleEffect(widget)
-        widget.setGraphicsEffect(self.effect)
-        self.animation = QPropertyAnimation(self.effect, b"scale", self)
+        self._effect = None  # attached on the first press, so buttons at rest cost nothing
+        self.animation = QPropertyAnimation(self)
+        self.animation.setPropertyName(b"scale")
+        self.animation.finished.connect(self.rest)
         self.enabled = True
+        self.by_mouse = False
         widget.installEventFilter(self)
         widget.pressed.connect(self.press)
-        widget.released.connect(lambda: self.animate(1.0, True))
+        widget.released.connect(lambda: self.animate(1.0))
+
+    @property
+    def effect(self):
+        # A fade replaces a widget's effect, which destroys ours: make a new one then.
+        if self._effect is None or not isValid(self._effect):
+            self._effect = ScaleEffect(self.widget)
+            self._effect.setEnabled(False)
+        return self._effect
 
     def press(self):
-        self.animate(0.98 if self.widget.property("onboardingAction") else 0.99)
+        # Keyboard activation is used all day and should feel instant, so it never moves.
+        if self.by_mouse:
+            self.animate(motion.PRESSED_SCALE, motion.PRESS)
 
-    def animate(self, target, spring=False):
+    def animate(self, target, duration=None):
         self.animation.stop()
-        if not self.enabled:
+        if not self.enabled or (target == self.effect.get_scale() == 1.0):
             self.effect.set_scale(1.0)
+            self.effect.setEnabled(False)
             return
-        if self.widget.property("onboardingAction"):
-            self.animation.setDuration(145 if spring else 55)
-        else:
-            self.animation.setDuration(120 if spring else 90)
+        effect = self.effect
+        current = self.widget.graphicsEffect()
+        if current is not effect:
+            if current is not None:  # a fade is using it: leave that alone
+                return
+            self.widget.setGraphicsEffect(effect)
+        effect.setEnabled(True)
+        self.animation.setTargetObject(effect)
+        self.animation.setDuration(duration or motion.RELEASE)
         self.animation.setStartValue(self.effect.get_scale())
         self.animation.setEndValue(target)
-        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation.setEasingCurve(motion.ease_out())
         self.animation.start()
+
+    def rest(self):
+        if self.effect.get_scale() == 1.0:
+            self.effect.setEnabled(False)
 
     def set_enabled(self, enabled):
         self.enabled = enabled
         if not enabled:
             self.animation.stop()
             self.effect.set_scale(1.0)
+            self.effect.setEnabled(False)
 
     def eventFilter(self, watched, event):  # noqa: N802
-        if (
-            event.type() == QEvent.Type.Enter
-            and self.widget.isEnabled()
-            and not self.widget.isDown()
-        ):
+        kind = event.type()
+        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            self.by_mouse = True
+        elif kind == QEvent.Type.KeyPress:
+            self.by_mouse = False
+        elif kind == QEvent.Type.MouseButtonRelease:
+            self.animate(1.0)  # also when the pointer let go outside the button
+        elif kind == QEvent.Type.Leave and not self.widget.isDown():
             self.animate(1.0)
-        elif event.type() == QEvent.Type.Leave and not self.widget.isDown():
-            self.animate(1.0)
-        elif event.type() == QEvent.Type.EnabledChange and not self.widget.isEnabled():
+        elif kind == QEvent.Type.EnabledChange and not self.widget.isEnabled():
             self.animate(1.0)
         return False
 

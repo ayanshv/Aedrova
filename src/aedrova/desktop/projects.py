@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from aedrova.agents.runtime import readable_error
 from aedrova.delivery.github import GitHub, repository_name
 from aedrova.desktop.controls import AppDialog, CodingProviderChoice, choose_project
-from aedrova.desktop.dialogs import button, icon_button, label
+from aedrova.desktop.dialogs import button, label
 
 
 def binding_key(user, workspace):
@@ -251,10 +251,10 @@ class ProjectDialog(AppDialog):
         row = QHBoxLayout()
         row.setSpacing(12)
         row.addWidget(self.folder, 1)
-        choose = icon_button("folder", "Choose project folder")
+        choose = button("Choose folder", "Choose project folder", "outline")
+        choose.setMinimumHeight(44)
         choose.clicked.connect(self.choose)
         row.addWidget(choose)
-        row.addSpacing(56)
         layout.addLayout(row)
         layout.addWidget(label("GitHub repository · optional", "title"))
         self.repository = QLineEdit(data.get("repository", ""))
@@ -265,13 +265,17 @@ class ProjectDialog(AppDialog):
         repo_row = QHBoxLayout()
         repo_row.setSpacing(12)
         repo_row.addWidget(self.repository, 1)
-        self.check = icon_button("check", "Check GitHub connection")
-        self.check.clicked.connect(self.check_github)
-        repo_row.addWidget(self.check)
-        setup = icon_button("link", "Set up GitHub · install or sign in")
-        setup.clicked.connect(self.github_setup)
-        repo_row.addWidget(setup)
         layout.addLayout(repo_row)
+        github = QHBoxLayout()
+        github.setSpacing(8)
+        self.check = button("Check connection", "Check GitHub connection", "outline")
+        self.check.clicked.connect(self.check_github)
+        github.addWidget(self.check)
+        setup = button("Set up GitHub", "Set up GitHub · install or sign in", "outline")
+        setup.clicked.connect(self.github_setup)
+        github.addWidget(setup)
+        github.addStretch()
+        layout.addLayout(github)
         layout.addWidget(
             label(
                 "GitHub uses your existing GitHub CLI login. Aedrova never asks for a "
@@ -322,7 +326,7 @@ class ProjectDialog(AppDialog):
         actions = QHBoxLayout(footer)
         actions.setContentsMargins(24, 16, 24, 20)
         actions.setSpacing(12)
-        disconnect = icon_button("logout", "Disconnect project")
+        disconnect = button("Disconnect project", role="outline")
         disconnect.clicked.connect(self.disconnect)
         save = button("Save connection", role="primary")
         save.clicked.connect(self.save)

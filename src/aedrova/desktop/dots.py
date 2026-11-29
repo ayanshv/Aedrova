@@ -591,7 +591,7 @@ class DotDialog(AppDialog):
             tile.setStyleSheet(
                 "QPushButton {background:"
                 + display_color
-                + ";border-radius:14px;border:"
+                + ";border-radius:12px;border:"
                 + (
                     "3px solid " + self.palette().windowText().color().name()
                     if selected

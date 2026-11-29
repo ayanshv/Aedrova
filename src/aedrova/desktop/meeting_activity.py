@@ -103,7 +103,7 @@ class MeetingAction(QFrame):
         if announcement:
             self.setStyleSheet(
                 f"QFrame#MeetingAnnouncement {{ background: {theme.surface}; "
-                f"border: 1px solid {theme.border}; border-radius: 20px; }}"
+                f"border: 1px solid {theme.border}; border-radius: 16px; }}"
             )
             copy = QVBoxLayout()
             copy.setSpacing(4)

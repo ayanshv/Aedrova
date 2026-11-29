@@ -82,7 +82,7 @@ class WorkspaceSettingsView(QWidget):
         control.setMinimumHeight(40)
         control.setCheckable(True)
         control.setStyleSheet(
-            "QPushButton {text-align:left;padding:8px 10px;border:none;border-radius:9px;"
+            "QPushButton {text-align:left;padding:8px 10px;border:none;border-radius:8px;"
             "background:transparent;font-size:12px;}"
             "QPushButton:checked {background:palette(highlight);color:palette(highlighted-text);}"
         )

@@ -5,8 +5,7 @@ from PySide6.QtWidgets import QBoxLayout, QLayout, QSizePolicy, QVBoxLayout, QWi
 
 SPACE = (4, 8, 12, 16, 24, 32, 48)
 TYPE = {"display": 30, "heading": 24, "title": 18, "body": 14, "muted": 12, "section": 11}
-RADIUS = {"control": 7, "panel": 10, "menu": 16}
-MOTION = {"press": 90, "hover": 120, "transition": 180}
+RADIUS = {"control": 8, "panel": 12, "menu": 16}  # motion timings live in motion.py
 
 
 class FlowActions(QLayout):

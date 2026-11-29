@@ -10,7 +10,19 @@ from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect
 FAST = 120  # hover, press, small state changes
 BASE = 180  # things appearing: cards, popovers, pages
 SLOW = 260  # larger moves: panels sliding, summaries expanding
+PRESS = 120  # a button giving way under the pointer
+RELEASE = 160  # and coming back
+PRESSED_SCALE = 0.97
 EASE = QEasingCurve.Type.OutCubic
+
+
+def ease_out():
+    """A strong ease-out: it answers at once and settles softly."""
+    from PySide6.QtCore import QPointF
+
+    curve = QEasingCurve(QEasingCurve.Type.BezierSpline)
+    curve.addCubicBezierSegment(QPointF(0.23, 1.0), QPointF(0.32, 1.0), QPointF(1.0, 1.0))
+    return curve
 
 
 def reduced():

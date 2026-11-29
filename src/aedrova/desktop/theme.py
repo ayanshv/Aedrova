@@ -225,7 +225,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QWidget {{ color: {t.text}; font-size: 14px; }}
     QFrame#Topbar {{ border-bottom: 1px solid {t.border}; }}
     QFrame#GettingStarted {{ background: {t.surface}; border: 1px solid {t.border};
-        border-radius: 14px; }}
+        border-radius: 12px; }}
     QFrame#ChannelHeader {{ border-bottom: 1px solid {t.border}; }}
     QWidget#SettingsSection {{ border-bottom: 1px solid {t.border}; }}
     QLabel#AgentIdentity {{ color: {t.accent_text}; background: {t.accent_bg};
@@ -280,7 +280,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         border-radius: 8px; }}
     QCheckBox {{ spacing: 9px; padding: 4px 0; }}
     QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {t.muted};
-        border-radius: 7px; background: {t.surface}; }}
+        border-radius: 8px; background: {t.surface}; }}
     QCheckBox::indicator:checked {{ image: url("{checkbox}"); border: none;
         background: transparent; }}
     QProgressBar {{ border: none; border-radius: 3px; background: {t.surface};
@@ -330,7 +330,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QSlider::groove:horizontal {{ height: 6px; background: {t.border}; border-radius: 3px; }}
     QSlider::sub-page:horizontal {{ background: {t.accent}; border-radius: 3px; }}
     QSlider::handle:horizontal {{ background: {t.bg}; border: 2px solid {t.accent}; width: 16px;
-        margin: -6px 0; border-radius: 9px; }}
+        margin: -6px 0; border-radius: 8px; }}
     QSlider::handle:horizontal:hover {{ background: {t.accent_bg}; }}
     QSlider::handle:horizontal:focus {{ border: 3px solid {ring}; }}
     QSlider::handle:horizontal:disabled {{ border-color: {t.muted}; }}
@@ -364,7 +364,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QPushButton#TourSkip:hover, QPushButton#TourBack:hover {{ color: {t.text}; }}
     QPushButton#TourBack:disabled {{ color: transparent; }}
     QPushButton#TourNext {{ background: {t.accent}; color: {t.primary_text}; border: none;
-        border-radius: 10px; padding: 8px 18px; font-weight: 600; }}
+        border-radius: 8px; padding: 8px 18px; font-weight: 600; }}
     QPushButton#TourNext:hover {{ background: {t.accent_text}; }}
     QWidget#BrowserPanel {{ background: {t.bg}; border-left: 1px solid {t.border}; }}
     QFrame#BrowserToolbar {{ background: transparent; border-bottom: 1px solid {t.border}; }}
@@ -473,7 +473,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QListWidget#EmojiGrid::item:selected {{ background: {t.accent_bg}; }}
     QFrame#ReactionBar {{ background: {t.bg}; border: 1px solid {t.border};
         border-radius: 8px; }}
-    QFrame#ReactionBar QPushButton {{ border: none; border-radius: 9px;
+    QFrame#ReactionBar QPushButton {{ border: none; border-radius: 8px;
         background: transparent; padding: 0; margin: 0;
         text-align: center; font-size: 16px; }}
     QFrame#ReactionBar QPushButton:checked {{ background: {t.accent_bg}; }}
@@ -527,7 +527,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         padding: 4px; font-size: 12px; }}
     QAbstractButton {{ outline: none; }}
     QToolTip {{ background: {t.surface}; color: {t.text}; border: 1px solid {t.border};
-        border-radius: 10px; padding: 5px 9px; font-size: 12px; }}
+        border-radius: 8px; padding: 5px 9px; font-size: 12px; }}
     QListWidget#DotList {{ border: none; border-radius: 12px;
         background: {t.surface}; padding: 5px; }}
     QListWidget#DotList::item {{ padding: 8px 10px; border: none; border-radius: 8px; }}

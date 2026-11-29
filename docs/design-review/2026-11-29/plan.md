@@ -117,3 +117,12 @@ Team review: open the `before/` and `after/` pairs. To undo one screen, revert i
 ## Not in scope
 
 Backend, agent behaviour, billing, permissions, mobile apps and the website.
+
+## Progress
+
+**Row 1, done:** corner radii now come from three values and motion timings from `motion.py`;
+a mouse press shrinks a button to 0.97 and keyboard presses stay still; the effect is attached
+only while needed (a fade-in used to remove press feedback); Project settings actions are named
+in words. Type sizes (finding 12) will be settled screen by screen in later rows.
+Screens: compare `before/15-project-settings.png` with `after/15-project-settings.png`.
+Undo: revert the commit named "Design row 1".

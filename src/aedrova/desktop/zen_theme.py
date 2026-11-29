@@ -69,7 +69,7 @@ def onboarding_styles(theme):
         QDialog#EmbeddedProfile {{background:transparent;}}
         QScrollArea#ZenSettings {{background:transparent;border:0;}}
         QWidget#ZenSettingsBody {{background:{theme.bg};border:0;}}
-        QPushButton {{border-radius:10px;padding:8px 16px;}}
+        QPushButton {{border-radius:8px;padding:8px 16px;}}
         QPushButton#OnboardingBack {{background:transparent;border:0;color:{theme.muted};
             padding:8px 0;}}
         QPushButton#OnboardingBack:hover {{color:{theme.text};}}
@@ -80,13 +80,13 @@ def onboarding_styles(theme):
         QLabel#StepBadge {{background:{theme.accent};color:{theme.primary_text};
             border-radius:12px;font-weight:600;font-size:12px;}}
         QFrame#StepNote {{background:{note_fill};
-            border:1px solid {theme.border};border-radius:10px;}}
+            border:1px solid {theme.border};border-radius:8px;}}
         QFrame#SlackDrop {{background:{
             "rgba(255,255,255,0.7)" if theme.name == "light" else theme.surface
         };
             border:1px dashed {theme.border};border-radius:12px;}}
         QListWidget {{background:transparent;border:1px solid {theme.border};
-            border-radius:10px;padding:4px;}}
+            border-radius:8px;padding:4px;}}
         QListWidget::item {{padding:4px 6px;}}
         QProgressBar {{background:{theme.border};border:0;border-radius:2px;}}
         QProgressBar::chunk {{background:{theme.accent};border-radius:2px;}}
@@ -96,7 +96,7 @@ def onboarding_styles(theme):
         QFrame#PermissionRow[asking="true"] {{border:1px solid {theme.accent};}}
         QScrollArea#ZenSettings > QWidget > QWidget {{background:transparent;}}
         QPushButton#OnboardingContinue {{background:{theme.accent};color:{theme.primary_text};
-            border-radius:10px;text-align:center;font-weight:600;padding:8px 18px;}}
+            border-radius:8px;text-align:center;font-weight:600;padding:8px 18px;}}
         QPushButton#OnboardingContinue:focus {{border:2px solid rgba(255,255,255,0.75);}}
         QLabel#ZenHeading {{font-size:30px;font-weight:600;}}
         QLabel#ZenOpening {{color:{theme.text};font-size:42px;font-weight:600;}}

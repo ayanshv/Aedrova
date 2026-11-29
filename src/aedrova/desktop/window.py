@@ -2029,7 +2029,7 @@ class AedrovaWindow(QMainWindow):
         self.profile_button.setText(
             initials + (" " + profile["status_emoji"] if profile.get("status_emoji") else "")
         )
-        self.profile_button.setStyleSheet("border-radius: 10px;")
+        self.profile_button.setStyleSheet("border-radius: 8px;")
         self.profile_button.setIcon(QIcon())
         path = profile.get("avatar_path")
         collaboration = getattr(self, "collaboration", None)

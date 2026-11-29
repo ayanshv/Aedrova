@@ -24,7 +24,7 @@ def companion_section():
         mark = QLabel()
         mark.setFixedSize(24, 24)
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setStyleSheet("background: white; border-radius: 6px;")
+        mark.setStyleSheet("background: white; border-radius: 8px;")
         mark.setPixmap(QIcon(str(ASSETS / asset)).pixmap(16, 16))
         stores.addWidget(mark)
         stores.addWidget(label(title, "muted"))
