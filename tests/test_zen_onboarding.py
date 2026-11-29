@@ -505,13 +505,13 @@ def test_windows_arrive_instead_of_popping_in(fresh_window, qtbot, monkeypatch):
     assert calls and calls[0][0] is flow and calls[0][1] == (700,)
 
 
-def test_appear_window_runs_and_is_skipped_for_reduced_motion(fresh_window, qtbot, monkeypatch):
+def test_appear_window_only_fades_briefly_for_reduced_motion(fresh_window, qtbot, monkeypatch):
     from aedrova.desktop import motion
 
     assert motion.appear_window(fresh_window, 40) is not None
     qtbot.wait(150)
     monkeypatch.setattr(motion, "reduced", lambda: True)
-    assert motion.appear_window(fresh_window, 40) is None
+    assert motion.appear_window(fresh_window, 480).duration() == motion.FAST
 
 
 def test_changing_screens_glides_the_old_one_out_and_blurs_scenes_through(fresh_window, qtbot):

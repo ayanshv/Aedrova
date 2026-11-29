@@ -6,6 +6,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
+from aedrova.desktop import motion
 from aedrova.desktop.brand import BrandMark
 from aedrova.desktop.dialogs import icon_button
 from aedrova.desktop.popup_depth import paint_depth
@@ -25,7 +26,8 @@ class AudioPulse(QWidget):
         self.setAccessibleName("Waiting for audio permission")
 
     def tick(self):
-        self.phase = (self.phase + 12) % 360
+        if not motion.reduced():
+            self.phase = (self.phase + 12) % 360
         self.level += (self.target - self.level) * 0.3
         self.target *= 0.9
         self.update()

@@ -135,3 +135,16 @@ are muted. Checked with worst-case data: a long link, an unbroken word, emoji, a
 name length and a narrow window. Screens: `before/01-conversation-empty.png`,
 `after/01-conversation-empty.png` and `after/row2-conversation-states.png`.
 Undo: revert the commit named "Design row 2".
+
+**Motion review fixes, done:** what the keyboard opens or steps through no longer animates; the
+logo no longer lifts on hover; switching settings sections is instant; the app follows the
+computer's Reduce Motion (Mac) or animation effects (Windows) setting, keeping short fades and
+dropping movement; one strong ease-out everywhere; the tour card and spotlight glide for 200 ms
+with the mouse (a second layout pass used to cut that movement off); agent cards rise 8 points
+over 220 ms; the main window arrives in 250 ms; setup pieces arrive with shrinking gaps while
+the buttons are visible from the start; teammate marbles stop once at rest and wake on hover or
+click, so they no longer blink or breathe while idle.
+Still to judge by eye: the setup stagger, the resting marbles and the tour glide. Not run on
+Windows. No screens: these changes only show in motion.
+Undo: revert the commit named "Motion review".
+

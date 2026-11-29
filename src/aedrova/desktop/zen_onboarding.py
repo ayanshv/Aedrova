@@ -492,7 +492,7 @@ class ZenOnboarding(AppDialog):
         slide.setStartValue(QPoint(0, 0))
         slide.setEndValue(QPoint(-44 if forward else 44, 0))
         for part in (fade, slide):
-            part.setDuration(motion.SLOW)
+            part.setDuration(160)  # leaving is quicker than arriving
             part.setEasingCurve(motion.EASE)
             group.addAnimation(part)
         group.finished.connect(ghost.deleteLater)
@@ -576,7 +576,7 @@ class ZenOnboarding(AppDialog):
         if not self.isVisible():
             return
         if self.stage == OPENING:
-            pieces = list(self.opening_pieces)
+            pieces = [piece for piece in self.opening_pieces if piece is not self.begin]
         elif self.stage == WELCOME:
             pieces = list(self.welcome_pieces)
         else:
@@ -585,8 +585,8 @@ class ZenOnboarding(AppDialog):
                 for i in range(self.setup.column.count())
                 if self.setup.column.itemAt(i).widget() is not None
             ]
-        pieces.extend(c for c in (self.actions,) if not self.actions.isHidden())
-        reveal(pieces, step={OPENING: 170, WELCOME: 110}.get(self.stage, 70), delay=150)
+        # The buttons are not in the list: they can be seen and used from the start.
+        reveal(pieces, step=100 if self.stage in (OPENING, WELCOME) else 70, delay=100)
 
     def shows_theme(self):
         """The appearance choice is part of first-run setup, not of reviewing it later."""

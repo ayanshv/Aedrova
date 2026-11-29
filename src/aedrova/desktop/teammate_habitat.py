@@ -162,7 +162,8 @@ class Habitat(QWidget):
         self.window = window
         self.workspace = None
         self.marbles = {}
-        self.last = time.monotonic()
+        self.last = self.woke = time.monotonic()
+        self.still = 0
         self.setMinimumHeight(82)
         self.setMouseTracking(True)
         self.timer = QTimer(self)
@@ -181,10 +182,12 @@ class Habitat(QWidget):
             self.marbles.clear()
             self.workspace = workspace
         live = {r["id"]: r for r in rows}
+        changed = any(key not in live for key in self.marbles)
         for key in list(self.marbles):
             if key not in live:
                 self.marbles.pop(key).widget.deleteLater()
         for key, row in live.items():
+            changed = changed or key not in self.marbles
             if key in self.marbles:
                 self.marbles[key].widget.update_row(row)
                 continue
@@ -199,11 +202,10 @@ class Habitat(QWidget):
         self.empty.setVisible(not live)
         if self.window.reduced_motion:
             self.settle_grid()
-        if self.isVisible() and not self.window.reduced_motion and live:
-            self.last = time.monotonic()
-            self.timer.start()
-        else:
+        if not self.isVisible() or self.window.reduced_motion or not live:
             self.timer.stop()
+        elif changed:
+            self.run()
         self.update()
 
     def wake(self, key):
@@ -213,7 +215,25 @@ class Habitat(QWidget):
         if not self.window.reduced_motion:
             marble.vy = -130
             marble.vx = 32 if marble.x < self.width() / 2 else -32
+            self.run()
         self.mentioned.emit(marble.widget.row)
+
+    def run(self):
+        """Move until things come to rest; a still scene costs nothing."""
+        self.last = self.woke = time.monotonic()
+        self.still = 0
+        self.timer.start()
+
+    def rest(self):
+        self.timer.stop()
+        for m in self.marbles.values():
+            m.widget.phase = 0  # eyes open: never freeze mid-blink
+            m.widget.update()
+
+    def enterEvent(self, event):  # noqa: N802
+        if self.marbles and not self.window.reduced_motion:
+            self.run()
+        super().enterEvent(event)
 
     def settle_grid(self):
         cols = max(1, self.width() // 58)
@@ -269,8 +289,12 @@ class Habitat(QWidget):
             self.timer.stop()
             self.settle_grid()
             return
+        before = [(m.x, m.y) for m in self.marbles.values()]
         self.step(now - self.last)
         self.last = now
+        pairs = zip(self.marbles.values(), before, strict=True)
+        moved = max((math.hypot(m.x - x, m.y - y) for m, (x, y) in pairs), default=0)
+        self.still = self.still + 1 if moved < 0.25 else 0
         look = self.mapFromGlobal(QCursor.pos()).x() / max(1, self.width()) * 2 - 1
         for m in self.marbles.values():
             m.widget.phase = now
@@ -278,11 +302,16 @@ class Habitat(QWidget):
             m.widget.rotation = m.angle
             m.widget.move(round(m.x), round(m.y))
             m.widget.update()
+        # Stacked marbles can tremble for ever, so four seconds is the limit.
+        if not self.underMouse() and (self.still >= 30 or now - self.woke > 4):
+            self.rest()
 
     def resizeEvent(self, event):  # noqa: N802
         self.empty.setGeometry(self.rect())
         if self.window.reduced_motion:
             self.settle_grid()
+        elif self.marbles and self.isVisible() and event.size() != event.oldSize():
+            self.run()
         super().resizeEvent(event)
 
     def hideEvent(self, event):  # noqa: N802
@@ -290,9 +319,8 @@ class Habitat(QWidget):
         super().hideEvent(event)
 
     def showEvent(self, event):  # noqa: N802
-        self.last = time.monotonic()
         if self.marbles and not self.window.reduced_motion:
-            self.timer.start()
+            self.run()
         super().showEvent(event)
 
 

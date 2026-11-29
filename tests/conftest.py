@@ -9,3 +9,13 @@ def agent_decides_to_build(monkeypatch):
         return bool(on_build(False))
 
     monkeypatch.setattr("aedrova.desktop.dot_analysis.start_analysis", decide)
+
+
+@pytest.fixture(autouse=True)
+def this_computers_motion_settings_stay_out(monkeypatch):
+    """Tests must not depend on the Mac's Reduce Motion setting or on earlier key presses."""
+    from aedrova.desktop import motion
+
+    monkeypatch.setattr(motion, "system_reduces_motion", lambda: False, raising=False)
+    if hasattr(motion, "INPUT"):
+        motion.INPUT.keyboard = False

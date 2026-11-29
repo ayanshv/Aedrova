@@ -186,7 +186,7 @@ class SettingsDialog(AppDialog):
                 "permission_auto",
             )
             self.motion = QCheckBox("Reduce motion")
-            self.motion.setChecked(window.reduced_motion)
+            self.motion.setChecked(window.user_reduced_motion)
             self.motion.toggled.connect(window.reduce_motion_action.setChecked)
             layout.addWidget(self.motion)
             self.transparency = QCheckBox("Reduce transparency")

@@ -55,11 +55,13 @@ class AppDialog(QDialog):
         first = not getattr(self, "shown_once", False)
         self.shown_once = True
         super().showEvent(event)
-        if first:
-            from aedrova.desktop.motion import BASE, appear_window
+        from aedrova.desktop import motion
 
-            appear_window(
-                self, getattr(self, "appear_ms", BASE + 80), rise=getattr(self, "appear_rise", 10)
+        if first and not motion.by_keyboard():
+            motion.appear_window(
+                self,
+                getattr(self, "appear_ms", motion.BASE + 80),
+                rise=getattr(self, "appear_rise", 10),
             )
 
     def set_loading(self, target, active, kind="form"):

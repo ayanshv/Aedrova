@@ -151,7 +151,7 @@ class AgentCursor(QWidget):
         self.hide()
         self.slide = QPropertyAnimation(self, b"pos", self)
         self.slide.setDuration(320)
-        self.slide.setEasingCurve(motion.EASE)
+        self.slide.setEasingCurve(motion.ease_in_out())
         self.idle = QTimer(self)
         self.idle.setSingleShot(True)
         self.idle.timeout.connect(self.hide)

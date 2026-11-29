@@ -124,8 +124,9 @@ class SpotlightTour(QWidget):
         self.hole = QRectF()
         self.saved_tab = window.pages.currentIndex()
         self.glide = QVariantAnimation(self)
-        self.glide.setDuration(motion.SLOW)
-        self.glide.setEasingCurve(motion.EASE)
+        self.glide.setDuration(motion.GLIDE)
+        self.glide.setEasingCurve(motion.ease_in_out())
+        self.goal = QRectF()
         self.glide.valueChanged.connect(self.move_hole)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Aedrova tour")
@@ -252,28 +253,34 @@ class SpotlightTour(QWidget):
         spot = self.tag_position(available, step.side)
         had_card = self.card.isVisible() and before != QPoint(0, 0)
         self.card.raise_()
-        if self.card_slide is not None:
-            self.card_slide.stop()
-        if animate and had_card and not motion.reduced() and before != spot:
-            self.card_slide = QPropertyAnimation(self.card, b"pos", self)
-            self.card_slide.setDuration(motion.SLOW + 80)
-            self.card_slide.setEasingCurve(motion.EASE)
-            self.card_slide.setStartValue(before)
-            self.card_slide.setEndValue(spot)
-            self.card_slide.start()
-        else:
-            self.card.move(spot)
-        if animate and not motion.reduced() and not self.hole.isEmpty() and not goal.isEmpty():
+        # Arrow keys and Return jump. The follow-up layout pass leaves a movement that is
+        # already heading to the right place alone.
+        moving = animate and not motion.reduced() and not motion.by_keyboard()
+        sliding = self.card_slide is not None and (
+            self.card_slide.state() == QPropertyAnimation.State.Running
+        )
+        if not (not animate and sliding and self.card_slide.endValue() == spot):
+            if self.card_slide is not None:
+                self.card_slide.stop()
+            if moving and had_card and before != spot:
+                self.card_slide = QPropertyAnimation(self.card, b"pos", self)
+                self.card_slide.setDuration(motion.GLIDE)
+                self.card_slide.setEasingCurve(motion.ease_in_out())
+                self.card_slide.setStartValue(before)
+                self.card_slide.setEndValue(spot)
+                self.card_slide.start()
+            else:
+                self.card.move(spot)
+        gliding = self.glide.state() == QVariantAnimation.State.Running
+        if not (not animate and gliding and goal == self.goal):
             self.glide.stop()
-            self.glide.setStartValue(self.hole)
-            self.glide.setEndValue(goal)
-            self.glide.start()
-        else:
-            self.glide.stop()
-            self.hole = goal
-        if animate:
-            motion.fade_in(self.heading, motion.SLOW)
-            motion.fade_in(self.description, motion.SLOW)
+            if moving and not self.hole.isEmpty() and not goal.isEmpty():
+                self.glide.setStartValue(self.hole)
+                self.glide.setEndValue(goal)
+                self.glide.start()
+            else:
+                self.hole = goal
+        self.goal = goal
         self.update()
 
     def tag_position(self, available, preferred):

@@ -7,7 +7,6 @@ from pathlib import Path
 from PySide6.QtCore import (
     QBuffer,
     QByteArray,
-    QEasingCurve,
     QIODevice,
     QPropertyAnimation,
     QRectF,
@@ -28,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from aedrova.desktop import motion
 from aedrova.desktop.controls import AppDialog, ChoiceBox
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.emojis import pick_emoji
@@ -349,7 +349,7 @@ class ProfileDialog(AppDialog):
         self.progress.setGraphicsEffect(self.fade)
         self.animation = QPropertyAnimation(self.fade, b"opacity", self)
         self.animation.setDuration(260)
-        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation.setEasingCurve(motion.ease_out())
         self.name.textChanged.connect(self.preview)
         self.username.textChanged.connect(self.preview)
         self.bio.textChanged.connect(self.count_bio)

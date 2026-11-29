@@ -1,6 +1,6 @@
 """Reference-led Bud configuration: a quiet native setup panel, one decision at a time."""
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QPropertyAnimation, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QPainter
 from PySide6.QtWidgets import (
     QApplication,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from aedrova.desktop import motion
 from aedrova.desktop.ai_teammates import Character
 from aedrova.desktop.bud_art import LABELS, LOOKS, blinking_sprite, paint_bud, sprite
 from aedrova.desktop.controls import ChoiceBox
@@ -379,7 +380,7 @@ def build_setup(d, window):
     d.character.setGraphicsEffect(d.opacity)
     d.transition = QPropertyAnimation(d.opacity, b"opacity", d)
     d.transition.setDuration(180)
-    d.transition.setEasingCurve(QEasingCurve.Type.OutCubic)
+    d.transition.setEasingCurve(motion.ease_out())
     d.after_refresh = None
     d.show_step(0)
 

@@ -30,8 +30,8 @@ def test_motion_helpers_do_nothing_when_motion_is_reduced(qtbot):
     try:
         app.setProperty("reduceMotion", True)
         assert motion.reduced()
-        assert motion.fade_in(widget) is None and widget.graphicsEffect() is None
-        assert motion.fade_in_window(widget) is None and widget.windowOpacity() == 1.0
+        assert motion.fade_in(widget).duration() == motion.FAST
+        assert motion.fade_in_window(widget).duration() == motion.FAST
         app.setProperty("reduceMotion", False)
         animation = motion.fade_in(widget)
         assert animation is not None and animation.duration() == motion.BASE

@@ -1,7 +1,9 @@
 """Finite, reduced-motion-aware polish without changing setup navigation semantics."""
 
-from PySide6.QtCore import QEasingCurve, QParallelAnimationGroup, QPropertyAnimation
+from PySide6.QtCore import QParallelAnimationGroup, QPropertyAnimation
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QLabel, QStackedWidget
+
+from aedrova.desktop import motion
 
 
 class OnboardingStack(QStackedWidget):
@@ -48,7 +50,7 @@ class OnboardingStack(QStackedWidget):
         animation.setStartValue(0.65)
         animation.setEndValue(0.0)
         animation.setDuration(120)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setEasingCurve(motion.ease_out())
         self.motion = QParallelAnimationGroup(self)
         self.motion.addAnimation(animation)
         overlay = self.overlay

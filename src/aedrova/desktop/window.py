@@ -1,6 +1,6 @@
 """Milestone 2 desktop shell. Local fixtures only; service work starts in milestone 3."""
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -19,9 +19,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from aedrova.desktop import motion
 from aedrova.desktop.agent_activity import AgentActivity, AgentClock
 from aedrova.desktop.agent_stream import AgentStream
-from aedrova.desktop.brand import BrandLockup, BrandMark, app_icon
+from aedrova.desktop.brand import BrandLockup, app_icon
 from aedrova.desktop.controls import AppDialog, AppMenu
 from aedrova.desktop.conversation import Composer, MessageView
 from aedrova.desktop.design_system import FlowActions
@@ -59,7 +60,9 @@ class AedrovaWindow(QMainWindow):
         if self.theme_mode not in ("light", "dark", "system"):
             self.theme_mode = "system"
         self.theme = LIGHT
-        self.reduced_motion = self.settings.value("reduceMotion", False, type=bool)
+        self.user_reduced_motion = self.settings.value("reduceMotion", False, type=bool)
+        self.reduced_motion = self.user_reduced_motion or motion.system_reduces_motion()
+        motion.watch_input()
         self.reduced_transparency = self.settings.value("reduceTransparency", False, type=bool)
         from aedrova.desktop.popup_depth import set_reduced_transparency
 
@@ -575,7 +578,7 @@ class AedrovaWindow(QMainWindow):
         view.addSeparator()
         self.reduce_motion_action = view.addAction("Reduce motion")
         self.reduce_motion_action.setCheckable(True)
-        self.reduce_motion_action.setChecked(self.reduced_motion)
+        self.reduce_motion_action.setChecked(self.user_reduced_motion)
         self.reduce_motion_action.toggled.connect(self.set_reduced_motion)
         self.reduce_transparency_action = view.addAction("Reduce transparency")
         self.reduce_transparency_action.setCheckable(True)
@@ -1206,6 +1209,7 @@ class AedrovaWindow(QMainWindow):
 
     def start_agent_request(self, text, *, composer=None):
         from aedrova.agents.context import agent_mention, build_command, without_mention
+
         if len(text.strip()) > 10000:
             self.notify("Keep your message under 10,000 characters.")
             return True
@@ -1504,8 +1508,6 @@ class AedrovaWindow(QMainWindow):
         for tile in self.findChildren(DocumentTile):
             tile.theme = self.theme
             tile.update()
-        for mark in self.findChildren(BrandMark):
-            mark.set_reduced_motion(self.reduced_motion)
         from aedrova.desktop.ai_teammates import Character
 
         for character in self.findChildren(Character):
@@ -1514,9 +1516,24 @@ class AedrovaWindow(QMainWindow):
             control.motion.set_enabled(not self.reduced_motion)
 
     def set_reduced_motion(self, reduced):
+        self.user_reduced_motion = reduced
+        self.settings.setValue("reduceMotion", reduced)
+        self._use_motion(reduced or motion.system_reduces_motion())
+
+    def changeEvent(self, event):  # noqa: N802
+        if event.type() == QEvent.Type.ActivationChange and hasattr(self, "build_activity"):
+            self.follow_system_motion()
+        super().changeEvent(event)
+
+    def follow_system_motion(self):
+        """The computer's setting can change while the app is open."""
+        wanted = self.user_reduced_motion or motion.system_reduces_motion()
+        if wanted != self.reduced_motion:
+            self._use_motion(wanted)
+
+    def _use_motion(self, reduced):
         self.reduced_motion = reduced
         self.build_activity.configure(self.theme, reduced, self.build_activity.active)
-        self.settings.setValue("reduceMotion", reduced)
         QApplication.instance().setProperty("reduceMotion", reduced)
         if hasattr(self, "collaboration"):
             self.collaboration.typing_label.sync_motion()
@@ -2190,9 +2207,7 @@ class AedrovaWindow(QMainWindow):
         self.appeared = True
         super().showEvent(event)
         if first:
-            from aedrova.desktop.motion import appear_window
-
-            appear_window(self, 560)
+            motion.appear_window(self, 250)
 
     def show_setup(self, *, stage=None):
         from aedrova.desktop.onboarding import SetupDialog

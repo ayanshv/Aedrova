@@ -499,9 +499,9 @@ class Card(QFrame):
         self.shown_once = True
         super().showEvent(event)
         if first:
-            from aedrova.desktop.motion import fade_in
+            from aedrova.desktop.motion import rise_in
 
-            fade_in(self)
+            rise_in(self)
 
     def __init__(self, summary):
         super().__init__()
