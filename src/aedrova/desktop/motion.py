@@ -13,6 +13,7 @@ SLOW = 260  # larger moves: panels sliding, summaries expanding
 PRESS = 120  # a button giving way under the pointer
 RELEASE = 160  # and coming back
 PRESSED_SCALE = 0.97
+RISE = 6  # points a new message travels into place
 EASE = QEasingCurve.Type.OutCubic
 
 

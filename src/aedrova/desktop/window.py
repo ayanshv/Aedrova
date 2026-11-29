@@ -449,13 +449,11 @@ class AedrovaWindow(QMainWindow):
         empty_layout = QVBoxLayout(empty)
         empty_layout.setContentsMargins(32, 32, 32, 32)
         empty_layout.addStretch()
-        empty_layout.addWidget(BrandLockup(46, 23))
-        empty_layout.addSpacing(12)
-        empty_heading = label("Start a conversation", "heading")
-        empty_heading.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
-        empty_layout.addWidget(empty_heading)
-        empty_layout.addWidget(label("Send a message to your team or mention an agent.", "muted"))
-        empty_layout.addStretch()
+        self.empty_heading = label("", "title", wrap=True)
+        empty_layout.addWidget(self.empty_heading)
+        empty_layout.addSpacing(4)
+        self.empty_line = label("", "muted", wrap=True)
+        empty_layout.addWidget(self.empty_line)
         empty_scroll = QScrollArea()
         empty_scroll.setWidgetResizable(True)
         empty_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -818,6 +816,12 @@ class AedrovaWindow(QMainWindow):
             if self.workspace_id == "northstar"
             else "Local conversation"
         )
+        self.empty_heading.setText(
+            f"This is the start of your conversation with {channel.name}"
+            if channel.direct
+            else f"This is the start of #{channel.name}"
+        )
+        self.empty_line.setText("Say hello, or mention @Aedrova to plan and build something.")
         self.messages.show_messages(channel.messages)
         self.message_stack.setCurrentIndex(
             0 if self.messages.model().rowCount() or self.messages.agent_visible else 1

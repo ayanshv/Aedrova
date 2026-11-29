@@ -3,13 +3,11 @@
 import re
 from collections import OrderedDict
 from datetime import datetime
-from html import escape
 from math import ceil
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
     QAbstractListModel,
-    QEasingCurve,
     QEvent,
     QLocale,
     QPersistentModelIndex,
@@ -60,6 +58,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from aedrova.desktop import motion
 from aedrova.desktop.attachment_previews import preview_height
 from aedrova.desktop.brand import paint_brand_mark
 from aedrova.desktop.controls import AppMenu
@@ -545,14 +544,10 @@ class MessageDelegate(QStyledItemDelegate):
             rect = rect.adjusted(0, extra, 0, 0)
         offset = self.body_offset(index) - extra
         animation = self.view.send_animations.get(message.id)
-        if animation is not None:
+        if animation is not None:  # a short rise into place, never a scale: text stays sharp
             progress = float(animation.currentValue() or 0)
-            scale = 0.96 + 0.04 * progress
-            origin = QRectF(rect).bottomRight()
-            painter.translate(origin.x(), origin.y() + 12 * (1 - progress))
-            painter.scale(scale, scale)
-            painter.translate(-origin.x(), -origin.y())
-            painter.setOpacity(0.4 + 0.6 * progress)
+            painter.translate(0, motion.RISE * (1 - progress))
+            painter.setOpacity(progress)
         selected = option.state & QStyle.StateFlag.State_Selected
         hovered = option.state & QStyle.StateFlag.State_MouseOver
         # No block behind a message: its edges showed as hard lines across the background.
@@ -1557,16 +1552,16 @@ class MessageView(QListView):
             super().wheelEvent(event)
 
     def animate_sent(self, identifier):
-        """A short, compositor-free message pop; reduced motion stays instantaneous."""
+        """A new message rises into place; with reduced motion it simply appears."""
         if getattr(self.window(), "reduced_motion", False):
             return
         if identifier in self.send_animations:
             return
         animation = QVariantAnimation(self)
-        animation.setDuration(260)
+        animation.setDuration(motion.BASE)
         animation.setStartValue(0.0)
         animation.setEndValue(1.0)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setEasingCurve(motion.ease_out())
         animation.valueChanged.connect(lambda _: self.viewport().update())
         self.send_animations[identifier] = animation
 
@@ -1750,8 +1745,14 @@ class MessageView(QListView):
             and rows[: len(old)] == old
         )
         if append_only:
-            for message in rows[len(old) :]:
+            arrived = rows[len(old) :]
+            for message in arrived:
                 self.conversation_model.append(message)
+            # Only what lands while you are watching moves: not a channel being opened (old
+            # is empty then), not a backlog, and not messages below where you are reading.
+            if old and at_bottom and len(arrived) <= 3 and self.isVisible():
+                for message in arrived:
+                    self.animate_sent(message.id)
         else:
             self.conversation_model.replace(rows)
         if self.agent_visible and self.agent_message_id:
@@ -1812,6 +1813,23 @@ class MessageView(QListView):
         super().resizeEvent(event)
         self.scheduleDelayedItemsLayout()
         self.update_unread_jump()
+
+    def updateGeometries(self):  # noqa: N802
+        super().updateGeometries()
+        self.anchor_to_bottom()
+
+    def anchor_to_bottom(self):
+        """A short conversation sits just above the composer, where the eyes and hands are."""
+        model = self.model()
+        available = self.height() - 2 * self.frameWidth()
+        used = 0
+        for row in range(model.rowCount() if model else 0):
+            used += self.sizeHintForRow(row)
+            if used >= available:
+                break
+        top = max(0, available - used - 8) if used else 0
+        if top != self.viewportMargins().top():
+            self.setViewportMargins(0, top, 0, 0)
 
 
 class MessageEditor(QPlainTextEdit):
@@ -1966,6 +1984,7 @@ class Composer(QFrame):
         self.mention.setFixedHeight(30)
         self.mention.setMaximumWidth(180)
         self.mention.setText("Ask Aedrova")
+        self.mention.setObjectName("AskAgent")
         self.mention.setAccessibleName("Mention Aedrova")
         self.mention.setToolTip("Insert @Aedrova · ask your agent to build")
         self.mention.clicked.connect(self.insert_mention)

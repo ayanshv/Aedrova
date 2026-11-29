@@ -310,6 +310,12 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QLabel[role='error'] {{ color: {"#B4232F" if white else "#FF8A92"}; font-size: 12px; }}
     QFrame#Composer {{ background: {composer}; border: 1px solid {t.border}; border-radius: 12px; }}
     QFrame#Composer[focused='true'] {{ border: 1px solid {ring}; }}
+    QFrame#Composer QComboBox#AgentPermissions, QFrame#Composer QPushButton#AskAgent {{
+        color: {t.muted}; font-weight: 500; }}
+    QFrame#Composer QComboBox#AgentPermissions:hover,
+    QFrame#Composer QPushButton#AskAgent:hover {{ color: {t.text}; }}
+    QFrame#Composer QComboBox#AgentPermissions[permissionMode="full"] {{
+        color: {permission_ink}; }}
     QLabel#AttachmentImagePreview {{ background: {t.preview}; border-radius: 8px;
         padding: {0 if white else 3}px; }}
     QFrame#AttachmentDraft {{ background: {"transparent" if white else t.surface};

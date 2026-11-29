@@ -937,10 +937,27 @@ class DeliveryCard(QFrame):
             QDesktopServices.openUrl(QUrl(self.url))
 
 
+def wrapped(text, width):
+    """A button label broken into lines that fit: Qt buttons never wrap their own text."""
+    from PySide6.QtGui import QFontMetrics
+
+    from aedrova.desktop.materials import system_font
+
+    metrics, lines = QFontMetrics(system_font(14)), [""]
+    for word in text.split():
+        joined = (lines[-1] + " " + word).strip()
+        if lines[-1] and metrics.horizontalAdvance(joined) > width:
+            lines.append(word)
+        else:
+            lines[-1] = joined
+    return "\n".join(lines).replace("&", "&&")
+
+
 class ChoiceCard(QFrame):
     """Suggested next steps as buttons, with a text box for anything else."""
 
     chosen = Signal(str, bool)  # text, free-form
+    MAX_WIDTH = 560  # answers read as a column beside the reply, not a bar across the window
 
     def __init__(self, options):
         super().__init__()
@@ -952,16 +969,21 @@ class ChoiceCard(QFrame):
         column.setSpacing(7)
         self.buttons = []
         for option in options:
-            button = Card.action(option)
+            button = Card.action(wrapped(option, self.MAX_WIDTH - 40))
             button.setProperty("choice", True)
             button.setToolTip(option)
             button.setAccessibleName(option)
             button.setMinimumHeight(38)
             button.setStyleSheet("text-align: left; padding: 8px 14px;")
+            button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            button.setMaximumWidth(self.MAX_WIDTH)
             button.clicked.connect(lambda _c=False, text=option: self.pick(text, False))
-            column.addWidget(button)
+            column.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
             self.buttons.append(button)
-        row = QHBoxLayout()
+        own = QWidget()
+        own.setMaximumWidth(self.MAX_WIDTH)
+        row = QHBoxLayout(own)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
         self.input = QLineEdit()
         self.input.setPlaceholderText("Or tell Aedrova what you’d like instead…")
@@ -974,7 +996,7 @@ class ChoiceCard(QFrame):
         self.send_button.clicked.connect(self.send)
         row.addWidget(self.input, 1)
         row.addWidget(self.send_button)
-        column.addLayout(row)
+        column.addWidget(own)
 
     def send(self):
         text = self.input.text().strip()

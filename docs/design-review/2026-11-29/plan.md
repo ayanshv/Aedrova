@@ -126,3 +126,12 @@ only while needed (a fade-in used to remove press feedback); Project settings ac
 in words. Type sizes (finding 12) will be settled screen by screen in later rows.
 Screens: compare `before/15-project-settings.png` with `after/15-project-settings.png`.
 Undo: revert the commit named "Design row 1".
+
+**Row 2, done:** a short conversation sits just above the composer; an empty channel says which
+channel it is and what to do (the second logo is gone); answer buttons fit their words, up to
+560 points, and long answers wrap; a new message rises 6 points and fades in over 180 ms
+(never when opening a channel, and not with Reduce Motion); the composer's secondary controls
+are muted. Checked with worst-case data: a long link, an unbroken word, emoji, a one-letter
+name length and a narrow window. Screens: `before/01-conversation-empty.png`,
+`after/01-conversation-empty.png` and `after/row2-conversation-states.png`.
+Undo: revert the commit named "Design row 2".
