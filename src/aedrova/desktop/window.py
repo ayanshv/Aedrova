@@ -27,16 +27,13 @@ from aedrova.desktop.conversation import Composer, MessageView
 from aedrova.desktop.design_system import FlowActions
 from aedrova.desktop.dialogs import (
     CreateDialog,
-    InsetRow,
     button,
-    inset_group,
     label,
     row_button,
     trailing_chevron,
 )
 from aedrova.desktop.materials import (
     AdaptiveBento,
-    Backdrop,
     DocumentTile,
     GlassFrame,
     SpringButton,
@@ -44,6 +41,8 @@ from aedrova.desktop.materials import (
 )
 from aedrova.desktop.state import DemoStore
 from aedrova.desktop.theme import DARK, LIGHT, palette, stylesheet
+
+ANSWER_PREFIX = "In answer to your question"
 
 
 class AedrovaWindow(QMainWindow):
@@ -108,7 +107,9 @@ class AedrovaWindow(QMainWindow):
         return self.store.channel(self.workspace_id, self.channel_id)
 
     def _build_shell(self):
-        root = Backdrop()
+        from aedrova.desktop.workspace_aura import AuraBackdrop, ClearFrame
+
+        root = AuraBackdrop()
         self.backdrop = root
         root.setObjectName("Root")
         self.setCentralWidget(root)
@@ -193,7 +194,7 @@ class AedrovaWindow(QMainWindow):
         self.profile_button.clicked.connect(self.open_profile_menu)
         rail_outer.addWidget(self.profile_button)
         body.addWidget(rail)
-        self.sidebar = GlassFrame(layer="sidebar", radius=0)
+        self.sidebar = ClearFrame(layer="sidebar", veil=0.35)
         self.sidebar.setObjectName("Sidebar")
         self.sidebar.setFixedWidth(236)
         side = QVBoxLayout(self.sidebar)
@@ -293,7 +294,7 @@ class AedrovaWindow(QMainWindow):
         side.addWidget(self.workspace_tools_toggle)
         side.addWidget(self.workspace_tools)
         body.addWidget(self.sidebar)
-        main = GlassFrame(layer="main", radius=0)
+        main = ClearFrame(layer="main")
         self.main_surface = main
         main_layout = QVBoxLayout(main)
         main_layout.setContentsMargins(0, 0, 0, 0)
@@ -599,7 +600,7 @@ class AedrovaWindow(QMainWindow):
         help_menu = self.menuBar().addMenu("Help")
         help_menu.addAction("Workspace setup…", lambda: self.show_setup())
         help_menu.addAction("Getting started…", self.getting_started.open)
-        help_menu.addAction("Explore Aedrova…", self.show_tour)
+        help_menu.addAction("Workspace guide", self.replay_tour)
         help_menu.addAction("Aedrova for iPhone…", self.show_iphone_companion)
         help_menu.addAction("Check for updates…", self.show_updates)
         help_menu.addAction("About Aedrova", self.show_about)
@@ -1109,13 +1110,16 @@ class AedrovaWindow(QMainWindow):
             share=False,
         )
 
-    def send_agent_choice(self, author, text, free):
+    def send_agent_choice(self, author, text, free, question=""):
         """A choice button or typed answer continues the work right away."""
         if not self.current_user():
             return
-        message = (
-            f"@{author} {text}" if free else f"@{author} Please continue with this option: {text}"
-        )
+        if question:  # "yes" alone would not say what it agrees to
+            message = f'@{author} {ANSWER_PREFIX} "{question}": {text}'
+        elif free:
+            message = f"@{author} {text}"
+        else:
+            message = f"@{author} Please continue with this option: {text}"
         self.send_message(message)
 
     def draft_agent_choice(self, composer, author, option):
@@ -1198,8 +1202,6 @@ class AedrovaWindow(QMainWindow):
 
     def start_agent_request(self, text, *, composer=None):
         from aedrova.agents.context import agent_mention, build_command, without_mention
-        from aedrova.desktop.builds import open_build
-
         if len(text.strip()) > 10000:
             self.notify("Keep your message under 10,000 characters.")
             return True
@@ -1220,10 +1222,6 @@ class AedrovaWindow(QMainWindow):
         ]
         dot = mention(text, rows)
         task = build_command(text, nickname)
-        import re
-
-        from aedrova.localization.intents import localized_build
-
         bud_match = mention_match(text, dot) if dot else None
         main_match = agent_mention(text, nickname)
         addressed_bud = bud_match and (not main_match or bud_match.start() <= main_match.start())
@@ -1232,88 +1230,92 @@ class AedrovaWindow(QMainWindow):
             return False
         recipient = bud_match if bud else main_match
         candidate = without_mention(text, recipient) if recipient else text.strip()
-        explicit_build = text.split(maxsplit=1)[0].casefold() == "/build"
-        drafting = re.match(
-            r"^(?:please\s+)?(?:build|create|write|draft|make|prepare|generate)\s+"
-            r"(?:me\s+)?(?:(?:a|an|the)\s+)?(?:PRD|product requirements document)\b",
-            candidate,
-            re.IGNORECASE,
-        )
-        build_verb = re.match(
-            r"^(?:please\s+)?(?:/build|build|implement|fix|create|ship|add)\b",
-            candidate,
-            re.IGNORECASE,
-        )
-        from aedrova.agents.intent import wants_build
-
-        building = explicit_build or (
-            not drafting and (build_verb or wants_build(candidate) or localized_build(candidate))
-        )
-        if not building:
-            from aedrova.desktop.dot_analysis import start_analysis
-
-            self._start_chat_agent(text, composer, lambda: start_analysis(self, candidate, bud=bud))
-            return True
-        from aedrova.desktop.projects import binding, ensure_project
-
         request = candidate if bud else task
-        options = {"bud": bud} if bud else {}
-        from aedrova.agents.intent import requested_project
-        from aedrova.desktop.projects import use_named_project
+        explicit_build = text.split(maxsplit=1)[0].casefold() == "/build"
+        from aedrova.agents.intent import only_makes_a_folder, requested_project
 
         named = requested_project(candidate)
-        if named:
-            from aedrova.agents.intent import (
-                only_makes_a_folder,
-                wants_folder_opened,
-                without_folder_request,
+        if named and only_makes_a_folder(candidate):
+            self._make_folder(text, composer, nickname, candidate, named)
+            return True
+        if explicit_build:
+            self._start_chat_agent(
+                text, composer, lambda: self._begin_build(candidate, request, bud, studio=True)
             )
+            return True
+        from aedrova.desktop.dot_analysis import start_analysis
 
+        # The agent reads the request and decides whether to answer it or to build.
+        self._start_chat_agent(
+            text,
+            composer,
+            lambda: start_analysis(
+                self,
+                candidate,
+                bud=bud,
+                on_build=lambda new=False: self._begin_build(candidate, request, bud, new=new),
+            ),
+        )
+        return True
+
+    def _make_folder(self, text, composer, nickname, candidate, named):
+        """Just a folder: the agent works inside a project copy, so the app makes it itself."""
+        from aedrova.agents.intent import wants_folder_opened
+        from aedrova.desktop.projects import use_named_project
+
+        try:
+            folder = use_named_project(self, *named)
+        except (OSError, ValueError, PermissionError):
+            self.notify("Could not create that project folder. Check the name and try again.")
+            return
+        opened = False
+        if wants_folder_opened(candidate):
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        self._answer_directly(
+            text,
+            composer,
+            nickname,
+            f"I created the folder **{folder.name}** at `{folder}`"
+            + (" and opened it." if opened else ".")
+            + " It is now this workspace’s project, so the next build starts there.",
+        )
+
+    def _begin_build(self, candidate, request, bud, *, studio=False, new=False):
+        """Prepare the project folder and start the build. True when it started."""
+        from aedrova.agents.intent import requested_project, without_folder_request
+        from aedrova.desktop.builds import open_build, start_background_build
+        from aedrova.desktop.projects import binding, ensure_project, use_named_project
+
+        options = {"bud": bud} if bud else {}
+        named = requested_project(candidate)
+        if named:
             try:
                 folder = use_named_project(self, *named)
             except (OSError, ValueError, PermissionError):
                 self.notify("Could not create that project folder. Check the name and try again.")
-                return True
-            if only_makes_a_folder(candidate):
-                # The agent works inside a copy of the project and cannot create folders
-                # elsewhere, so the app does this itself and answers directly.
-                opened = False
-                if wants_folder_opened(candidate):
-                    from PySide6.QtCore import QUrl
-                    from PySide6.QtGui import QDesktopServices
-
-                    opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
-                self._answer_directly(
-                    text,
-                    composer,
-                    nickname,
-                    f"I created the folder **{folder.name}** at `{folder}`"
-                    + (" and opened it." if opened else ".")
-                    + " It is now this workspace’s project, so the next build starts there.",
-                )
-                return True
+                return False
             request = (
                 f'The project folder "{folder.name}" already exists at {folder} and is the '
                 "working project. Aedrova created it and it is empty, so do not try to create "
                 "it. Do this in the project: " + without_folder_request(candidate)
             )
             self.notify(f"Using the project folder {folder}")
-        if not binding(self).get("folder"):
+        # Something new gets its own folder, never the files of the project already connected.
+        # An answer to the agent's question continues that work where it is.
+        fresh = new and not named and not candidate.startswith(ANSWER_PREFIX)
+        if fresh or not binding(self).get("folder"):
             try:
-                created = ensure_project(self, request)
+                created = ensure_project(self, request, fresh=fresh)
             except (OSError, PermissionError):
                 created = None
             if created:
                 self.notify(f"Starting in a new project folder: {created}")
-        if explicit_build or binding(self).get("background_build") is False:
-            self._start_chat_agent(text, composer, lambda: open_build(self, request, **options))
-        else:
-            from aedrova.desktop.builds import start_background_build
-
-            self._start_chat_agent(
-                text, composer, lambda: start_background_build(self, request, **options)
-            )
-        return True
+        if studio or binding(self).get("background_build") is False:
+            return bool(open_build(self, request, **options))
+        return bool(start_background_build(self, request, **options))
 
     def _local_message(self, identifier):
         return next(
@@ -1603,82 +1605,18 @@ class AedrovaWindow(QMainWindow):
             old = self.pages.widget(index)
             self.pages.removeWidget(old)
             old.deleteLater()
-            if self.connected and self.connected.active and index == 2:
-                from aedrova.desktop.builds import open_build
+            if self.connected and self.connected.active and index == 1:
+                from aedrova.desktop.project_page import project_page
 
-                page, layout = self._page(
-                    "From direction to delivery",
-                    "Turn an idea into working code with your Aedrova agent, "
-                    "grounded in your accessible workspace conversations.",
-                )
-                layout.addWidget(
-                    self._card(
-                        "Your next idea starts here",
-                        "Mention your agent in conversation, or start here. Your saved project "
-                        "permissions govern planning, coding and tests in a separate local copy.",
-                        "Start a build",
-                        lambda: open_build(self),
-                    )
-                )
-                from aedrova.desktop.build_evidence import SharedBuilds
-                from aedrova.desktop.execution import execution_queue
+                self.pages.insertWidget(index, project_page(self))
+            elif self.connected and self.connected.active and index == 2:
+                from aedrova.desktop.work_pages import work_page
 
-                queue = InsetRow("activity", "Queue & run history", "Past and running builds")
-                queue.clicked.connect(lambda: execution_queue(self).show_history())
-                reviews = InsetRow(
-                    "context", "Shared build evidence", "Reviews and receipts your team shared"
-                )
-                reviews.clicked.connect(lambda: SharedBuilds(self).show())
-                layout.addWidget(inset_group([queue, reviews]))
-                layout.addStretch()
-                self.pages.insertWidget(index, page)
-            elif self.connected and self.connected.active and index == 1:
-                from aedrova.desktop.projects import binding, open_editor, open_project
-
-                data = binding(self)
-                page, layout = self._page(
-                    "Connect your project",
-                    "Connect this workspace to a local project and start builds from conversation.",
-                )
-                layout.addWidget(
-                    label(data.get("folder") or "No project connected yet", "title", wrap=True)
-                )
-                layout.addWidget(
-                    label(
-                        data.get("repository")
-                        or "GitHub is optional. Connect it when you're ready to publish.",
-                        "muted",
-                        wrap=True,
-                    )
-                )
-                configure = button(
-                    "Project settings" if data else "Connect a project", role="primary"
-                )
-                configure.clicked.connect(lambda: open_project(self))
-                layout.addWidget(configure)
-                if data.get("folder"):
-                    editor = button("Open project in IDE", role="outline")
-
-                    def edit_project(checked=False):
-                        try:
-                            open_editor(self, binding(self)["folder"])
-                        except (ValueError, OSError) as exc:
-                            self.notify(str(exc))
-
-                    editor.clicked.connect(edit_project)
-                    layout.addWidget(editor)
-                layout.addStretch()
-                self.pages.insertWidget(index, page)
+                self.pages.insertWidget(index, work_page(self))
             elif self.connected and self.connected.active:
-                page, layout = self._page(
-                    ("Projects", "Builds", "Files")[index - 1],
-                    "Find the files your team has shared in permitted conversations.",
-                )
-                browse = button("Browse workspace files", role="primary")
-                browse.clicked.connect(lambda: self.collaboration.panel("files"))
-                layout.addWidget(browse)
-                layout.addStretch()
-                self.pages.insertWidget(index, page)
+                from aedrova.desktop.work_pages import files_page
+
+                self.pages.insertWidget(index, files_page(self))
             else:
                 self.pages.insertWidget(index, builder())
         old = self.pages.widget(4)
@@ -1691,6 +1629,9 @@ class AedrovaWindow(QMainWindow):
         people.setObjectName("ConversationPeople")
         people.setWindowTitle("People in this conversation")
         people.search.setPlaceholderText("Find someone in this conversation…")
+        from aedrova.desktop.work_pages import dress_people
+
+        dress_people(people)
         self.pages.insertWidget(4, people)
         self.pages.setCurrentIndex(max(0, selected))
         self._apply_materials()
@@ -2119,6 +2060,7 @@ class AedrovaWindow(QMainWindow):
 
             menu.addAction("Edit profile…", lambda: open_profile_editor(self))
         menu.addAction("Settings…", self.show_settings)
+        menu.addAction("Workspace guide", self.replay_tour)
         if user:
             menu.addSeparator()
             menu.addAction("Log out", self.log_out)
@@ -2290,6 +2232,16 @@ class AedrovaWindow(QMainWindow):
             self.tour.raise_()
             return
         self.tour = SpotlightTour(self)
+
+    def replay_tour(self):
+        """The workspace guide from its first step, for anyone who skipped past it."""
+        from aedrova.desktop.onboarding import account_key
+
+        if not self.tour:
+            self.settings.setValue(account_key(self) + "/step", 0)
+        self.raise_()
+        self.activateWindow()
+        self.show_tour()
 
     def show_iphone_companion(self):
         from aedrova.desktop.iphone_companion import show_iphone_companion

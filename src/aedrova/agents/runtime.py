@@ -377,6 +377,11 @@ def instructions(task, context_file, *, plan, approved_plan=""):
             "where available in the sandbox. Return a short Markdown report. Open with the "
             "result in a sentence or two, then say what changed (a bullet per file or area), "
             "what you verified and what the checks showed. "
+            "If you need the person to decide anything, including to confirm with a yes or no, "
+            "ask one concise question and end with a single line of JSON choices, for example "
+            'AEDROVA_CHOICES ["Yes, build that web app","Use a different stack"]. Give two to '
+            "five distinct answers that make sense on their own; Aedrova shows them as buttons "
+            "with a box for a typed answer. "
             + RESPONSE_STYLE
             + " State whether checks passed, failed or were skipped. Add a next step only when "
             "something remains. Keep raw command output out of the report.\nApproved plan:\n"
@@ -561,8 +566,37 @@ def stop_process(process, *, force=False):
             process.kill() if force else process.terminate()
 
 
+# What the service answers when it does not offer the provider's own web search.
+HOSTED_TOOLS_REFUSED = "Hosted tools are not included"
+
+
+def service_reason(message, token=""):
+    """What Aedrova's AI service answered, so a failed run can be acted on.
+
+    Only the answer of an HTTP refusal is shown, without addresses or anything token-like.
+    """
+    found = re.search(
+        r"unexpected status (\d{3})[^:'\"]*:\s*(.*?)(?:, url:|['\"], ['\"]codexErrorInfo|$)",
+        str(message),
+        re.DOTALL,
+    )
+    if not found:
+        return ""
+    text = " ".join(found[2].split())
+    inner = re.search(r'"(?:error|message)"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
+    if inner:
+        text = inner[1]
+    if token:
+        text = text.replace(token, "")
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"[A-Za-z0-9_\-]{32,}", "", text).strip(" .{}")
+    return (text[:240] or "request refused") + f" (code {found[1]})."
+
+
 class LocalRunner:
     def __init__(self, emit, approve=lambda _tool, _data: False, timeout=1800):
+        self.web_search = True
+        self.browser_notice = False
         self.emit, self.approve, self.timeout = emit, approve, timeout
         self.cancelled = threading.Event()
         self.process = None
@@ -625,6 +659,17 @@ class LocalRunner:
         return self.run(provider, project, prompt, plan=True)
 
     def codex(self, project, prompt, *, plan):
+        try:
+            return self._run_codex(project, prompt, plan=plan)
+        except RuntimeError as exc:
+            if not (self.managed and self.web_search and HOSTED_TOOLS_REFUSED in str(exc)):
+                raise
+            # Refused before the model ran, so nothing was done yet. Build without searching.
+            self.web_search = False
+            self.emit("Web search is not available on this service. Continuing without it.")
+            return self._run_codex(project, prompt, plan=plan)
+
+    def _run_codex(self, project, prompt, *, plan):
         if self.managed:
             with codex_home("aedrova-managed-codex-") as managed_home:
                 return self._codex(project, prompt, plan=plan, managed_home=managed_home)
@@ -678,11 +723,17 @@ class LocalRunner:
         )
         for feature in ("hooks", "plugins", "multi_agent", "multi_agent_v2", "apps", "browser_use"):
             command[2:2] = ["-c", "features." + feature + "=false"]
-        command[2:2] = ["-c", 'web_search="live"']
+        search = "live" if self.web_search else "disabled"
+        command[2:2] = ["-c", f'web_search="{search}"']
         if windows:
             command[2:2] = windows_sandbox.SANDBOX_ARGUMENTS
-        if self.browser:
+        # The included AI service takes only plain tools. Codex sends browser tools as a
+        # grouped or searchable tool, which it refuses, failing the whole build.
+        if self.browser and not self.managed:
             command[2:2] = codex_browser(self.browser)
+        elif self.browser and not self.browser_notice:
+            self.browser_notice = True  # say it once, not again for a retry or the next phase
+            self.emit("The agent can't use the in-app browser with included AI yet.")
         provider_env = environment()
         if self.managed:
             access = self.managed
@@ -697,7 +748,7 @@ class LocalRunner:
                 "model_providers.aedrova_managed.supports_websockets": False,
                 "model_providers.aedrova_managed.request_max_retries": 0,
                 "model_providers.aedrova_managed.stream_max_retries": 0,
-                "web_search": "live",
+                "web_search": search,
                 "features.multi_agent": False,
                 "features.multi_agent_v2": False,
                 "features.hooks": False,
@@ -831,9 +882,16 @@ class LocalRunner:
         if sys.platform == "win32" and "sandbox" in str(message).lower():
             return RuntimeError(windows_sandbox.SETUP_FAILED)
         if self.managed:
+            reason = service_reason(message, getattr(self.managed, "token", ""))
             return RuntimeError(
-                "The included AI run did not complete. Check your workspace plan, remaining "
-                "allowance and connection in Settings. Partial work is retained for review."
+                "The included AI run did not complete. "
+                + (
+                    "The service said: " + reason + " "
+                    if reason
+                    else "Check your workspace plan, remaining allowance and connection in "
+                    "Settings. "
+                )
+                + "Partial work is retained for review."
             )
         return codex_failure(message)
 

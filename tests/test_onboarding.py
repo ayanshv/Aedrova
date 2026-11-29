@@ -164,3 +164,32 @@ def test_the_tour_waits_for_an_open_dialog_instead_of_being_skipped(window, qtbo
     dialog.close()
     qtbot.waitUntil(lambda: window.tour is not None, timeout=3000)
     window.tour.finish("skipped")
+
+
+def test_a_skipped_guide_can_be_opened_again_from_the_account_menu_and_settings(window):
+    from PySide6.QtWidgets import QPushButton
+
+    from aedrova.desktop.preferences import SettingsDialog
+
+    window.set_reduced_motion(True)
+    window.show_tour()
+    window.tour.show_step(3)
+    window.tour.skip.click()
+    assert window.tour is None
+    assert "Reopen it anytime" in window.notice.text()
+
+    window.open_profile_menu()
+    action = next(a for a in window.profile_menu.actions() if a.text() == "Workspace guide")
+    window.profile_menu.close()
+    action.trigger()
+    assert window.tour is not None and window.tour.index == window.tour.visible_steps()[0]
+    window.tour.finish("paused")
+
+    settings = SettingsDialog(window)
+    settings.show()
+    guide = next(
+        b for b in settings.findChildren(QPushButton) if b.text() == "Show the workspace guide"
+    )
+    guide.click()
+    assert not settings.isVisible() and window.tour is not None
+    window.tour.finish("completed")

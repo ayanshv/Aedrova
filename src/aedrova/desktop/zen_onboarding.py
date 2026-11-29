@@ -111,7 +111,7 @@ class StepDots(QWidget):
         super().__init__()
         self.count, self.current = count, 0
         self.setFixedHeight(14)
-        self.setFixedWidth(count * 14 + 14)
+        self.setFixedWidth(count * 14 + 9)  # ends at the last dot, level with the content
         self.setAccessibleName("Setup progress")
 
     def set_current(self, index):
@@ -189,7 +189,10 @@ class FeatureRow(QFrame):
 # over whatever sits at the bottom edge. In the full-screen cover, Back and Continue stay this far
 # above that edge so they can always be clicked.
 DOCK_CLEARANCE = 96
-PANEL_MARGINS = (44, 30, 36, 26)
+# The scrolling column keeps a gutter for its scroll bar. The header and buttons keep the same
+# one, so every screen has equal space on its left and right.
+SCROLL_GUTTER = 10
+PANEL_MARGINS = (44, 30, 44 - SCROLL_GUTTER, 26)
 
 
 class ZenOnboarding(AppDialog):
@@ -243,7 +246,7 @@ class ZenOnboarding(AppDialog):
         left.setSpacing(0)
         self.top = QWidget()
         top = QHBoxLayout(self.top)
-        top.setContentsMargins(0, 0, 0, 0)
+        top.setContentsMargins(0, 0, SCROLL_GUTTER, 0)
         self.brand = BrandLockup(24, 15)
         top.addWidget(self.brand)
         top.addStretch()
@@ -265,7 +268,7 @@ class ZenOnboarding(AppDialog):
         self.content.setAutoFillBackground(False)
         scroll.setWidget(self.content)
         column = QVBoxLayout(self.content)
-        column.setContentsMargins(0, 0, 10, 8)
+        column.setContentsMargins(0, 0, SCROLL_GUTTER, 8)
         column.setSpacing(14)
 
         self.pages = OnboardingStack(self)
@@ -297,6 +300,7 @@ class ZenOnboarding(AppDialog):
         column.addWidget(self.pages)
         column.addStretch()
         self.column = column
+        scroll.verticalScrollBar().rangeChanged.connect(self.keep_gutter)
 
         self.readiness = ReadinessChip(window, self.setup)
         left.addSpacing(8)
@@ -304,7 +308,7 @@ class ZenOnboarding(AppDialog):
         left.addSpacing(10)
         self.actions = QWidget()
         actions = QHBoxLayout(self.actions)
-        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setContentsMargins(0, 0, SCROLL_GUTTER, 0)
         actions.setSpacing(10)
         self.back = button("Back")
         self.back.setObjectName("OnboardingBack")
@@ -332,6 +336,11 @@ class ZenOnboarding(AppDialog):
         self.style_hints = QApplication.instance().styleHints()
         self.style_hints.colorSchemeChanged.connect(self.system_appearance_changed)
         self.show_stage(OPENING if self.shows_theme() else WELCOME)
+
+    def keep_gutter(self, _minimum, maximum):
+        """A scroll bar takes its width from the gutter, so the content never shifts off centre."""
+        used = self.scroll.verticalScrollBar().sizeHint().width() if maximum else 0
+        self.column.setContentsMargins(0, 0, max(0, SCROLL_GUTTER - used), 8)
 
     def cover_screen(self):
         """Fill the screen without macOS's full-screen Space, so file pickers and other windows

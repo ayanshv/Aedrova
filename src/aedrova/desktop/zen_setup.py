@@ -1,15 +1,23 @@
 """Account and project forms for the desktop first-run flow."""
 
-import sys
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QSizePolicy,
+    QVBoxLayout,
+)
 
 from aedrova.desktop import motion
 from aedrova.desktop.brand import ASSETS
 from aedrova.desktop.controls import CodingProviderChoice, choose_project
+from aedrova.desktop.design_system import FlowActions
 from aedrova.desktop.dialogs import apple_sign_in_button, button, label
 from aedrova.desktop.getting_started import GOALS
 from aedrova.desktop.icons import assign, icon
@@ -106,8 +114,8 @@ class SetupPages(QFrame):
         else:
             self.render_project()
         self.column.addWidget(self.status)
-        if sys.platform == "win32" and stage == ACCOUNT and not self.profile_form:
-            # Windows spreads this short step down the screen; the Mac layout is unchanged.
+        if not self.profile_form:
+            # Spare height stays below a short step instead of pushing its rows apart.
             self.column.addStretch(1)
         self.updateGeometry()
 
@@ -124,6 +132,7 @@ class SetupPages(QFrame):
                 continued=self.profile_saved,
                 embedded=True,
             )
+            self.profile_form.setObjectName("EmbeddedProfile")
             self.profile_form.setParent(self.body, Qt.WindowType.Widget)
             self.profile_form.setMinimumSize(0, 0)
             self.profile_form.layout().setContentsMargins(0, 0, 0, 0)
@@ -255,15 +264,17 @@ class SetupPages(QFrame):
         row = QFrame()
         photos = QHBoxLayout(row)
         photos.setContentsMargins(0, 8, 0, 0)
-        photos.setSpacing(12)
+        photos.setSpacing(10)
         group = QButtonGroup(row)
         for mode in ("system", "light", "dark"):
             photo = ThemePhoto(mode)
-            photo.setFixedWidth(112)
+            photo.setMinimumWidth(88)  # narrower in a small window rather than cut off
+            photo.setMaximumWidth(112)
+            photo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             photo.setChecked(mode == self.flow.theme_mode)
             photo.clicked.connect(lambda _=False, chosen=mode: self.flow.choose_theme(chosen))
             group.addButton(photo)
-            photos.addWidget(photo)
+            photos.addWidget(photo, 1)
             if self.first_action is None:
                 self.first_action = photo
         photos.addStretch()
@@ -298,8 +309,7 @@ class SetupPages(QFrame):
         self.folder.setAccessibleName("Project folder")
         self.column.addWidget(self.folder)
         actions = QFrame()
-        row = QHBoxLayout(actions)
-        row.setContentsMargins(0, 0, 0, 0)
+        row = FlowActions(actions)  # the second button drops below when there is no room
         browse = button("Choose folder…", role="outline")
         assign(browse, "folder")
         browse.clicked.connect(self.choose)
@@ -308,7 +318,6 @@ class SetupPages(QFrame):
         new.clicked.connect(self.start_new_project)
         row.addWidget(browse)
         row.addWidget(new)
-        row.addStretch()
         self.column.addWidget(actions)
         self.provider = CodingProviderChoice()
         self.provider.setCurrentIndex(self.provider.findData(self.draft.get("provider", "auto")))
@@ -359,10 +368,7 @@ class SetupPages(QFrame):
         self.workspace_name.setAccessibleName("Workspace name")
         self.workspace_name.setMinimumHeight(44)
         self.column.addWidget(self.workspace_name)
-        self.workspace_ack = QCheckBox(
-            "Let Aedrova work in this workspace. You approve each change."
-        )
-        self.column.addWidget(self.workspace_ack)
+        self.column.addWidget(self.workspace_consent())
         self.create_button = button("Create workspace", role="primary")
         self.create_button.setMinimumHeight(44)
         self.create_button.setEnabled(False)
@@ -395,6 +401,21 @@ class SetupPages(QFrame):
         self.flow.primary.hide()
         self.flow.skip.hide()
         self.flow.actions.setVisible(not self.flow.back.isHidden())
+
+    def workspace_consent(self):
+        """A checkbox whose sentence wraps: its own text cannot, and was cut off when narrow."""
+        text = "Let Aedrova work in this workspace. You approve each change."
+        row = QFrame()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        self.workspace_ack = QCheckBox()
+        self.workspace_ack.setAccessibleName(text)
+        layout.addWidget(self.workspace_ack, alignment=Qt.AlignmentFlag.AlignTop)
+        words = label(text, wrap=True)
+        words.mouseReleaseEvent = lambda _event: self.workspace_ack.click()
+        layout.addWidget(words, 1)
+        return row
 
     def sync_create_button(self, *_):
         self.create_button.setEnabled(

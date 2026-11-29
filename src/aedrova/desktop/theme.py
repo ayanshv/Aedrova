@@ -146,6 +146,24 @@ def title_font_family():
     return _title_font_family
 
 
+def aura_styles(t):
+    """The workspace's bars and lists are see-through, so the colour behind them shows."""
+    veil = QColor(t.header)
+    bar = f"rgba({veil.red()},{veil.green()},{veil.blue()},140)"
+    return f"""
+    QFrame#Topbar {{ background: {bar}; }}
+    QFrame#ChannelHeader, QFrame#Rail, QWidget#Segments {{ background: transparent; }}
+    QDialog#ConversationPeople {{ background: transparent; }}
+    QDialog#ConversationPeople QListWidget#ChatResults {{ background: transparent;
+        border: none; padding: 0; }}
+    QDialog#ConversationPeople QListWidget#ChatResults::item {{ background: {t.surface};
+        border: 1px solid {t.border}; border-radius: 12px; margin: 0 0 8px 0; }}
+    QDialog#ConversationPeople QListWidget#ChatResults::item:hover {{ background: {t.hover}; }}
+    QWidget#Root QLabel[role='muted'], QWidget#Root QLabel[role='section'],
+    QWidget#Root QLabel#ShortcutFooter {{ color: {t.secondary}; }}
+    """
+
+
 def stylesheet(t: Theme, *, reduced_transparency=False):
 
     family = title_font_family()
@@ -514,7 +532,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         background: {t.surface}; padding: 5px; }}
     QListWidget#DotList::item {{ padding: 8px 10px; border: none; border-radius: 8px; }}
     QListWidget#DotList::item:selected {{ background: {t.accent_bg}; color: {t.accent_text}; }}
-    """
+    """ + ("" if reduced_transparency else aura_styles(t))
 
 
 class RoundedTooltips(QObject):

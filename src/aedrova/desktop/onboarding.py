@@ -352,3 +352,5 @@ class SpotlightTour(QWidget):
         self.deleteLater()
         self.window.tour = None
         self.window.composer.editor.setFocus()
+        if status == "skipped":
+            self.window.notify("Guide skipped. Reopen it anytime from your account button.")

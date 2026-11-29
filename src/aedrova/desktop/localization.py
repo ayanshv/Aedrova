@@ -269,7 +269,12 @@ class Localizer(QObject):
                     translated = self.text(source)
                     if widget.property("aedrovaPlainReply"):
                         # Choices and actions live in their own widgets under the answer.
-                        rendered = markdown_html(translated, base_font=widget.font(), agent=True)
+                        rendered = markdown_html(
+                            translated,
+                            base_font=widget.font(),
+                            agent=True,
+                            documents=widget.property("aedrovaDocuments") or (),
+                        )
                     else:
                         rendered = markdown_html(
                             translated,
@@ -278,6 +283,7 @@ class Localizer(QObject):
                             options=widget.property("aedrovaReplyOptions"),
                             rating=widget.property("aedrovaReplyRating") or "",
                             file_summary=widget.property("aedrovaFileSummary"),
+                            documents=widget.property("aedrovaDocuments") or (),
                         )
                     if widget.text() != rendered:
                         widget.setText(rendered)

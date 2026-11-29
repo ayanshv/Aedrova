@@ -100,12 +100,16 @@ def project_slug(task):
             "of",
             "in",
             "on",
+            "start",
+            "new",
+            "project",
+            "which",
         }
     ]
     return "-".join(words[:4])[:40].strip("-") or "new-project"
 
 
-def ensure_project(window, task, root=None):
+def ensure_project(window, task, root=None, *, fresh=False):
     """Give a first build somewhere to live: a fresh folder, connected for background builds.
 
     Without a project, "build me a calculator" had nowhere to put its files and fell back to
@@ -113,7 +117,7 @@ def ensure_project(window, task, root=None):
     work still goes through the review step before it is applied.
     """
     saved = binding(window)
-    if saved.get("folder"):
+    if saved.get("folder") and not fresh:
         return None
     base = Path(root) if root else projects_root()
     base.mkdir(parents=True, exist_ok=True)
@@ -123,6 +127,7 @@ def ensure_project(window, task, root=None):
         number += 1
     folder.mkdir()
     data = {**saved, "folder": str(folder), "provider": saved.get("provider", "codex")}
+    data.pop("repository", None)  # the old project's repository does not follow
     if "background_build" not in saved:  # an explicit choice, either way, is never overridden
         data["background_build"] = True
     save_binding(window, data)

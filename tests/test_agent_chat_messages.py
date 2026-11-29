@@ -285,7 +285,7 @@ def test_choice_buttons_and_text_box_continue_the_work_immediately(qtbot, tmp_pa
     )
     card = window.agent_feed.reply_row.choice_card
     card.buttons[1].click()
-    assert sent == ["@Aedrova Please continue with this option: Python calculator"]
+    assert sent == ['@Aedrova In answer to your question "Which one?": Python calculator']
     assert not card.buttons[0].isEnabled() and not card.input.isEnabled()  # one answer only
 
     window.agent_feed.clear()
@@ -296,7 +296,9 @@ def test_choice_buttons_and_text_box_continue_the_work_immediately(qtbot, tmp_pa
     other = window.agent_feed.reply_row.choice_card
     other.input.setText("A scientific calculator in Rust")
     other.send_button.click()
-    assert sent[-1] == "@Aedrova A scientific calculator in Rust"
+    assert sent[-1] == (
+        '@Aedrova In answer to your question "Which one?": A scientific calculator in Rust'
+    )
 
 
 def test_newest_chat_reply_offers_buttons_and_no_choice_links(qtbot, tmp_path, monkeypatch):

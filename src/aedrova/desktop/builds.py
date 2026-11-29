@@ -1,6 +1,7 @@
 """Private local build studio using real provider runtimes."""
 
 import json
+import re
 import threading
 import time
 from contextlib import nullcontext
@@ -326,7 +327,11 @@ class BuildJob(QRunnable):
                     )
                     if self.runner.cancelled.is_set():
                         raise BuildCancelled() from None
-                    validate_citations(self.context, result)
+                    # Asked once. A new project often has nothing to cite, and the person reads
+                    # the plan before approving it, so only invented sources still stop it.
+                    if not validate_citations(self.context, result, require=False):
+                        if not re.search(r"(?i)sources:\W*none", result):
+                            result += "\n\nSources: none cited"
             if not self.plan and not question:
                 from aedrova.agents.checkout import hoist_misplaced_project
 

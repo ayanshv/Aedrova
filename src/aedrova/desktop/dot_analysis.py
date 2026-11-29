@@ -16,10 +16,12 @@ from PySide6.QtCore import (
     QTimer,
 )
 
+from aedrova.agents import decision
 from aedrova.agents.context import WorkspaceContext, authorize, gather
 from aedrova.agents.managed import ManagedClient, application_ai_origin
 from aedrova.agents.replies import needs_sources, small_talk, workspace_recap
 from aedrova.agents.runtime import RESPONSE_STYLE, LocalRunner, readable_error
+from aedrova.desktop import documents
 from aedrova.desktop.builds import Signals
 from aedrova.dots.client import client, recheck, retrieve
 
@@ -37,6 +39,7 @@ class QueryJob(QRunnable):
         private_history=None,
         include_workspace=False,
         project_folder="",
+        can_build=False,
     ):
         super().__init__()
         self.service, self.workspace, self.channel, self.task, self.provider = (
@@ -65,6 +68,7 @@ class QueryJob(QRunnable):
         )
         self.recap = workspace_recap(source_question)
         self.private_history = private_history
+        self.can_build = can_build and private_history is None
         self.include_workspace = include_workspace
         self.project_folder = (
             project_folder
@@ -92,6 +96,11 @@ class QueryJob(QRunnable):
         )
         self.runner = LocalRunner(report)
 
+    def _stream(self, text):
+        """Show the reply as it arrives, but never the build marker."""
+        if not (self.can_build and decision.may_be_marker(text)):
+            self.signals.reply.emit(text)
+
     def run(self):
         managed = None
         try:
@@ -114,6 +123,7 @@ class QueryJob(QRunnable):
                 )
             )
             encoded, retrieval_task = "", self.task
+            building = False
             if private:
                 history = [
                     {"role": row["role"], "body": row["body"]} for row in self.private_history[-40:]
@@ -285,10 +295,9 @@ class QueryJob(QRunnable):
                     "commands, edit files, invent results, or claim unavailable metrics. "
                     "Cite evidence with its exact citation identifiers when available. "
                     "Explain source limits and uncertainty concisely. "
-                    "You cannot create or edit files in this reply. If the person asks you to "
-                    "build or change software, do not paste a full program or file; say you "
-                    "will build it in their project and ask them to send it as a build "
-                    "request, for example starting with the word build."
+                    + documents.INSTRUCTIONS
+                    + " "
+                    + (decision.INSTRUCTIONS if self.can_build else decision.NO_BUILDS)
                 )
                 if self.recap and (not private or self.include_workspace):
                     prompt += (
@@ -333,15 +342,18 @@ class QueryJob(QRunnable):
                     prompt,
                     context=context.text,
                     web=web,
-                    emit=self.signals.reply.emit if not self.sources else None,
+                    emit=self._stream if not self.sources else None,
                 )
+                building = self.can_build and decision.chose_to_build(result)
                 if private and (not result.strip() or len(result) > 20000):
                     raise ValueError(
                         "Ask for a shorter reply; this answer exceeded the chat limit."
                     )
-                if self.sources:
+                if self.sources and not building:
                     self.signals.progress.emit("Checking reply sources…")
-                validate_citations(context, result)
+                # Invented sources are still refused. A plain answer that cites nothing is not:
+                # only research that was asked to use sources has to show them.
+                validate_citations(context, result, require=bool(self.sources) and not building)
                 recheck(api, context)
                 from aedrova.dots.client import research_source_links
 
@@ -358,8 +370,12 @@ class QueryJob(QRunnable):
             from aedrova.agents.context import recheck_slack
 
             uses_slack = recheck_slack(self.service, context)
-            outcome = {"text": result}
-            if not private:
+            outcome = (
+                {"build": True, "new_project": decision.wants_new_project(result)}
+                if building
+                else {"text": result}
+            )
+            if not private and not building:
                 outcome["source_channels"] = sorted(context.channel_ids or {self.channel})
                 outcome["shareable"] = (
                     not uses_slack
@@ -389,7 +405,7 @@ class QueryJob(QRunnable):
         self.signals.finished.emit(outcome)
 
 
-def start_analysis(window, task, *, bud=None):
+def start_analysis(window, task, *, bud=None, on_build=None):
     from aedrova.desktop.dots import shelf_rows
 
     bud_avatar = shelf_rows([bud])[0]["config"] if bud else None
@@ -471,6 +487,7 @@ def start_analysis(window, task, *, bud=None):
             provider,
             bud=bud,
             project_folder=project,
+            can_build=on_build is not None,
         )
         window.archive_finished_agent()
 
@@ -542,6 +559,16 @@ def start_analysis(window, task, *, bud=None):
                         "Ask again to use the current folder.",
                         "error": True,
                     }
+                if result.get("build"):
+                    # The build uses whatever is on screen, so it must still be this chat.
+                    if (window.workspace_id, window.channel_id) == (workspace, channel):
+                        window.agent_feed.clear()
+                        if on_build(result.get("new_project", False)):
+                            return
+                        text = "I could not start the build. Check the project and send it again."
+                    else:
+                        text = "Send that again from this conversation and I will build it."
+                    result = {"text": text, "error": True}
                 window.finish_conversation_response(
                     workspace,
                     channel,

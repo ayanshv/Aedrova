@@ -110,6 +110,7 @@ def test_legacy_queue_is_paused_for_explicit_migration(qtbot, tmp_path, monkeypa
     assert not called and not list(source.iterdir())
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 def test_central_builder_remains_available_without_dots(qtbot, tmp_path, monkeypatch):
     window, service, source = configured(qtbot, tmp_path, monkeypatch)
     window.account_dialog.snapshot["dots"] = []

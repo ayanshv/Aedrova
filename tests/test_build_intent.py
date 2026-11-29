@@ -1,58 +1,84 @@
-"""A request to build software starts a real build in the person's project, not pasted code."""
+"""The agent decides whether a mention is a build; a build starts in the person's project."""
 
 import pytest
-from test_connected import setup
+from test_connected import setup, snapshot
 
-from aedrova.agents.intent import wants_build
+from aedrova.agents import decision
+from aedrova.agents.runtime import LocalRunner
 from aedrova.desktop.projects import binding, ensure_project, project_slug, save_binding
 
-BUILD_REQUESTS = [
-    "Can you build a python only calculator locally?",
-    "could you make me a todo app",
-    "i want a calculator in python",
-    "write a script that renames files",
-    "please create a landing page",
-    "I need you to fix the login bug",
-    "let's add dark mode to the settings page",
-    "make a python calculator",
-    "set up a react project",
-    "hey can you build a cli tool",
-    "I want you to implement the export feature",
-    "go ahead and refactor the parser",
-    "can you write a function that parses dates",
-]
-CONVERSATION = [
-    "can you explain how the build works",
-    "what did we decide about the launch",
-    "write an email to the team",
-    "make a summary of the meeting",
-    "create a plan for next week",
-    "can you summarize the repo",
-    "how do I build a calculator",
-    "add me to the channel",
-    "please don't build anything yet",
-    "what is a calculator",
-    "I want a coffee",
-    "can you fix my typo in this sentence",
-    "tell me about the project",
-    "who wrote the script",
-    "show me how to build a bot",
-]
+
+def test_only_the_bare_marker_counts_as_a_decision_to_build():
+    for reply in ("AEDROVA_BUILD", "`AEDROVA_BUILD`", "**AEDROVA_BUILD**.\n", "aedrova_build"):
+        assert decision.chose_to_build(reply)
+    for reply in ("", "Here is how AEDROVA_BUILD works.", "AEDROVA_BUILD then more text"):
+        assert not decision.chose_to_build(reply)
+    assert decision.may_be_marker("AEDRO") and decision.may_be_marker("`AEDROVA_BUILD")
+    assert not decision.may_be_marker("Sure, here is the answer")
 
 
-@pytest.mark.parametrize("text", BUILD_REQUESTS)
-def test_requests_to_build_software_are_builds(text):
-    assert wants_build(text)
+def decided(window, qtbot, monkeypatch, reply):
+    """Send a mention through the real reply job, with the model's answer given."""
+    prompts, started, shown = [], [], []
+    service = window.account_dialog.service
+
+    def inventory(_workspace, *_):
+        return snapshot()
+
+    service.context_snapshot = inventory
+    service.fork_for_context = lambda: service
+    service.close_context = lambda: None
+    service.conversation_snapshot = inventory
+    monkeypatch.setattr("aedrova.desktop.dot_analysis.application_ai_origin", lambda: "")
+
+    def answer(self, provider, project, prompt, *, emit=None, **kwargs):
+        prompts.append(prompt)
+        if emit:
+            for end in range(1, len(reply) + 1):
+                emit(reply[:end])
+        return reply
+
+    monkeypatch.setattr(LocalRunner, "answer", answer)
+    monkeypatch.setattr(
+        "aedrova.desktop.builds.start_background_build",
+        lambda win, request, **options: started.append(request) or True,
+    )
+    monkeypatch.setattr("aedrova.desktop.projects.projects_root", lambda: window.made)
+    monkeypatch.setattr(window.agent_feed, "set_reply", shown.append)
+    return prompts, started, shown
 
 
-@pytest.mark.parametrize("text", CONVERSATION)
-def test_questions_and_everyday_writing_stay_replies(text):
-    assert not wants_build(text)
+def test_the_agent_can_start_a_build_for_any_wording(qtbot, tmp_path, monkeypatch):
+    window, _ = setup(qtbot, tmp_path)
+    window.made = tmp_path / "made"
+    prompts, started, shown = decided(window, qtbot, monkeypatch, decision.BUILD)
+    request = "got an idea: flashcards for kids learning fractions, get going"
+
+    assert window.start_agent_request("@Aedrova " + request)
+    qtbot.waitUntil(lambda: bool(started), timeout=10000)
+
+    assert started == [request] and len(prompts) == 1
+    assert decision.INSTRUCTIONS in prompts[0] and request in prompts[0]
+    assert not shown  # the marker is never put in the chat
+    assert binding(window)["folder"].startswith(str(tmp_path / "made"))
+    assert window.dot_query is None
 
 
-def test_code_in_a_message_does_not_confuse_the_intent():
-    assert not wants_build("what does `build the app` mean in this log")
-    assert wants_build("can you build a tool that reads ```{ a: 1 }``` and prints it")
+def test_an_answer_from_the_agent_stays_an_answer(qtbot, tmp_path, monkeypatch):
+    window, _ = setup(qtbot, tmp_path)
+    window.made = tmp_path / "made"
+    text = "A calculator like that could ask a guiding question first."
+    _, started, shown = decided(window, qtbot, monkeypatch, text)
+    finished = []
+    monkeypatch.setattr(
+        window, "finish_conversation_response", lambda *a, **k: finished.append(a[3])
+    )
+
+    assert window.start_agent_request("@Aedrova build me an opinion: is this a good idea?")
+    qtbot.waitUntil(lambda: bool(finished), timeout=10000)
+
+    assert finished == [text] and not started and not binding(window).get("folder")
+    assert shown and shown[-1] == text
 
 
 def test_project_names_come_from_the_request():
@@ -74,6 +100,7 @@ def test_first_build_gets_a_fresh_project_and_never_replaces_an_existing_one(qtb
     assert second == root / "python-calculator-2"
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 def test_asking_for_a_calculator_without_a_project_starts_a_build(qtbot, tmp_path, monkeypatch):
     window, _ = setup(qtbot, tmp_path)
     monkeypatch.setattr("aedrova.desktop.projects.projects_root", lambda: tmp_path / "made")
@@ -146,6 +173,7 @@ def test_named_project_is_created_in_documents_and_connected(qtbot, tmp_path):
     assert use_named_project(window, "Soysee", "documents", home=tmp_path) == folder  # reuse
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 def test_asking_for_a_named_project_moves_the_build_there(qtbot, tmp_path, monkeypatch):
     window, _ = setup(qtbot, tmp_path)
     (tmp_path / "Documents").mkdir()
@@ -204,6 +232,7 @@ def test_a_folder_only_request_is_answered_directly_with_no_build(qtbot, tmp_pat
     assert binding(window)["folder"] == str(tmp_path / "Documents" / "Test Calc")
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 def test_a_mixed_request_tells_the_builder_the_folder_already_exists(qtbot, tmp_path, monkeypatch):
     window, _ = setup(qtbot, tmp_path)
     (tmp_path / "Documents").mkdir()
@@ -220,3 +249,58 @@ def test_a_mixed_request_tells_the_builder_the_folder_already_exists(qtbot, tmp_
     assert len(started) == 1
     assert "already exists" in started[0] and "do not try to create it" in started[0]
     assert "create the basic MVP UI" in started[0]
+
+
+def test_something_new_gets_its_own_folder_not_the_connected_project(qtbot, tmp_path, monkeypatch):
+    window, _ = setup(qtbot, tmp_path)
+    window.made = tmp_path / "made"
+    existing = tmp_path / "company app"
+    existing.mkdir()
+    save_binding(
+        window,
+        {
+            "folder": str(existing),
+            "provider": "codex",
+            "repository": "a/b",
+            "background_build": True,
+        },
+    )
+    _, started, shown = decided(window, qtbot, monkeypatch, decision.NEW_PROJECT)
+
+    assert window.start_agent_request("@Aedrova start a new project, a maths calculator")
+    qtbot.waitUntil(lambda: bool(started), timeout=10000)
+
+    saved = binding(window)
+    assert saved["folder"].startswith(str(tmp_path / "made")) and "repository" not in saved
+    assert not any(existing.iterdir()) and not shown
+
+
+def test_a_change_to_the_current_project_stays_in_it(qtbot, tmp_path, monkeypatch):
+    window, _ = setup(qtbot, tmp_path)
+    window.made = tmp_path / "made"
+    existing = tmp_path / "company app"
+    existing.mkdir()
+    save_binding(window, {"folder": str(existing), "provider": "codex", "background_build": True})
+    _, started, _ = decided(window, qtbot, monkeypatch, decision.BUILD)
+
+    assert window.start_agent_request("@Aedrova the save button does nothing, sort it out")
+    qtbot.waitUntil(lambda: bool(started), timeout=10000)
+    assert binding(window)["folder"] == str(existing)
+
+
+def test_a_failed_included_run_says_why_without_secrets_or_addresses():
+    from types import SimpleNamespace
+
+    from aedrova.agents.runtime import service_reason
+
+    raw = (
+        "{'message': 'unexpected status 403 Forbidden: Your allowance is used up. "
+        + "t" * 40
+        + ", url: https://example.test/gateway/codex/v1/responses', 'codexErrorInfo': 'other'}"
+    )
+    reason = service_reason(raw, "t" * 40)
+    assert reason == "Your allowance is used up (code 403)."
+    runner = LocalRunner(lambda _: None)
+    runner.managed = SimpleNamespace(token="t" * 40)
+    assert "Your allowance is used up" in str(runner.failure(raw))
+    assert "Check your workspace plan" in str(runner.failure("Incomplete run"))

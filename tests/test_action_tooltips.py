@@ -13,7 +13,7 @@ def test_labels_match_what_the_icon_shows_now():
     assert reply_action_label(good) == "Good response"
     assert reply_action_label(good, rating="good") == "Good response (selected)"
     assert reply_action_label(bad, rating="good") == "Bad response"
-    assert reply_action_label(ACTION_PREFIX + "pdf").startswith("Save the full response")
+    assert reply_action_label(ACTION_PREFIX + "pdf") is None  # replies are never files
     assert reply_action_label(ACTION_PREFIX + "more") is None  # the removed menu button
     assert reply_action_label("https://example.com") is None
 
@@ -110,6 +110,6 @@ def test_icons_carry_no_native_title_tooltip_that_could_double_up():
 
     document = QTextDocument()
     document.setPlainText("Answer")
-    append_response_actions(document, (), "", long_words=900)
+    append_response_actions(document, (), "")
     html = document.toHtml()
     assert 'title="' not in html and 'alt="Copy response"' in html

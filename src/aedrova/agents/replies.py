@@ -6,7 +6,7 @@ import re
 
 import httpx
 
-from aedrova.agents.runtime import BuildCancelled
+from aedrova.agents.runtime import HOSTED_TOOLS_REFUSED, BuildCancelled
 
 
 def greeting_reply(question):
@@ -128,7 +128,13 @@ def reply(
     The gateway retains membership checks, reservations and conservative settlement.
     Poll cancellation even when the upstream connection is waiting for its first byte.
     """
-    return asyncio.run(_reply(access, prompt, cancelled, emit, timeout, web, effort))
+    try:
+        return asyncio.run(_reply(access, prompt, cancelled, emit, timeout, web, effort))
+    except RuntimeError as exc:
+        if not (web and str(exc).startswith(HOSTED_TOOLS_REFUSED)):
+            raise
+        # The service has no web search: answer without it rather than not at all.
+        return asyncio.run(_reply(access, prompt, cancelled, emit, timeout, False, effort))
 
 
 def reply_request(access, prompt, web=False, effort="low"):
@@ -208,6 +214,7 @@ async def _reply(access, prompt, cancelled, emit, timeout, web=False, effort="lo
                             "Monthly AI budget reached.",
                             "Monthly AI request limit reached.",
                             "Shared five-hour AI capacity reached.",
+                            HOSTED_TOOLS_REFUSED,
                         )
                     )
                     and access.token not in message

@@ -246,3 +246,12 @@ def test_a_self_contained_plan_may_declare_that_it_needs_no_sources():
     with pytest.raises(ValueError, match="omitted"):
         validate_citations(context, "We discussed whether sources: none needed would be fine.")
     assert "Sources: none needed" in inspect.getsource(runtime)
+
+
+def test_a_reply_may_cite_nothing_but_never_an_invented_source():
+    from test_context_retrieval import corpus
+
+    context = corpus()
+    assert validate_citations(context, "Here is how I would start.", require=False) == []
+    with pytest.raises(ValueError, match="unknown source"):
+        validate_citations(context, "Based on [message:invented].", require=False)

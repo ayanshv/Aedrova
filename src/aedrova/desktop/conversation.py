@@ -63,6 +63,13 @@ from shiboken6 import isValid
 from aedrova.desktop.attachment_previews import preview_height
 from aedrova.desktop.brand import paint_brand_mark
 from aedrova.desktop.controls import AppMenu
+from aedrova.desktop.documents import (
+    append_document_cards,
+    plain_markdown,
+    preview_document,
+    save_document,
+    split_documents,
+)
 from aedrova.desktop.emojis import QUICK_EMOJI, pick_emoji
 from aedrova.desktop.materials import SpringButton, system_font
 from aedrova.desktop.response_actions import (
@@ -71,11 +78,10 @@ from aedrova.desktop.response_actions import (
     HoverTip,
     append_response_actions,
     citations,
+    closing_question,
     compact_citations,
-    long_reply,
     reply_action_label,
     response_parts,
-    write_reply_file,
 )
 from aedrova.desktop.theme import LIGHT, Theme, link_color
 
@@ -261,6 +267,11 @@ def human_time(raw, now=None, *, clock_only=False):
     return moment.strftime(pattern) + clock
 
 
+def agent_words(body):
+    """What the agent said, without its choices or the documents it created."""
+    return split_documents(response_parts(body)[0])[0]
+
+
 class SafeDocument(QTextDocument):
     def loadResource(self, resource_type, url):
 
@@ -315,7 +326,7 @@ def space_agent_response(document):
 
 def markdown_html(
     text, *, base_font=None, agent=False, options=None, rating="", file_summary=None,
-    show_choices=True, copied=False, long_words=None,
+    show_choices=True, copied=False, documents=(),
 ):
     document = markdown_document(text, base_font=base_font)
     action_images = set()
@@ -330,10 +341,18 @@ def markdown_html(
             card_background=palette.color(QPalette.ColorRole.AlternateBase).name(),
             show_choices=show_choices,
             copied=copied,
-            long_words=long_words,
+            documents=documents,
         )
     elif agent:
         compact_citations(document, color=QApplication.palette().link().color().name())
+        if documents:
+            append_document_cards(
+                QTextCursor(document),
+                documents,
+                prefix=ACTION_PREFIX,
+                link_color=QApplication.palette().link().color().name(),
+                background=QApplication.palette().color(QPalette.ColorRole.AlternateBase).name(),
+            )
     if agent:
         space_agent_response(document)
     def keep_action_image(match):
@@ -386,11 +405,6 @@ class MessageDelegate(QStyledItemDelegate):
             if voice_only:
                 text = ""
                 hint = ""
-            long_words = None
-            if message.agent:
-                shortened = long_reply(text)
-                if shortened:
-                    text, long_words = shortened
             if hint:
                 text += "\n\n_" + hint + "_"
             document.setMarkdown(
@@ -405,7 +419,7 @@ class MessageDelegate(QStyledItemDelegate):
                     card_background=self.theme.surface,
                     show_choices=False,  # the newest reply offers buttons instead
                     copied=copied,
-                    long_words=long_words,
+                    documents=split_documents(response_parts(message.body)[0])[1],
                 )
                 space_agent_response(document)
             block = document.begin()
@@ -427,7 +441,9 @@ class MessageDelegate(QStyledItemDelegate):
                         action = fragment.charFormat().anchorHref()
                         color = self.theme.link
                         if action.startswith(ACTION_PREFIX):
-                            if not action.startswith(ACTION_PREFIX + "choice-"):
+                            if not action.startswith(
+                                (ACTION_PREFIX + "choice-", ACTION_PREFIX + "document-")
+                            ):
                                 color = self.theme.muted
                             elif self.theme.name == "dark":
                                 color = link_color(True)
@@ -539,9 +555,8 @@ class MessageDelegate(QStyledItemDelegate):
             painter.setOpacity(0.4 + 0.6 * progress)
         selected = option.state & QStyle.StateFlag.State_Selected
         hovered = option.state & QStyle.StateFlag.State_MouseOver
-        if (selected or hovered) and t.name == "light":
-            painter.fillRect(rect, QColor(t.surface))
-        if selected and t.name == "dark":
+        # No block behind a message: its edges showed as hard lines across the background.
+        if selected:
             painter.fillRect(
                 QRectF(rect.x() + 8, rect.y() + 12, 2, rect.height() - 24), QColor(t.accent)
             )
@@ -811,7 +826,7 @@ class MessageView(QListView):
     files_dropped = Signal(list)
     link_requested = Signal(str)
     agent_choice_requested = Signal(str, str)
-    agent_choice_submitted = Signal(str, str, bool)
+    agent_choice_submitted = Signal(str, str, bool, str)
 
     def __init__(self, parent=None, *, allow_threads=True):
         super().__init__(parent)
@@ -1088,13 +1103,15 @@ class MessageView(QListView):
         action = link.removeprefix(ACTION_PREFIX)
         body, options = response_parts(raw)
         if action in ("copy", "copy-markdown"):
-            text = body if action == "copy-markdown" else markdown_document(body).toPlainText()
+            text = plain_markdown(body)
+            if action == "copy":
+                text = markdown_document(text).toPlainText()
             if options:
                 text += "\n\n" + "\n".join(f"{i}. {option}" for i, option in enumerate(options, 1))
             QApplication.clipboard().setText(text)
             self.show_copied(identifier, row)
-        elif action in ("pdf", "markdown-file"):
-            self.save_reply_file(body, "pdf" if action == "pdf" else "md")
+        elif action.startswith("document-"):
+            self.open_document(body, action.removeprefix("document-"))
         elif action in ("good", "bad"):
             rating = "" if self.reply_feedback.get(identifier) == action else action
             self.reply_feedback[identifier] = rating
@@ -1114,38 +1131,14 @@ class MessageView(QListView):
             if index < len(options):
                 self.agent_choice_requested.emit(author, options[index])
 
-    def save_reply_file(self, body, kind):
-        """Save the whole reply as a file the person can keep, then open it."""
-        from datetime import datetime
-        from pathlib import Path
-
-        from PySide6.QtCore import QStandardPaths, QUrl
-        from PySide6.QtGui import QDesktopServices
-        from PySide6.QtWidgets import QFileDialog
-
-        folder = (
-            QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
-            or str(Path.home())
-        )
-        default = str(Path(folder) / f"Aedrova response {datetime.now():%Y-%m-%d %H%M}.{kind}")
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Save response",
-            default,
-            "PDF document (*.pdf)" if kind == "pdf" else "Markdown (*.md)",
-        )
-        window = self.window()
-        if not path:
-            return
-        try:
-            write_reply_file(path, body, kind)
-        except OSError:
-            if hasattr(window, "notify"):
-                window.notify("The response could not be saved there. Choose another folder.")
-            return
-        if hasattr(window, "notify"):
-            window.notify(f"Saved {Path(path).name}")
-        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+    def open_document(self, body, action):
+        index, _, what = action.partition("-")
+        documents = split_documents(body)[1]
+        if index.isdigit() and int(index) < len(documents):
+            if what == "pdf":
+                save_document(self, *documents[int(index)])
+            elif what == "preview":
+                preview_document(self, *documents[int(index)])
 
     def show_copied(self, identifier, row=None):
         """The copy icon becomes a check for a moment, right where the person clicked."""
@@ -1635,7 +1628,7 @@ class MessageView(QListView):
         return None
 
     def display_body(self, message):
-        body = response_parts(message.body)[0] if message.agent else message.body
+        body = agent_words(message.body) if message.agent else message.body
         localizer = self.reader_localizer()
         if not localizer or message.id in localizer.originals or message.unsent:
             return body
@@ -1647,7 +1640,7 @@ class MessageView(QListView):
             return ""
         from aedrova.localization import LANGUAGES
 
-        original = response_parts(message.body)[0] if message.agent else message.body
+        original = agent_words(message.body) if message.agent else message.body
         translated = self.display_body(message)
         if translated != original:
             return (
@@ -1707,7 +1700,7 @@ class MessageView(QListView):
 
         def chosen(value, free, identifier=message.id):
             self.answered_choices.add(identifier)
-            self.agent_choice_submitted.emit(author, value, free)
+            self.agent_choice_submitted.emit(author, value, free, closing_question(message.body))
             self.show_messages(self.source_messages, force=True)
 
         card.chosen.connect(chosen)

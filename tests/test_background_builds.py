@@ -38,6 +38,7 @@ def configured(qtbot, tmp_path, monkeypatch):
     return window, service, root
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 def test_mention_plans_and_builds_without_dialog(qtbot, tmp_path, monkeypatch):
     window, service, root = configured(qtbot, tmp_path, monkeypatch)
     runs = []
@@ -65,6 +66,7 @@ def test_mention_plans_and_builds_without_dialog(qtbot, tmp_path, monkeypatch):
     assert not window.stop_agent.isVisible()
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 def test_legacy_planning_consent_does_not_authorize_coding(qtbot, tmp_path):
     window, _ = setup(qtbot, tmp_path)
     save_binding(window, {"folder": str(tmp_path), "auto_plan": True})
@@ -329,6 +331,7 @@ def test_visible_controls_do_not_require_plan_creation(qtbot, tmp_path):
     assert dialog.start_button.isVisible()
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 def test_a_plan_without_citations_is_asked_once_to_cite_before_failing(
     qtbot, tmp_path, monkeypatch
 ):
@@ -353,6 +356,7 @@ def test_a_plan_without_citations_is_asked_once_to_cite_before_failing(
     assert [plan for plan, _ in prompts] == [True, True, False]
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 def test_a_build_that_writes_under_the_documents_path_is_repaired_before_review(
     qtbot, tmp_path, monkeypatch
 ):
@@ -382,3 +386,23 @@ def test_a_build_that_writes_under_the_documents_path_is_repaired_before_review(
     assert (dialog.project / "calculator.py").is_file()
     assert not (dialog.project / "Documents").exists()
     assert not (target / "calculator.py").exists()  # applying still needs the person's review
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_a_plan_that_still_cites_nothing_goes_ahead_and_says_so(qtbot, tmp_path, monkeypatch):
+    window, service, root = configured(qtbot, tmp_path, monkeypatch)
+    plans = []
+
+    def run(self, provider, project, prompt, *, plan):
+        if plan:
+            plans.append(prompt)
+            return "Create hello.py."  # never cites, even when asked again
+        (project / "hello.py").write_text("hello = True\n")
+        return "Implemented hello.py"
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    window.composer.editor.setPlainText("@Aedrova build our feature")
+    window.send_message(window.composer.editor.toPlainText())
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    assert len(plans) == 2

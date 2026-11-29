@@ -66,11 +66,12 @@ def onboarding_styles(theme):
         stylesheet(theme)
         + f"""
         QDialog {{background:{theme.bg};}}
+        QDialog#EmbeddedProfile {{background:transparent;}}
         QScrollArea#ZenSettings {{background:transparent;border:0;}}
         QWidget#ZenSettingsBody {{background:{theme.bg};border:0;}}
         QPushButton {{border-radius:10px;padding:8px 16px;}}
         QPushButton#OnboardingBack {{background:transparent;border:0;color:{theme.muted};
-            padding:8px 10px;}}
+            padding:8px 0;}}
         QPushButton#OnboardingBack:hover {{color:{theme.text};}}
         QFrame#FeatureRow {{background:{
             "rgba(255,255,255,0.80)" if theme.name == "light" else theme.surface

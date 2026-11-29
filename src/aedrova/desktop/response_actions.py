@@ -9,6 +9,7 @@ from html import escape
 from PySide6.QtCore import QBuffer, QIODevice, QUrl
 from PySide6.QtGui import QColor, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument
 
+from aedrova.desktop.documents import append_document_cards
 from aedrova.desktop.icons import icon
 
 ACTION_PREFIX = "aedrova-reply:"
@@ -26,10 +27,7 @@ REPLY_ACTIONS = (
     ("good", "Good response", "thumb_up"),
     ("bad", "Bad response", "thumb_down"),
 )
-REPLY_ACTION_LABELS = {ACTION_PREFIX + action: title for action, title, _ in REPLY_ACTIONS} | {
-    ACTION_PREFIX + "pdf": "Save the full response as a PDF",
-    ACTION_PREFIX + "markdown-file": "Save the full response as Markdown",
-}
+REPLY_ACTION_LABELS = {ACTION_PREFIX + action: title for action, title, _ in REPLY_ACTIONS}
 
 
 def reply_action_label(link, *, copied=False, rating=""):
@@ -88,54 +86,6 @@ class HoverTip:
         self.move(None, None, None)
 
 
-LONG_REPLY_CHARS = 2400
-LONG_REPLY_LINES = 45
-PREVIEW_CHARS = 900
-
-
-def long_reply(body):
-    """(preview, word count) for a reply too long to sit in the chat, else None.
-
-    The conversation keeps the full text; the chat shows the opening and offers the whole
-    thing as a file, so a long answer never pushes the rest of the channel off screen.
-    """
-    text = str(body or "").strip()
-    if len(text) <= LONG_REPLY_CHARS and text.count("\n") <= LONG_REPLY_LINES:
-        return None
-    cut = text[:PREVIEW_CHARS]
-    paragraph = cut.rfind("\n\n")
-    if paragraph > PREVIEW_CHARS // 3:
-        cut = cut[:paragraph]
-    else:
-        sentence = max(cut.rfind(". "), cut.rfind("\n"))
-        if sentence > PREVIEW_CHARS // 3:
-            cut = cut[: sentence + 1]
-    if cut.count("```") % 2:  # never leave a code block open
-        cut = cut[: cut.rfind("```")]
-    return cut.rstrip() + "\n\n…", len(text.split())
-
-
-def write_reply_file(path, body, kind):
-    """Save a reply as a PDF or Markdown file the person can keep and share."""
-    from pathlib import Path
-
-    text = str(body).strip() + "\n"
-    if kind == "md":
-        Path(path).write_text(text, encoding="utf-8")
-        return
-    from PySide6.QtCore import QMarginsF
-    from PySide6.QtGui import QFont, QPageLayout, QPageSize, QPdfWriter
-
-    document = QTextDocument()
-    document.setDefaultFont(QFont("Helvetica", 11))
-    document.setMarkdown(text)
-    writer = QPdfWriter(str(path))
-    writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
-    writer.setPageMargins(QMarginsF(18, 18, 18, 18), QPageLayout.Unit.Millimeter)
-    writer.setTitle("Aedrova response")
-    document.print_(writer)
-
-
 def citations(text):
     return tuple(
         dict.fromkeys(match[0].translate(_DASHES).lower() for match in _SOURCE.finditer(text))
@@ -191,6 +141,42 @@ def streaming_body(text):
     return text.partition("\n" + CHOICE_MARKER)[0]
 
 
+YES_NO = ("Yes, go ahead", "No, change something")
+EITHER_OR = ("You choose the best option", "Explain the difference")
+# How an agent asks the person to decide. Offers such as "Let me know if…" are not questions.
+_ASKS = re.compile(
+    r"(?:^|(?<=[.!:\n]))[ \t]*(?:\*\*)?"
+    r"(?P<opener>do you want|do you need|should i|shall i|would you like|would you prefer|"
+    r"can you confirm|could you confirm|can i|may i|want me to|is that|does that|"
+    r"ok(?:ay)? to|ready for me to|which|what)\b",
+    re.IGNORECASE,
+)
+
+
+def _asked(text):
+    """The decision the agent ends on, as one line, or "" when it does not ask for one."""
+    visible = re.sub(r"```[\s\S]*?(?:```|$)", " ", str(text or ""))
+    visible = visible.split("\n## Recorded command results")[0].split(f"\n{CHOICE_MARKER}")[0]
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", visible) if p.strip()]
+    if not paragraphs or not paragraphs[-1].rstrip("*_` ").endswith("?"):
+        return ""
+    tail = "\n".join(paragraphs[-4:])  # a question may wrap a short list of what it means
+    found = list(_ASKS.finditer(tail))
+    if not found:
+        return ""
+    question = " ".join(tail[found[-1].start("opener") :].replace("**", "").split())
+    return question if len(question) <= 300 else "…" + question[-299:]
+
+
+def closing_question(text):
+    """The question an answer button or typed reply is answering."""
+    body, marker, _ = str(text or "").rpartition("\n" + CHOICE_MARKER)
+    if not marker:
+        return _asked(text)
+    lines = [line.strip().replace("**", "") for line in body.splitlines() if line.strip()]
+    return _asked(body) or (lines[-1][-300:] if lines and lines[-1].endswith("?") else "")
+
+
 def response_parts(text):
     body, separator, payload = text.strip().rpartition("\n" + CHOICE_MARKER)
     if separator:
@@ -221,7 +207,12 @@ def response_parts(text):
         text,
     )
     if not match or text[: match.start()].count("```") % 2:
-        return text, ()
+        question = _asked(text)
+        if not question:
+            return text, ()
+        # The model did not mark its choices: still give buttons, and the card's text box.
+        choosing = re.match(r"(?i)(which|what|should i|would you prefer)\b", question)
+        return text, EITHER_OR if choosing and re.search(r"\bor\b", question) else YES_NO
     options = tuple(
         re.sub(r"^[ \t]*\d+[.)][ \t]+", "", line).replace("**", "").strip()
         for line in match.group("options").splitlines()
@@ -243,7 +234,7 @@ def append_response_actions(
     card_background="",
     show_choices=True,
     copied=False,
-    long_words=None,
+    documents=(),
 ):
     block = document.begin()
     while block.isValid():
@@ -276,17 +267,16 @@ def append_response_actions(
             f'style="text-decoration:none;font-weight:600;color:{choice_color}">'
             f"›&nbsp; {escape(option)}</a>"
         )
+    if documents:
+        append_document_cards(
+            cursor,
+            documents,
+            prefix=ACTION_PREFIX,
+            link_color=choice_color,
+            background=card_background,
+        )
     if file_summary:
         append_file_summary(cursor, file_summary, card_background)
-    if long_words:
-        cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
-        cursor.insertHtml(
-            f"Full response · {long_words:,} words &nbsp; "
-            f'<a href="{ACTION_PREFIX}pdf" style="font-weight:600;color:{choice_color}">'
-            "Save as PDF</a> &nbsp;·&nbsp; "
-            f'<a href="{ACTION_PREFIX}markdown-file" style="font-weight:600;color:{choice_color}">'
-            "Save as Markdown</a>"
-        )
     cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
     links, images = [], set()
     for action, title, glyph in REPLY_ACTIONS:

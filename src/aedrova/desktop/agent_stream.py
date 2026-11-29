@@ -170,17 +170,16 @@ class ActivityRow(QFrame):
 
 
         from aedrova.desktop.conversation import markdown_html
-        from aedrova.desktop.response_actions import long_reply, response_parts, streaming_body
+        from aedrova.desktop.documents import split_documents
+        from aedrova.desktop.response_actions import response_parts, streaming_body
 
         body = streaming_body(text) if self.streaming else text
         options = None
-        long_words = None
         if self.response_id:
             body, options = response_parts(text)
-            shortened = None if self.streaming else long_reply(body)
-            if shortened:
-                body, long_words = shortened
+        body, documents = split_documents(body, streaming=self.streaming)
         self.message.setProperty("aedrovaSourceText", body)
+        self.message.setProperty("aedrovaDocuments", documents)
         self.message.setProperty("aedrovaReplyOptions", options)
         self.message.setProperty("aedrovaReplyRating", self.rating)
         self.message.setProperty("aedrovaFileSummary", self.file_summary)
@@ -188,12 +187,16 @@ class ActivityRow(QFrame):
         self.message.setProperty("aedrovaPlainReply", self.choice_card is not None)
         if self.choice_card is not None:
             # Choices are buttons below the answer, so the text carries no links.
-            self.message.setText(markdown_html(body, base_font=self.message.font(), agent=True))
+            self.message.setText(
+                markdown_html(
+                    body, base_font=self.message.font(), agent=True, documents=documents
+                )
+            )
             self.actions_label.setText(
                 markdown_html(
                     "", base_font=self.message.font(), agent=True, options=(),
                     rating=self.rating, file_summary=self.file_summary, copied=self.copied,
-                    long_words=long_words,
+                    documents=documents,
                 )
             )
             return
@@ -201,7 +204,7 @@ class ActivityRow(QFrame):
             markdown_html(
                 body, base_font=self.message.font(), agent=True, options=options,
                 rating=self.rating, file_summary=self.file_summary, copied=self.copied,
-                long_words=long_words,
+                documents=documents,
             )
         )
 
@@ -274,7 +277,7 @@ class ActivityRow(QFrame):
 class AgentStream(QScrollArea):
     changed = Signal()
     reply_action = Signal(object, str)
-    choice_requested = Signal(str, str, bool)
+    choice_requested = Signal(str, str, bool, str)
 
     def __init__(self):
         super().__init__()
@@ -541,14 +544,17 @@ class AgentStream(QScrollArea):
                 reply.rating = ""
                 reply.file_summary = file_summary
                 reply.streaming = False
-                from aedrova.desktop.response_actions import response_parts
+                from aedrova.desktop.response_actions import closing_question, response_parts
 
                 options = response_parts(text)[1]
                 card = reply.install_choices(options)
                 author = reply.author.text()
                 if card is not None:
+                    question = closing_question(text)
                     card.chosen.connect(
-                        lambda value, free: self.choice_requested.emit(author, value, free)
+                        lambda value, free: self.choice_requested.emit(
+                            author, value, free, question
+                        )
                     )
                 reply.set_message(text)
                 reply.message.setProperty("aedrovaTranslatingStream", False)

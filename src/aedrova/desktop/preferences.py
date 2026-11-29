@@ -362,6 +362,9 @@ class SettingsDialog(AppDialog):
             layout = section(
                 "support", "Help & support", "Get help from the Aedrova team.", "smile", "Support"
             )
+            guide = button("Show the workspace guide", role="outline")
+            guide.clicked.connect(self.replay_guide)
+            layout.addWidget(guide)
             for caption, url in (
                 ("Help center", "https://aedrova.com/support"),
                 ("Contact support", "mailto:contact@aedrova.com"),
@@ -416,6 +419,10 @@ class SettingsDialog(AppDialog):
         done = button("Done", role="primary")
         done.clicked.connect(self.accept)
         actions.addWidget(done)
+
+    def replay_guide(self):
+        self.accept()  # the guide points at the workspace, so settings has to be out of the way
+        self.window.replay_tour()
 
     def build_workspace_sections(self, section):
         """Team controls that were previously only reachable from the account window."""

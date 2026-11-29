@@ -125,11 +125,8 @@ def test_google_still_works_when_apple_is_disabled(fresh_window, qtbot, monkeypa
     assert flow.isVisible() and flow.stage == ACCOUNT
 
 
-def test_on_windows_sign_in_keeps_its_heading_note_and_buttons_together(
-    fresh_window, qtbot, monkeypatch
-):
+def test_sign_in_keeps_its_heading_note_and_buttons_together(fresh_window, qtbot, monkeypatch):
     monkeypatch.setenv("AEDROVA_APPLE_LOGIN_ENABLED", "false")
-    monkeypatch.setattr("aedrova.desktop.zen_setup.sys.platform", "win32")
     flow = show_setup(fresh_window, qtbot)
     flow.primary.click()
     qtbot.wait(50)
@@ -764,3 +761,56 @@ def test_the_colour_wash_is_drawn_small_and_cached(fresh_window, qtbot):
     surface.advance()
     surface.grab()
     assert surface.cache is not first
+
+
+def test_profile_step_has_no_box_of_its_own_and_even_side_margins(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    window.account_dialog.snapshot["user_profile"] = {}
+    flow = show_setup(window, qtbot)
+    flow.resize(900, 600)
+    flow.show_stage(ACCOUNT)
+    qtbot.wait(50)
+    form = flow.setup.profile_form
+    assert "QDialog#EmbeddedProfile {background:transparent;}" in flow.styleSheet()
+    assert form.objectName() == "EmbeddedProfile"
+
+    panel = flow.panel_layout.parentWidget()
+
+    def sides(widget):
+        left = widget.mapTo(panel, widget.rect().topLeft()).x()
+        return left, panel.width() - left - widget.width()
+
+    left, right = sides(form.name)
+    assert left == right == 44
+    assert sides(flow.primary)[1] == right and sides(flow.back)[0] == left
+    # Spare height stays at the bottom instead of pulling the photo away from the name.
+    assert form.avatar.mapTo(form, form.avatar.rect().topLeft()).y() < 70
+
+
+@pytest.mark.parametrize("stage", [PROJECT, PRIVACY, THEME])
+def test_no_setup_step_is_cut_off_in_the_smallest_window(qtbot, tmp_path, stage):
+    window, _ = setup(qtbot, tmp_path)
+    flow = show_setup(window, qtbot)
+    flow.resize(780, 540)
+    flow.show_stage(stage)
+    qtbot.wait(50)
+    assert flow.content.width() <= flow.scroll.viewport().width()
+
+
+def test_workspace_consent_wraps_and_its_words_still_tick_the_box(qtbot, tmp_path):
+    from PySide6.QtCore import QPoint
+
+    window, _ = setup(qtbot, tmp_path)
+    flow = show_setup(window, qtbot)
+    flow.resize(780, 540)
+    flow.setup.workspace = None
+    flow.setup.select_workspace = lambda: None
+    flow.show_stage(PROJECT)
+    qtbot.wait(50)
+    assert flow.content.width() <= flow.scroll.viewport().width()
+    words = next(
+        w for w in flow.setup.findChildren(QLabel) if w.text().startswith("Let Aedrova work")
+    )
+    assert words.wordWrap()
+    qtbot.mouseClick(words, Qt.MouseButton.LeftButton, pos=QPoint(5, 5))
+    assert flow.setup.workspace_ack.isChecked()

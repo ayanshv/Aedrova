@@ -340,7 +340,7 @@ def retrieval_record(context, query):
         index.close()
 
 
-def validate_citations(context, plan):
+def validate_citations(context, plan, *, require=True):
     """Verify source existence, not whether a model's interpretation is correct."""
     index = ContextIndex(context)
     try:
@@ -362,7 +362,7 @@ def validate_citations(context, plan):
                 + ", ".join(sorted(unknown)[:5])
             )
         declared_none = re.search(r"(?im)(?:^|[.!?]\s+)\W*sources:\s*none needed\b", plan)
-        if available and not cited and not declared_none:
+        if require and available and not cited and not declared_none:
             raise ValueError(
                 "The plan omitted source citations. Create a fresh plan before approval."
             )

@@ -150,6 +150,7 @@ def test_prd_mention_posts_before_requesting_a_chat_draft(qtbot, tmp_path, monke
     assert window.agent_request_origin[-1] == "posted-prompt"
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 def test_declined_agent_work_does_not_swallow_thread_message(qtbot, tmp_path, monkeypatch):
     window, _ = setup(qtbot, tmp_path)
     window.thread_id = "thread-root"

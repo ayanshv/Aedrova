@@ -140,6 +140,7 @@ def test_pending_setup_cannot_be_bypassed_by_dashboard_after_reopen(qtbot, tmp_p
     assert widget.creation_workspace == "new" and not widget.onboarding_ack.isChecked()
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 @pytest.mark.parametrize("bud", [None, "Bud"])
 def test_manual_workflow_opens_review_without_background_execution(
     qtbot, tmp_path, monkeypatch, bud

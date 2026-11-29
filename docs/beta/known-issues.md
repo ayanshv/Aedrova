@@ -20,7 +20,8 @@
 ## Agent and builds
 - Builds work in a safe copy. Apply the result with **Review changes**.
 - A build can take several minutes, and a plan that cannot cite sources is asked once to try again.
-- Very long answers are shortened in the chat. Use **Save as PDF** or **Save as Markdown**.
+- A document you ask for, such as a PRD, arrives with **Preview** and **Download PDF**. If it
+  arrives as ordinary text, ask the agent to create it as a document.
 
 ## Buds and connectors
 - Connectors read, never write: GitHub, Notion, Figma and Supabase are the supported set.

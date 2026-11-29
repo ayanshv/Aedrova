@@ -21,6 +21,7 @@ dependencies = [
     "sacremoses==0.1.1",
     "faster-whisper==1.2.1",
     "av>=14,<19",
+    "numpy>=2",
 ]
 
 [project.optional-dependencies]

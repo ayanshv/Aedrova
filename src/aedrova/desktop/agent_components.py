@@ -651,6 +651,13 @@ class PromptCard(Card):
                     wrap.addWidget(chip)
                 wrap.addStretch()
                 self.body.addLayout(wrap)
+                control = QLineEdit()  # their own answer, whatever the options are
+                control.setMaxLength(4000)
+                control.setPlaceholderText("Or type your own")
+                control.setAccessibleName("Your own answer for " + field["label"])
+                control.setMinimumHeight(32)
+                control.returnPressed.connect(self.send)
+                self.body.addWidget(control)
             self.inputs.append((field, control, chips))
         actions = QHBoxLayout()
         self.send_button = self.action("Send answer", primary=True)
@@ -672,12 +679,13 @@ class PromptCard(Card):
     def answers(self):
         result = []
         for field, control, chips in self.inputs:
+            typed = control.text().strip()
             if field["type"] == "text":
-                value = control.text().strip()
-            elif field["type"] == "single":
-                value = next((c.text() for c in chips if c.isChecked()), None)
+                value = typed
+            elif field["type"] == "single":  # what they typed replaces the picked option
+                value = typed or next((c.text() for c in chips if c.isChecked()), None)
             else:
-                value = [c.text() for c in chips if c.isChecked()]
+                value = [c.text() for c in chips if c.isChecked()] + ([typed] if typed else [])
             if not value and field["required"]:
                 return None
             result.append({"label": field["label"], "answer": value})

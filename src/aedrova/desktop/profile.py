@@ -171,7 +171,7 @@ class ProfileDialog(AppDialog):
             layout = QVBoxLayout(content)
             margins = (0, 0, 0, 0) if embedded else (20, 16, 20, 24)
             layout.setContentsMargins(*margins)
-            layout.setSpacing(16 if embedded else 18)
+            layout.setSpacing(12 if embedded else 18)
             layout.addWidget(label(title, "heading"))
             layout.addWidget(label(subtitle, "muted", wrap=True))
             if embedded:
@@ -193,6 +193,10 @@ class ProfileDialog(AppDialog):
         self.avatar = Avatar()
         preview.addWidget(self.avatar)
         preview_text = QVBoxLayout()
+        if embedded:
+            preview.setSpacing(16)
+            preview_text.setSpacing(4)
+            preview_text.addStretch()
         self.preview_name = label("", "title")
         self.preview_username = label("", "muted")
         preview_text.addWidget(self.preview_name)
@@ -243,7 +247,9 @@ class ProfileDialog(AppDialog):
         language.clicked.connect(lambda: show_language_settings(self.window))
         identity.addWidget(language)
         language.setVisible(not self.compact)
-        if not embedded:
+        if embedded:
+            identity.addStretch(1)
+        else:
             identity.insertStretch(0, 1)
             identity.addStretch(1)
         about = step(
