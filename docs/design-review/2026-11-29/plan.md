@@ -190,3 +190,9 @@ Screens: `before/3x-*.png` and `after/3x-*.png` (made-up data).
 Still needed: a supervised try on a real Mac (focus, Escape, closing, a failed create).
 Undo: revert the commit named "Design row 6".
 
+**Working indicator, changed on the owner's request:** the pulsing dot is now a free-formed
+spot in the logo's colours (mint, blue, indigo, violet) that keeps reshaping, with a soft halo
+that drifts a little. Chosen by the owner from three moving previews ("Bloom"). It floats over
+the step list, takes no clicks and holds still with Reduce Motion. This replaces the row 3 dot.
+Undo: revert the commit named "Working spot".
+

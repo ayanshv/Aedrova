@@ -1,0 +1,99 @@
+"""The living spot that marks the step an agent is working on, in the logo's colours.
+
+A free-formed shape whose outline keeps reshaping, with a soft halo that drifts a little.
+It floats over the task list so it can spill past the small space the step icon keeps.
+"""
+
+import math
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QRadialGradient
+from PySide6.QtWidgets import QWidget
+
+MINT, BLUE, INDIGO, VIOLET = "#6FDCD6", "#5C95FF", "#6F74F5", "#AC92FF"
+SIZE = 48  # room for the halo at its widest
+CORE = 11.0
+TURN = math.tau / 6  # one slow turn of the colours every six seconds
+POINTS = 40
+
+
+def tint(colour, alpha):
+    value = QColor(colour)
+    value.setAlpha(alpha)
+    return value
+
+
+class WorkingSpot(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.time = 0.0  # seconds of movement; zero is the still pose
+        self.setFixedSize(SIZE, SIZE)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.hide()
+
+    def advance(self, seconds):
+        self.time += seconds
+        self.update()
+
+    def centre(self):
+        """The spot wanders a point or so, so it never looks pinned."""
+        return QPointF(
+            SIZE / 2 + 1.2 * math.sin(TURN * self.time),
+            SIZE / 2 + 1.0 * math.sin(TURN * self.time * 2 + 1),
+        )
+
+    def outline(self, radius, delay=0.0):
+        centre, t = self.centre(), TURN * (self.time - delay)
+        points = []
+        for index in range(POINTS):
+            angle = math.tau * index / POINTS
+            # Three waves at different speeds, so the shape does not visibly repeat soon.
+            reach = radius * (
+                1
+                + 0.24
+                * (
+                    0.55 * math.sin(2 * angle + t * 1.0)
+                    + 0.35 * math.sin(3 * angle - t * 2.3 + 1.3)
+                    + 0.18 * math.sin(5 * angle + t * 3.1 + 2.1)
+                )
+            )
+            points.append(
+                QPointF(centre.x() + reach * math.cos(angle), centre.y() + reach * math.sin(angle))
+            )
+
+        def middle(first, second):
+            return QPointF((first.x() + second.x()) / 2, (first.y() + second.y()) / 2)
+
+        path = QPainterPath(middle(points[-1], points[0]))
+        for index, point in enumerate(points):
+            path.quadTo(point, middle(point, points[(index + 1) % POINTS]))
+        return path
+
+    def colour_in(self, painter, area, radius, alpha):
+        centre, t = self.centre(), TURN * self.time
+        # The whole sweep of the logo turns underneath, so every colour comes round.
+        across = QPointF(radius * math.cos(t), radius * math.sin(t))
+        sweep = QLinearGradient(centre - across, centre + across)
+        for stop, colour in ((0, MINT), (0.45, BLUE), (0.75, INDIGO), (1, VIOLET)):
+            sweep.setColorAt(stop, tint(colour, alpha))
+        painter.fillPath(area, sweep)
+        for colour, start, speed, orbit in ((MINT, 3.3, -1.0, 0.6), (VIOLET, 0.6, -1.7, 0.55)):
+            at = QPointF(
+                centre.x() + radius * orbit * math.cos(start + t * speed),
+                centre.y() + radius * orbit * math.sin(start + t * speed),
+            )
+            pool = QRadialGradient(at, radius * 0.95)
+            pool.setColorAt(0, tint(colour, int(alpha * 0.85)))
+            pool.setColorAt(1, tint(colour, 0))
+            painter.fillPath(area, pool)
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        radius = CORE * (1 + 0.05 * math.sin(TURN * self.time * 2))
+        for scale, alpha in ((1.55, 22), (1.30, 45)):  # the halo trails the shape
+            self.colour_in(
+                painter, self.outline(radius * scale, 0.5 * scale), radius * scale, alpha
+            )
+        self.colour_in(painter, self.outline(radius), radius, 245)

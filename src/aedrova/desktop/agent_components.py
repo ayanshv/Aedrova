@@ -8,7 +8,7 @@ import json
 import math
 import re
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,10 +21,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from aedrova.desktop import motion
+from aedrova.desktop.working_spot import WorkingSpot
 
-BREATH_MS = 1800
 COUNT_MS = 500  # a finished build is rare enough to take its time
 ACCENT = "#3D74FF"
 SUCCESS = "#2E9E6B"
@@ -132,8 +133,8 @@ class StepIcon(QWidget):
     def __init__(self, state="pending", parent=None):
         super().__init__(parent)
         self.state, self.angle = state, 0
-        self.dot = self.pulse = False  # task lists: a dot, and the current step breathes
-        self.breath = 0.0
+        # Task lists draw a dot; the current step is left empty for the living spot.
+        self.dot = self.pulse = False
         self.drawn = 1.0  # how much of the tick is on screen
         self.tick = None
         self.setFixedSize(18, 18)
@@ -160,16 +161,11 @@ class StepIcon(QWidget):
         text = self.palette().color(QPalette.ColorRole.Text)
         rect = QRectF(self.rect()).adjusted(3, 3, -3, -3)
         if self.state == "running" and self.dot:
-            centre, size = rect.center(), rect.width() / 2
-            painter.setPen(Qt.PenStyle.NoPen)
-            if self.pulse:
-                halo = QColor(ACCENT)
-                halo.setAlpha(round(60 - 38 * self.breath))
-                painter.setBrush(halo)
-                reach = size * (0.85 + 0.45 * self.breath)
-                painter.drawEllipse(centre, reach, reach)
-            painter.setBrush(QColor(ACCENT))
-            painter.drawEllipse(centre, size * 0.55, size * 0.55)
+            if not self.pulse:  # the spot is drawn above the list, not here
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(ACCENT))
+                size = rect.width() / 2 * 0.55
+                painter.drawEllipse(rect.center(), size, size)
         elif self.state == "running":
             track = QColor(text)
             track.setAlpha(40)
@@ -261,6 +257,8 @@ class StepChecklist(QWidget):
         self.parts = {}
         self.phase = 0
         self.read_count = None  # how many messages were actually read, for the reply step
+        self.spot = None  # made when the first step starts
+        self.followed = None
         self.setAccessibleName("Agent task list")
         self.column = QVBoxLayout(self)
         self.column.setContentsMargins(0, 2, 0, 2)
@@ -537,23 +535,61 @@ class StepChecklist(QWidget):
             if item.widget():
                 item.widget().deleteLater()
 
+    def current_icon(self):
+        return next((i for i in self.rows if i.pulse and i.state == "running"), None)
+
     def sync_timer(self):
-        running = any(icon.pulse and icon.state == "running" for icon in self.rows)
-        if running and self.isVisible() and not reduced_motion():
+        icon = self.current_icon() if self.isVisible() else None
+        if icon is not None and not reduced_motion():
             self.timer.start()
         else:
             self.timer.stop()
-            for icon in self.rows:
-                if icon.breath:
-                    icon.breath = 0.0
-                    icon.update()
+        self.follow(icon)
+
+    def follow(self, icon):
+        """Float the spot over the current step, in the parent so the list cannot clip it."""
+        if self.followed is not icon:
+            if self.followed is not None and isValid(self.followed):
+                self.followed.removeEventFilter(self)
+            self.followed = icon
+            if icon is not None:
+                icon.installEventFilter(self)
+        if icon is None:
+            if self.spot is not None and isValid(self.spot):
+                self.spot.hide()
+            return
+        host = self.parentWidget() or self
+        if self.spot is None or not isValid(self.spot):
+            self.spot = WorkingSpot(host)
+            self.destroyed.connect(self.spot.deleteLater)
+        elif self.spot.parentWidget() is not host:
+            self.spot.setParent(host)
+        self.place_spot()
+        self.spot.show()
+        self.spot.raise_()
+        QTimer.singleShot(0, self, self.place_spot)  # once the layout has settled
+
+    def place_spot(self):
+        icon, spot = self.followed, self.spot
+        if icon is None or spot is None or not isValid(icon) or not isValid(spot):
+            return
+        centre = icon.mapTo(spot.parentWidget(), icon.rect().center())
+        # Two points left of the icon, so the halo does not touch the step's first letter.
+        spot.move(centre.x() - spot.width() // 2 - 2, centre.y() - spot.height() // 2)
+
+    def eventFilter(self, watched, event):  # noqa: N802
+        if watched is self.followed and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            self.place_spot()
+        return False
+
+    def moveEvent(self, event):  # noqa: N802
+        super().moveEvent(event)
+        self.place_spot()
 
     def spin(self):
-        self.phase = (self.phase + self.timer.interval() / BREATH_MS) % 1.0
-        for icon in self.rows:
-            if icon.pulse and icon.state == "running":
-                icon.breath = 0.5 - 0.5 * math.cos(2 * math.pi * self.phase)
-                icon.update()
+        if self.spot is not None and isValid(self.spot):
+            self.place_spot()
+            self.spot.advance(self.timer.interval() / 1000)
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
@@ -561,6 +597,8 @@ class StepChecklist(QWidget):
 
     def hideEvent(self, event):  # noqa: N802
         self.timer.stop()
+        if self.spot is not None and isValid(self.spot):
+            self.spot.hide()
         super().hideEvent(event)
 
 

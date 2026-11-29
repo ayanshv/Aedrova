@@ -1,9 +1,9 @@
-"""Design row 3: one thing moves while the agent works, ticks draw, a finished build arrives."""
+"""Design row 3: one living spot while the agent works, ticks draw, a finished build arrives."""
 
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from aedrova.desktop import motion
@@ -28,24 +28,80 @@ def working(qtbot, *lines):
     return steps
 
 
-def test_only_the_current_step_breathes(qtbot):
-    steps = working(qtbot, "Preparing an independent copy", "Running: swift build")
-    step = steps.parts[("step", "copy")]["icon"]
-    command = steps.parts[("command", "copy", 0)]["icon"]
+def row_of(qtbot, *lines):
+    """A checklist inside a roomy parent, as it sits in a message."""
+    host = QWidget()
+    qtbot.addWidget(host)
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(60, 20, 20, 20)
+    steps = StepChecklist()
+    layout.addWidget(steps)
+    for line in lines:
+        steps.observe(line)
+    host.show()
+    qtbot.wait(40)
+    return host, steps
 
-    assert step.state == "running" and step.pulse and not command.pulse
-    before = step.breath
-    qtbot.wait(200)
 
-    assert step.breath != before and command.breath == 0 and command.angle == 0
+def centre_in(host, widget):
+    return widget.mapTo(host, widget.rect().center())
 
 
-def test_reduced_motion_holds_the_pulse_still(qtbot):
+def test_a_free_spot_sits_over_the_current_step_and_keeps_changing_shape(qtbot):
+    host, steps = row_of(qtbot, "Preparing an independent copy", "Running: swift build")
+    spot, icon = steps.spot, steps.parts[("step", "copy")]["icon"]
+
+    assert spot.isVisible() and spot.parentWidget() is host  # not clipped by the list
+    assert spot.width() > 2 * icon.width()
+    assert (spot.geometry().center() - centre_in(host, icon)).manhattanLength() <= 4  # 2 left
+    assert spot.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    before, first = spot.time, spot.outline(10).boundingRect()
+    qtbot.wait(300)
+
+    assert spot.time > before and spot.outline(10).boundingRect() != first
+
+
+def test_the_spot_carries_the_logo_colours(qtbot):
+    host, steps = row_of(qtbot, "Preparing an independent copy")
+    image = steps.spot.grab().toImage()
+    hues = set()
+    for x in range(0, image.width(), 2):
+        for y in range(0, image.height(), 2):
+            colour = image.pixelColor(x, y)
+            if colour.hsvSaturation() > 60:
+                hues.add(colour.hsvHue() // 20 * 20)
+
+    assert min(hues) <= 200 and max(hues) >= 240  # from mint through to violet
+
+
+def test_the_spot_follows_to_the_next_step_and_goes_when_work_ends(qtbot):
+    host, steps = row_of(qtbot, "Preparing an independent copy")
+
+    steps.observe("Checking workspace access")
+    current = steps.parts[("step", "access")]["icon"]
+    qtbot.waitUntil(
+        lambda: (steps.spot.geometry().center() - centre_in(host, current)).manhattanLength() <= 4
+    )
+
+    steps.finish()
+
+    assert not steps.spot.isVisible() and not steps.timer.isActive()
+
+
+def test_hiding_the_list_hides_the_spot(qtbot):
+    host, steps = row_of(qtbot, "Preparing an independent copy")
+
+    steps.hide()
+
+    assert not steps.spot.isVisible()
+
+
+def test_reduced_motion_holds_the_spot_still(qtbot):
     QApplication.instance().setProperty("reduceMotion", True)
-    steps = working(qtbot, "Preparing an independent copy")
+    host, steps = row_of(qtbot, "Preparing an independent copy")
 
-    assert not steps.timer.isActive() and steps.rows[0].breath == 0
-    assert not steps.grab().isNull()
+    assert steps.spot.isVisible() and not steps.timer.isActive() and steps.spot.time == 0
 
 
 def test_a_step_that_finishes_draws_its_tick(qtbot):
@@ -97,6 +153,7 @@ def test_a_pulse_alone_does_not_change_the_other_spinners(qtbot):
     qtbot.addWidget(icon)
 
     assert not icon.pulse  # setup and permission rows keep their ring
+    assert not hasattr(icon, "breath")
 
 
 def test_the_activity_line_holds_still(qtbot):
