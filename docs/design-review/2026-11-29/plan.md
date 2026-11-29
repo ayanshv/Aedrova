@@ -148,3 +148,16 @@ Still to judge by eye: the setup stagger, the resting marbles and the tour glide
 Windows. No screens: these changes only show in motion.
 Undo: revert the commit named "Motion review".
 
+**Row 3, done:** one thing moves while the agent works: the current step has a slowly
+breathing dot (1.8 s), the spinning ring is gone from task lists, the four dots rest while a
+step is running and the activity line no longer shimmers. A step that finishes draws its tick in
+200 ms. A finished build settles in and its file and line counts rise once over 500 ms; screen
+readers get the real numbers at once. Reduce Motion holds the dot still and shows the numbers
+directly. Answer buttons are unchanged by the owner's choice: the card goes when you pick,
+because the answer appears at once as your own message (the planned "chosen answer stays"
+had no moment to be seen). First-build celebration stays in row 7.
+Screens: `before/20-agent-working-and-result.png` and `after/20-agent-working-and-result.png`
+(made-up data; motion itself does not show in a picture).
+Still to judge by eye: the pulse speed and the count. Not run on Windows.
+Undo: revert the commit named "Design row 3".
+

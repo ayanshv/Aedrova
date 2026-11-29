@@ -3,7 +3,7 @@
 import re
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QLabel, QPushButton
 
 from aedrova.desktop.icons import icon
@@ -120,41 +120,16 @@ class AgentActivity(QPushButton):
         self.setFont(system_font(14))
         self.active = False
         self.reduced_motion = False
-        self.phase = 0.0
         self.theme = DARK
         self.glyph_key = None
         self.glyph = None
-        self.timer = QTimer(self)
-        self.timer.setInterval(40)
-        self.timer.timeout.connect(self.advance)
 
     def sizeHint(self):  # noqa: N802
         return QSize(300, 32)
 
     def configure(self, theme, reduced_motion, active):
         self.theme, self.reduced_motion, self.active = theme, reduced_motion, active
-        self.sync_animation()
         self.update()
-
-    def sync_animation(self):
-        if self.active and not self.reduced_motion and self.isVisible():
-            if not self.timer.isActive():
-                self.timer.start()
-        else:
-            self.timer.stop()
-            self.phase = 0.0
-
-    def advance(self):
-        self.phase = (self.phase + 0.018) % 1.0
-        self.update()
-
-    def showEvent(self, event):  # noqa: N802
-        super().showEvent(event)
-        self.sync_animation()
-
-    def hideEvent(self, event):  # noqa: N802
-        self.timer.stop()
-        super().hideEvent(event)
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
@@ -170,17 +145,7 @@ class AgentActivity(QPushButton):
         text = metrics.elidedText(
             self.text(), Qt.TextElideMode.ElideRight, max(0, self.width() - 28)
         )
-        if text and self.active and not self.reduced_motion:
-            text_width = metrics.horizontalAdvance(text)
-            radius = min(100, max(12, text_width / 3))
-            center = self.phase * (text_width + 2 * radius) - radius
-            glow = QLinearGradient(22 + center - radius, 0, 22 + center + radius, 0)
-            glow.setColorAt(0, base)
-            glow.setColorAt(0.5, QColor(self.theme.text))
-            glow.setColorAt(1, base)
-            painter.setPen(QPen(glow, 1))
-        else:
-            painter.setPen(base)
+        painter.setPen(base)  # still: the current step's pulse is what moves
         painter.drawText(
             self.rect().adjusted(22, 0, -6, 0),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,

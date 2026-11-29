@@ -200,7 +200,8 @@ def delivery_fixture(qtbot, review_count=2):
 
 def test_delivery_card_applies_only_after_its_own_confirmation(qtbot):
     dialog, card = delivery_fixture(qtbot)
-    assert "2 files changed" in card.headline.text() and "+20" in card.headline.text()
+    qtbot.waitUntil(lambda: "+20" in card.headline.text())  # after the count
+    assert "2 files changed" in card.headline.text()
     assert card.apply_button.isVisible() and card.pr_button.isVisible()
     card.apply_button.click()
     assert dialog.calls == []  # a single click never changes the project

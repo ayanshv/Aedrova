@@ -483,6 +483,10 @@ class AgentStream(QScrollArea):
             header.insertWidget(header.count() - 1, self.status_row.dots)
             self.status_row.checklist = StepChecklist()
             self.status_row.checklist.changed.connect(self.changed)
+            row = self.status_row
+            row.checklist.changed.connect(
+                lambda: row.dots.set_resting(row.checklist.current() is not None)
+            )
             self.status_row.column.addWidget(self.status_row.checklist)
             self.status_row.checklist.observe(text)
             self.add_row(self.status_row)

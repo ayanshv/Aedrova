@@ -289,7 +289,7 @@ def test_background_uses_saved_folder_not_manual_studio_override(qtbot, tmp_path
     dialog.pending = False
 
 
-def test_activity_shimmer_respects_motion_visibility_and_completion(qtbot, tmp_path):
+def test_activity_line_draws_in_every_state(qtbot, tmp_path):
     from aedrova.desktop.agent_activity import AgentActivity
     from aedrova.desktop.theme import DARK, LIGHT
 
@@ -297,18 +297,9 @@ def test_activity_shimmer_respects_motion_visibility_and_completion(qtbot, tmp_p
     qtbot.addWidget(widget)
     widget.setText("Nova · Running tests")
     widget.show()
-    widget.configure(DARK, False, True)
-    qtbot.waitUntil(lambda: widget.phase > 0)
-    assert widget.timer.isActive()
-    widget.configure(LIGHT, True, True)
-    assert not widget.timer.isActive() and widget.phase == 0
-    assert not widget.grab().isNull()
-    widget.configure(LIGHT, False, True)
-    widget.hide()
-    assert not widget.timer.isActive()
-    widget.show()
-    widget.configure(DARK, False, False)
-    assert not widget.timer.isActive()
+    for theme, active in ((DARK, True), (LIGHT, True), (DARK, False)):
+        widget.configure(theme, False, active)
+        assert not widget.grab().isNull()
 
 
 def test_activity_feed_is_private_plain_text_and_clears_on_logout(qtbot, tmp_path):

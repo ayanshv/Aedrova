@@ -8,7 +8,7 @@ import json
 import math
 import re
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -22,6 +22,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from aedrova.desktop import motion
+
+BREATH_MS = 1800
+COUNT_MS = 500  # a finished build is rare enough to take its time
 ACCENT = "#3D74FF"
 SUCCESS = "#2E9E6B"
 FAILURE = "#D6455D"
@@ -36,8 +40,23 @@ def ease(t):
     return t * t * (3 - 2 * t)
 
 
+def part_of_line(points, fraction):
+    """The first `fraction` of a line through `points`, for drawing a tick."""
+    segments = list(zip(points, points[1:], strict=False))
+    lengths = [math.dist(a.toTuple(), b.toTuple()) for a, b in segments]
+    left = max(0.0, min(1.0, fraction)) * sum(lengths)
+    line = [points[0]]
+    for (start, end), length in zip(segments, lengths, strict=True):
+        if left <= 0:
+            break
+        share = min(1.0, left / length)
+        line.append(start + (end - start) * share)
+        left -= length
+    return line
+
+
 class FourDots(QWidget):
-    """Four dots that trade places in turn: the quiet 'working' signature."""
+    """Four dots that trade places in turn. They rest while a step is pulsing below."""
 
     PATTERNS = ((1, 0, 3, 2), (0, 2, 1, 3), (3, 1, 2, 0), (1, 0, 3, 2), (2, 3, 0, 1))
     STEP_MS = 640
@@ -52,6 +71,7 @@ class FourDots(QWidget):
         self.target = list(self.slots)
         self.elapsed = 0
         self.cycle = 0
+        self.resting = False
         self.timer = QTimer(self)
         self.timer.setInterval(self.TICK_MS)
         self.timer.timeout.connect(self.advance)
@@ -69,10 +89,20 @@ class FourDots(QWidget):
             self.elapsed = 0
         self.update()
 
+    def set_resting(self, resting):
+        self.resting = resting
+        self.sync()
+        self.update()
+
+    def sync(self):
+        if self.isVisible() and not self.resting and not reduced_motion():
+            self.timer.start()
+        else:
+            self.timer.stop()
+
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
-        if not reduced_motion():
-            self.timer.start()
+        self.sync()
 
     def hideEvent(self, event):  # noqa: N802
         self.timer.stop()
@@ -83,7 +113,7 @@ class FourDots(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         text = self.palette().color(QPalette.ColorRole.Text)
         accent = QColor(ACCENT)
-        t = ease(self.progress())
+        t = 0.0 if self.resting else ease(self.progress())
         mid = self.height() / 2
         for dot, (start, end) in enumerate(zip(self.slots, self.target, strict=True)):
             x = self.radius + 2 + (start + (end - start) * t) * self.spacing
@@ -97,19 +127,50 @@ class FourDots(QWidget):
 
 
 class StepIcon(QWidget):
-    """Pending ring, spinning arc, check or cross."""
+    """Pending ring, check or cross; running is a spinning arc, or in a task list a dot."""
 
     def __init__(self, state="pending", parent=None):
         super().__init__(parent)
         self.state, self.angle = state, 0
+        self.dot = self.pulse = False  # task lists: a dot, and the current step breathes
+        self.breath = 0.0
+        self.drawn = 1.0  # how much of the tick is on screen
+        self.tick = None
         self.setFixedSize(18, 18)
+
+    def draw_tick(self):
+        if self.tick is not None:
+            self.tick.stop()
+        self.drawn = 0.0
+        self.tick = QVariantAnimation(self)
+        self.tick.setDuration(200)
+        self.tick.setStartValue(0.0)
+        self.tick.setEndValue(1.0)
+        self.tick.setEasingCurve(motion.ease_out())
+        self.tick.valueChanged.connect(self.set_drawn)
+        self.tick.start()
+
+    def set_drawn(self, value):
+        self.drawn = float(value)
+        self.update()
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         text = self.palette().color(QPalette.ColorRole.Text)
         rect = QRectF(self.rect()).adjusted(3, 3, -3, -3)
-        if self.state == "running":
+        if self.state == "running" and self.dot:
+            centre, size = rect.center(), rect.width() / 2
+            painter.setPen(Qt.PenStyle.NoPen)
+            if self.pulse:
+                halo = QColor(ACCENT)
+                halo.setAlpha(round(60 - 38 * self.breath))
+                painter.setBrush(halo)
+                reach = size * (0.85 + 0.45 * self.breath)
+                painter.drawEllipse(centre, reach, reach)
+            painter.setBrush(QColor(ACCENT))
+            painter.drawEllipse(centre, size * 0.55, size * 0.55)
+        elif self.state == "running":
             track = QColor(text)
             track.setAlpha(40)
             painter.setPen(QPen(track, 2))
@@ -128,11 +189,14 @@ class StepIcon(QWidget):
             painter.setPen(pen)
             x, y, w = rect.x(), rect.y(), rect.width()
             painter.drawPolyline(
-                [
-                    QPointF(x + w * 0.27, y + w * 0.53),
-                    QPointF(x + w * 0.44, y + w * 0.70),
-                    QPointF(x + w * 0.75, y + w * 0.32),
-                ]
+                part_of_line(
+                    [
+                        QPointF(x + w * 0.27, y + w * 0.53),
+                        QPointF(x + w * 0.44, y + w * 0.70),
+                        QPointF(x + w * 0.75, y + w * 0.32),
+                    ],
+                    self.drawn,
+                )
             )
         elif self.state == "failed":
             painter.setPen(Qt.PenStyle.NoPen)
@@ -410,6 +474,7 @@ class StepChecklist(QWidget):
             row = QHBoxLayout()
             row.setSpacing(9)
             icon = StepIcon("pending")
+            icon.dot = icon.pulse = True
             row.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
             label = QLabel()
             label.setWordWrap(True)
@@ -420,6 +485,7 @@ class StepChecklist(QWidget):
             row.setContentsMargins(27, 0, 0, 0)
             row.setSpacing(7)
             icon = StepIcon("pending")
+            icon.dot = True
             icon.setFixedSize(14, 14)
             row.addWidget(icon)
             label = QLabel()
@@ -432,6 +498,9 @@ class StepChecklist(QWidget):
     def update_part(self, key, part, item):
         icon, label = part["icon"], part["label"]
         if icon.state != item["state"]:
+            finished = icon.state == "running" and item["state"] == "done"
+            if finished and self.isVisible() and not reduced_motion():
+                icon.draw_tick()
             icon.state = item["state"]
             icon.update()
         if key[0] == "step":
@@ -469,17 +538,21 @@ class StepChecklist(QWidget):
                 item.widget().deleteLater()
 
     def sync_timer(self):
-        running = any(icon.state == "running" for icon in self.rows)
+        running = any(icon.pulse and icon.state == "running" for icon in self.rows)
         if running and self.isVisible() and not reduced_motion():
             self.timer.start()
         else:
             self.timer.stop()
+            for icon in self.rows:
+                if icon.breath:
+                    icon.breath = 0.0
+                    icon.update()
 
     def spin(self):
-        self.phase = (self.phase + 14) % 360
+        self.phase = (self.phase + self.timer.interval() / BREATH_MS) % 1.0
         for icon in self.rows:
-            if icon.state == "running":
-                icon.angle = self.phase
+            if icon.pulse and icon.state == "running":
+                icon.breath = 0.5 - 0.5 * math.cos(2 * math.pi * self.phase)
                 icon.update()
 
     def showEvent(self, event):  # noqa: N802
@@ -499,9 +572,7 @@ class Card(QFrame):
         self.shown_once = True
         super().showEvent(event)
         if first:
-            from aedrova.desktop.motion import rise_in
-
-            rise_in(self)
+            motion.rise_in(self)
 
     def __init__(self, summary):
         super().__init__()
@@ -758,6 +829,10 @@ class StepSummary(QWidget):
         self.changed.emit()
 
 
+def changed_line(count, added, removed):
+    return f"{count} file{'s' if count != 1 else ''} changed  +{added} −{removed}"
+
+
 class DeliveryCard(QFrame):
     """Ship a finished build from the conversation: review, apply, open a pull request.
 
@@ -812,6 +887,7 @@ class DeliveryCard(QFrame):
         self.link_button.clicked.connect(self.open_link)
         self.url = ""
         self.applied = False
+        self.counting = None
         self.show_buttons()
         dialog.state.connect(self.on_state)
         if dialog.review is not None:
@@ -831,6 +907,9 @@ class DeliveryCard(QFrame):
             control.setVisible(name in names)
 
     def say(self, headline, detail=""):
+        if self.counting is not None:
+            self.counting.stop()  # a newer message wins over the count
+        self.headline.setAccessibleName(headline)
         self.headline.setText(headline)
         self.detail.setText(detail)
         self.detail.setVisible(bool(detail))
@@ -849,6 +928,27 @@ class DeliveryCard(QFrame):
         if review is not None:
             self.on_state("loaded", review, keep=True)
 
+    def arrive(self, count, added, removed):
+        """The build is ready: the card settles in and its numbers count up, once."""
+        self.counting = QVariantAnimation(self)
+        if reduced_motion():
+            motion.fade_in(self)
+            return
+        self.counting.setDuration(COUNT_MS)
+        self.counting.setStartValue(0.0)
+        self.counting.setEndValue(1.0)
+        self.counting.setEasingCurve(motion.ease_out())
+        self.counting.valueChanged.connect(
+            lambda t: self.headline.setText(
+                changed_line(
+                    max(1, round(count * t)), round(added * t), round(removed * t)
+                )
+            )
+        )
+        motion.rise_in(self, COUNT_MS)
+        self.headline.setText(changed_line(1, 0, 0))
+        self.counting.start()
+
     # -- dialog events -------------------------------------------------------
     def on_state(self, kind, payload, *, keep=False):
         if kind == "loaded":
@@ -862,10 +962,12 @@ class DeliveryCard(QFrame):
             removed = sum(c.line_counts()[1] or 0 for c in review.changes)
             self.mode = "ready"
             self.say(
-                f"{count} file{'s' if count != 1 else ''} changed  +{added} −{removed}",
+                changed_line(count, added, removed),
                 "Ready for your review. Nothing has touched your project yet.",
             )
             self.idle_buttons()
+            if not keep and self.counting is None:
+                self.arrive(count, added, removed)
         elif kind == "applied":
             self.applied = True
             self.mode = "ready"
