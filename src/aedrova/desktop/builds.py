@@ -45,7 +45,7 @@ from aedrova.desktop.controls import (
     choose_project,
 )
 from aedrova.desktop.conversation import markdown_html
-from aedrova.desktop.design_system import FlowActions
+from aedrova.desktop.dialog_frame import actions, frame
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.materials import system_font
 from aedrova.identity.service import ReadInterrupted
@@ -471,8 +471,7 @@ class BuildDialog(AppDialog):
         self.setWindowTitle("Aedrova · Build with your team’s context")
         self.resize(720, 505)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 28, 28, 28)
-        layout.setSpacing(14)
+        frame(layout)
         preferences = self.account.snapshot.get("agent_preferences", [])
         pref = next((p for p in preferences if p["workspace_id"] == self.workspace), {})
         layout.addWidget(label(f"Build with {pref.get('nickname', 'Aedrova')}", "heading"))
@@ -572,38 +571,40 @@ class BuildDialog(AppDialog):
         self.report_tabs.addTab(self.output, "Activity")
         layout.addWidget(self.report_tabs, 1)
         self.report_tabs.hide()
-        actions = FlowActions()
         self.plan_button = button("Plan internally", role="primary")
         self.build_button = button("Approve plan && build", role="primary")
         self.cancel_button = button("Cancel run", role="outline")
         self.folder_button = button("Open build folder", role="outline")
+        self.start_button = button("Start build", role="primary")
+        self.review_button = button("Review changes", role="primary")
         self.build_button.setEnabled(False)
         self.cancel_button.setEnabled(False)
-        self.cancel_button.hide()
         self.folder_button.setEnabled(False)
-        self.folder_button.hide()
-        for control in (
-            self.plan_button,
-            self.build_button,
+        self.review_button.setEnabled(False)
+        # Secondary actions first, then whichever main action applies, on the right.
+        row = actions(
             self.cancel_button,
             self.folder_button,
+            self.plan_button,
+            self.build_button,
+            self.start_button,
+            self.review_button,
+        )
+        layout.addLayout(row)
+        for control in (
+            self.cancel_button,
+            self.folder_button,
+            self.plan_button,
+            self.build_button,
+            self.review_button,
         ):
-            actions.addWidget(control)
-        layout.addLayout(actions)
-        self.plan_button.hide()
-        self.build_button.hide()
-        self.start_button = button("Start build", role="primary")
+            control.hide()
         self.start_button.clicked.connect(self.launch_autonomous)
-        actions.insertWidget(0, self.start_button)
         self.plan_button.clicked.connect(lambda: self.start(True))
         self.build_button.clicked.connect(lambda: self.start(False))
         self.cancel_button.clicked.connect(self.cancel)
         self.folder_button.clicked.connect(self.open_folder)
-        self.review_button = button("Review changes", role="primary")
-        self.review_button.setEnabled(False)
-        self.review_button.hide()
         self.review_button.clicked.connect(self.open_review)
-        actions.addWidget(self.review_button)
         self.question_spacer = QWidget()
         self.question_spacer.hide()
         layout.addWidget(self.question_spacer, 1)

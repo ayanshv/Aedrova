@@ -4,14 +4,14 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, QSettings, QTimer, QUrl
+from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QListWidget, QPlainTextEdit, QVBoxLayout
 
 from aedrova.agents.context import authorize
 from aedrova.agents.ledger import RunLedger
 from aedrova.desktop.controls import AppDialog
-from aedrova.desktop.design_system import FlowActions
+from aedrova.desktop.dialog_frame import actions, frame
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.projects import binding
 
@@ -208,7 +208,7 @@ class RunHistory(AppDialog):
         self.setWindowTitle("Aedrova · Builds")
         self.resize(720, 600)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
+        frame(layout)
         layout.addWidget(label("Builds & usage", "heading"))
         layout.addWidget(
             label(
@@ -221,7 +221,7 @@ class RunHistory(AppDialog):
         )
         shared = button("Shared build reviews…", role="outline")
         shared.clicked.connect(self.open_shared)
-        layout.addWidget(shared)
+        layout.addWidget(shared, alignment=Qt.AlignmentFlag.AlignLeft)
         self.list = QListWidget()
         self.list.setProperty("accountList", True)
         layout.addWidget(self.list, 1)
@@ -229,14 +229,11 @@ class RunHistory(AppDialog):
         self.details.setReadOnly(True)
         self.details.setMaximumHeight(160)
         layout.addWidget(self.details)
-        row = FlowActions()
         self.retry = button("Retry / resume", role="primary")
         self.cancel = button("Cancel queued", role="outline")
         self.folder = button("Open saved files", role="outline")
         self.review = button("Review result", role="outline")
-        for control in (self.retry, self.cancel, self.folder, self.review):
-            row.addWidget(control)
-        layout.addLayout(row)
+        layout.addLayout(actions(self.cancel, self.folder, self.review, self.retry))
         self.list.currentRowChanged.connect(self.select)
         self.retry.clicked.connect(self.resume)
         self.cancel.clicked.connect(self.cancel_selected)

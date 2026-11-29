@@ -112,14 +112,13 @@ class CreateDialog(AppDialog):
         self.resize(480, 400 if workspace else 480)
         self.setMinimumWidth(400)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 30, 32, 30)
-        layout.setSpacing(14)
-        layout.addWidget(label(self.windowTitle(), "title"))
-        layout.addWidget(
-            label(
-                "Make room for your next idea." if workspace else "Give this conversation a home.",
-                "muted",
-            )
+        from aedrova.desktop.dialog_frame import actions, frame, heading, sheet
+
+        frame(layout)
+        heading(
+            layout,
+            self.windowTitle(),
+            "Make room for your next idea." if workspace else "Give this conversation a home.",
         )
         self.name = QLineEdit()
         self.name.setMaxLength(32)
@@ -148,16 +147,14 @@ class CreateDialog(AppDialog):
         self.error = label("", "error", wrap=True)
         self.error.hide()
         layout.addWidget(self.error)
-        actions = QHBoxLayout()
-        actions.addStretch()
-        cancel = button("Cancel")
+        cancel = button("Cancel", role="outline")
         cancel.clicked.connect(self.reject)
-        actions.addWidget(cancel)
         self.submit = button("Create workspace" if workspace else "Create channel", role="primary")
         self.submit.setDefault(True)
         self.submit.clicked.connect(self.save)
-        actions.addWidget(self.submit)
-        layout.addLayout(actions)
+        layout.addStretch(1)
+        layout.addLayout(actions(cancel, self.submit))
+        sheet(self)
 
     def save(self):
         try:
@@ -251,7 +248,7 @@ class InsetRow(QPushButton):
     def __init__(self, symbol, title, detail=""):
         super().__init__()
         from PySide6.QtCore import QSize
-        from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
+        from PySide6.QtWidgets import QLabel, QVBoxLayout
 
         from aedrova.desktop.icons import icon
 

@@ -3,10 +3,11 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QLabel, QVBoxLayout
 
 from aedrova.agents.permissions import MODES, normalize
 from aedrova.desktop.controls import AppDialog
+from aedrova.desktop.dialog_frame import actions, frame, sheet
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.icons import icon
 from aedrova.desktop.projects import binding
@@ -24,8 +25,7 @@ class FullAccessDialog(AppDialog):
         self.setMinimumWidth(360)
         self.resize(460, 340)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 26, 28, 24)
-        layout.setSpacing(14)
+        frame(layout)
         mark = QLabel()
         mark.setFixedSize(32, 32)
         mark.setPixmap(icon("permission_full", permission_warning(window.theme)[0]).pixmap(28, 28))
@@ -54,21 +54,16 @@ class FullAccessDialog(AppDialog):
             )
         )
         layout.addSpacing(4)
-        actions = QHBoxLayout()
-        actions.addStretch()
         self.cancel = button("Keep current access", role="outline")
-        self.cancel.setMinimumHeight(44)
         self.cancel.setAutoDefault(False)
         self.cancel.setDefault(True)
         self.cancel.clicked.connect(self.reject)
-        actions.addWidget(self.cancel)
         self.confirm = button("Enable full access")
         self.confirm.setObjectName("ConfirmFullAccess")
-        self.confirm.setMinimumHeight(44)
         self.confirm.setAutoDefault(False)
         self.confirm.clicked.connect(self.accept)
-        actions.addWidget(self.confirm)
-        layout.addLayout(actions)
+        layout.addLayout(actions(self.cancel, self.confirm))
+        sheet(self)
         self.cancel.setFocus(Qt.FocusReason.OtherFocusReason)
 
 

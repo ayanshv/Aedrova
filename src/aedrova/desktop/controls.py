@@ -1,5 +1,7 @@
 """Themed, keyboard-accessible choices, including macOS popup menus."""
 
+import sys
+
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -57,7 +59,13 @@ class AppDialog(QDialog):
         super().showEvent(event)
         from aedrova.desktop import motion
 
-        if first and not motion.by_keyboard():
+        # The Mac animates its own sheets; moving one would fight that.
+        is_sheet = (
+            sys.platform == "darwin"
+            and self.windowModality() == Qt.WindowModality.WindowModal
+            and self.parentWidget() is not None
+        )
+        if first and not is_sheet and not motion.by_keyboard():
             motion.appear_window(
                 self,
                 getattr(self, "appear_ms", motion.BASE + 80),

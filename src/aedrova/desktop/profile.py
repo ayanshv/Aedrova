@@ -169,7 +169,7 @@ class ProfileDialog(AppDialog):
         def step(title, subtitle):
             content = QWidget()
             layout = QVBoxLayout(content)
-            margins = (0, 0, 0, 0) if embedded else (20, 16, 20, 24)
+            margins = (0, 0, 0, 0) if embedded else (0, 0, 8, 12)  # room for the scrollbar
             layout.setContentsMargins(*margins)
             layout.setSpacing(12 if embedded else 18)
             layout.addWidget(label(title, "heading"))
@@ -339,6 +339,8 @@ class ProfileDialog(AppDialog):
         self.controls.addStretch()
         self.next = button("Continue", role="primary")
         self.next.clicked.connect(self.advance)
+        for control in (self.back, cancel, self.next):
+            control.setMinimumHeight(36)
         if self.compact:
             self.next.setProperty("onboardingAction", True)
             cancel.setProperty("onboardingAction", True)

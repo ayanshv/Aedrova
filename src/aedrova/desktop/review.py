@@ -3,7 +3,7 @@
 import threading
 from uuid import uuid4
 
-from PySide6.QtCore import QThreadPool, QUrl, Signal, Slot
+from PySide6.QtCore import Qt, QThreadPool, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -18,7 +18,7 @@ from aedrova.delivery.files import apply_review, make_review
 from aedrova.delivery.github import GitHub, prepare_publication, publish
 from aedrova.delivery.preview import StaticPreview
 from aedrova.desktop.controls import AppDialog
-from aedrova.desktop.design_system import FlowActions
+from aedrova.desktop.dialog_frame import actions, frame
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.projects import Job, binding, open_editor, open_project
 
@@ -35,8 +35,7 @@ class ReviewDialog(AppDialog):
         self.setWindowTitle("Aedrova · Review & deliver")
         self.resize(960, 760)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 28, 28, 28)
-        layout.setSpacing(14)
+        frame(layout)
         layout.addWidget(label("Review project changes", "heading"))
         layout.addWidget(
             label(
@@ -61,28 +60,24 @@ class ReviewDialog(AppDialog):
         layout.addLayout(content, 1)
         self.scope = label("", "muted", wrap=True)
         layout.addWidget(self.scope)
-        local = FlowActions()
         self.refresh_button = button("Refresh review", role="outline")
         self.ide = button("Open build in IDE", role="outline")
         self.preview_button = button("Preview site", role="outline")
         self.apply_button = button("Apply to project…", role="primary")
-        for control in (self.refresh_button, self.ide, self.preview_button, self.apply_button):
-            local.addWidget(control)
-        layout.addLayout(local)
-        remote = FlowActions()
+        layout.addLayout(
+            actions(self.refresh_button, self.ide, self.preview_button, self.apply_button)
+        )
         self.prepare_button = button("Prepare GitHub review", role="outline")
         self.publish_button = button("Publish branch & draft PR…", role="primary")
         self.publish_button.setEnabled(False)
-        remote.addWidget(self.prepare_button)
-        remote.addWidget(self.publish_button)
-        layout.addLayout(remote)
+        layout.addLayout(actions(self.prepare_button, self.publish_button))
         self.connect_repository = button("Connect a GitHub repository…", role="outline")
         self.connect_repository.clicked.connect(self.open_project_connection)
         self.connect_repository.hide()
-        layout.addWidget(self.connect_repository)
+        layout.addWidget(self.connect_repository, alignment=Qt.AlignmentFlag.AlignLeft)
         self.evidence_button = button("Requirements & shared evidence…", role="outline")
         self.evidence_button.clicked.connect(self.open_evidence)
-        layout.addWidget(self.evidence_button)
+        layout.addWidget(self.evidence_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.evidence_dialog = None
 
         self.files.currentRowChanged.connect(self.selected)

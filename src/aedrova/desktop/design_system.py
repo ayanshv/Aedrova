@@ -11,8 +11,9 @@ RADIUS = {"control": 8, "panel": 12, "menu": 16}  # motion timings live in motio
 class FlowActions(QLayout):
     """Action rows wrap at narrow widths; no button is compressed or clipped."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, align_right=False):
         super().__init__(parent)
+        self.align_right = align_right
         self.items = []
         self.setContentsMargins(0, 0, 0, 0)
         self.setSpacing(8)
@@ -62,18 +63,29 @@ class FlowActions(QLayout):
         return size
 
     def arrange(self, rect, measure):
-        x, y, height = rect.x(), rect.y(), 0
+        lines, used, y, height = [[]], 0, rect.y(), 0
         for item in self.items:
             if item.isEmpty():
                 continue
             size = item.sizeHint().expandedTo(item.minimumSize())
             size.setWidth(min(size.width(), max(1, rect.width())))
-            if x > rect.x() and x + size.width() > rect.right() + 1:
-                x, y, height = rect.x(), y + height + self.spacing(), 0
-            if not measure:
-                item.setGeometry(QRect(QPoint(x, y), size))
-            x += size.width() + self.spacing()
-            height = max(height, size.height())
+            if lines[-1] and used + size.width() > rect.width():
+                lines.append([])
+                used = 0
+            lines[-1].append((item, size))
+            used += size.width() + self.spacing()
+        for line in lines:
+            if not line:
+                continue
+            if height:
+                y += height + self.spacing()
+            width = sum(size.width() for _, size in line) + self.spacing() * (len(line) - 1)
+            x = rect.x() + (max(0, rect.width() - width) if self.align_right else 0)
+            height = max(size.height() for _, size in line)
+            for item, size in line:
+                if not measure:
+                    item.setGeometry(QRect(QPoint(x, y), size))
+                x += size.width() + self.spacing()
         return y + height - rect.y()
 
 

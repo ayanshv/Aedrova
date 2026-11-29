@@ -179,3 +179,14 @@ beyond row 1.
 Screens: `before/23-settings.png`, `before/24-settings-workspace.png` and the same in `after/`.
 Undo: revert the commit named "Design row 5".
 
+**Row 6, done:** ten everyday dialogs (new channel, new workspace, new project, invite, full
+access, build, build history, review, GitHub setup, profile) share one frame: one title style,
+the same 28-point margins, and actions along the bottom with the main one last on the right;
+the logo came off the two that had it. On a Mac, new channel, new workspace, new project,
+invite and the full-access warning are sheets attached to the window (checked on this Mac that
+they open as real sheets); build, history and review stay movable windows; Windows is
+unchanged in behaviour. Meetings and rarer tools keep their old look (owner's choice).
+Screens: `before/3x-*.png` and `after/3x-*.png` (made-up data).
+Still needed: a supervised try on a real Mac (focus, Escape, closing, a failed create).
+Undo: revert the commit named "Design row 6".
+

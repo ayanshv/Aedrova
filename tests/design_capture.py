@@ -190,3 +190,59 @@ def test_capture_work_files_settings(qtbot, tmp_path, monkeypatch):
         dialog.show()
         shot(name, dialog)
         dialog.close()
+
+
+def test_capture_dialogs(qtbot, tmp_path, monkeypatch):
+    """Row 6: the everyday dialogs, each on its own, with made-up data."""
+    folder = os.environ.get("AEDROVA_CAPTURE")
+    if not folder:
+        pytest.skip("Set AEDROVA_CAPTURE to the folder for the screenshots.")
+    from aedrova.desktop.agent_permissions import FullAccessDialog
+    from aedrova.desktop.builds import BuildDialog
+    from aedrova.desktop.channel_create import CreateChannelDialog
+    from aedrova.desktop.dialogs import CreateDialog
+    from aedrova.desktop.execution import RunHistory, execution_queue
+    from aedrova.desktop.github_setup import GitHubSetup
+    from aedrova.desktop.new_project import NewProjectDialog
+    from aedrova.desktop.profile import ProfileDialog
+    from aedrova.desktop.review import ReviewDialog
+    from aedrova.desktop.team_invite import TeamInviteDialog
+
+    monkeypatch.setattr(GitHubSetup, "detect", lambda self: None)
+    monkeypatch.setattr(TeamInviteDialog, "load_code", lambda self: self.code.setText("PLUM-4821"))
+    monkeypatch.setattr(ReviewDialog, "refresh", lambda self: None)
+    window, _ = setup(qtbot, tmp_path)
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    window.set_reduced_motion(True)
+    queue = execution_queue(window)
+    queue.timer.stop()
+    for task, state in (("Add two hints", "completed"), ("Work offline", "failed")):
+        run, _ = queue.ledger.enqueue("u", "w", task, {})
+        queue.ledger.update(run, state)
+    studio = BuildDialog(window, "Add two hints before showing the answer")
+    out = Path(folder)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, make in (
+        ("30-new-channel", lambda: CreateChannelDialog(window)),
+        ("31-new-workspace", lambda: CreateDialog(window, workspace=True, create=lambda *a: None)),
+        ("32-new-project", lambda: NewProjectDialog(window)),
+        ("33-invite", lambda: TeamInviteDialog(window, "w", window.connected)),
+        ("34-full-access", lambda: FullAccessDialog(window)),
+        ("35-build", lambda: studio),
+        ("36-build-history", lambda: RunHistory(queue)),
+        ("37-review", lambda: ReviewDialog(studio)),
+        ("38-github", lambda: GitHubSetup(window)),
+        ("39-profile", lambda: ProfileDialog(window, window.account_dialog)),
+    ):
+        dialog = make()
+        if hasattr(dialog, "location"):
+            dialog.location.setText("/Users/you/Documents")  # never a real home folder
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.show()
+        qtbot.wait(300)
+        image = dialog.grab()
+        image.scaledToWidth(
+            min(1100, image.width()), Qt.TransformationMode.SmoothTransformation
+        ).save(str(out / f"{name}.png"))
+        dialog.close()
