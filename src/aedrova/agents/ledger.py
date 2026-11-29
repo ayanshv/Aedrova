@@ -1,4 +1,7 @@
-"""Local durable queue. No provider output, credentials or chat corpus is persisted here."""
+"""Local durable queue. No provider output, credentials or chat corpus is persisted here.
+
+A finished build also keeps the names and line counts of the files it changed.
+"""
 
 import hashlib
 import json
@@ -10,6 +13,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from aedrova.agents.file_lock import lock_exclusive, open_private_file
+
+
+def _row(entry):
+    return (entry,) if isinstance(entry, str) else entry
 
 
 class RunLedger:
@@ -46,6 +53,8 @@ class RunLedger:
             columns = {row[1] for row in db.execute("PRAGMA table_info(runs)")}
             if "channels" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN channels TEXT NOT NULL DEFAULT '[]'")
+            if "summary" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def connect(self):
@@ -142,6 +151,13 @@ class RunLedger:
             db.execute(
                 "UPDATE runs SET channels=? WHERE id=?", (json.dumps(sorted(channels)), run_id)
             )
+
+    def set_summary(self, run_id, summary):
+        """Keep a finished build's file names and line counts. Never file contents."""
+        count, added, removed, files = summary
+        value = [count, added, removed, [path for path, *_ in map(_row, files)]]
+        with self.connect() as db:
+            db.execute("UPDATE runs SET summary=? WHERE id=?", (json.dumps(value), run_id))
 
     def pause_user(self, user):
         with self.connect() as db:

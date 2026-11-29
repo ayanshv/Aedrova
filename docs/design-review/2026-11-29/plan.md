@@ -161,3 +161,11 @@ Screens: `before/20-agent-working-and-result.png` and `after/20-agent-working-an
 Still to judge by eye: the pulse speed and the count. Not run on Windows.
 Undo: revert the commit named "Design row 3".
 
+**Row 4, done:** the Work tab lists your five latest builds on this computer with state, changed
+files and age, updates while open, and opens a build on click. The Files tab shows the shared
+files with search in the tab, each row led by the file name. A finished build now saves file
+names and line counts in the private history on this computer (owner approved; never file
+contents, never uploaded); builds made before show no files.
+Screens: `before/21-work.png`, `before/22-files.png` and the same names in `after/` (made-up data).
+Undo: revert the commit named "Design row 4".
+

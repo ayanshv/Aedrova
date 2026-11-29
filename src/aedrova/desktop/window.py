@@ -1444,7 +1444,7 @@ class AedrovaWindow(QMainWindow):
             tab.blockSignals(False)
         if index == 0 and hasattr(self, "thread_panel"):
             self._adapt_thread()
-        if index == 4 and hasattr(self.pages.currentWidget(), "load"):
+        if index in (3, 4) and hasattr(self.pages.currentWidget(), "load"):
             QTimer.singleShot(0, self.pages.currentWidget().load)
 
     def toggle_sidebar(self):
@@ -1621,6 +1621,8 @@ class AedrovaWindow(QMainWindow):
     def _render_pages(self):
 
         selected = self.pages.currentIndex()
+        files_search = getattr(self.pages.widget(3), "search", None)
+        files_search = files_search.text() if files_search is not None else ""
         builders = (self._project_page, self._builds_page, self._files_page)
         for index, builder in enumerate(builders, 1):
             old = self.pages.widget(index)
@@ -1637,7 +1639,7 @@ class AedrovaWindow(QMainWindow):
             elif self.connected and self.connected.active:
                 from aedrova.desktop.work_pages import files_page
 
-                self.pages.insertWidget(index, files_page(self))
+                self.pages.insertWidget(index, files_page(self, files_search))
             else:
                 self.pages.insertWidget(index, builder())
         old = self.pages.widget(4)

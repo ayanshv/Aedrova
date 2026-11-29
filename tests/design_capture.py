@@ -114,3 +114,79 @@ def test_capture_agent_moments(qtbot, tmp_path):
     out = Path(folder)
     out.mkdir(parents=True, exist_ok=True)
     host.grab().save(str(out / "20-agent-working-and-result.png"))
+
+
+def test_capture_work_files_settings(qtbot, tmp_path, monkeypatch):
+    """Rows 4 and 5: Work and Files tabs with made-up builds and files, then Settings."""
+    folder = os.environ.get("AEDROVA_CAPTURE")
+    if not folder:
+        pytest.skip("Set AEDROVA_CAPTURE to the folder for the screenshots.")
+    from aedrova.desktop.execution import execution_queue
+    from aedrova.desktop.preferences import SettingsDialog
+
+    monkeypatch.setattr("aedrova.desktop.preferences.application_origin", lambda: "")
+    window, _ = setup(qtbot, tmp_path)
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    window.set_reduced_motion(True)
+    shared = [
+        {
+            "author": author,
+            "created_at": "2026-11-29T10:00:00",
+            "channel": "general",
+            "filename": name,
+            "body": "",
+        }
+        for author, name in (
+            ("Priya", "Lesson plan.pdf"),
+            ("Sam", "hint-order.png"),
+            ("Priya", "quiz results.csv"),
+        )
+    ]
+    monkeypatch.setattr(
+        window.collaboration,
+        "inventory",
+        lambda query, section, channel, done: done({"messages": shared}),
+    )
+    queue = execution_queue(window)
+    queue.timer.stop()
+    for task, state, summary in (
+        (
+            "Add two hints before showing the answer",
+            "completed",
+            (3, 48, 7, ("app/hints.py", "app/quiz.py", "tests/test_hints.py")),
+        ),
+        ("Make the score screen work offline", "failed", None),
+        (
+            "Rename Practice to Review everywhere",
+            "completed",
+            (11, 64, 64, ("ui/nav.py", "ui/home.py")),
+        ),
+    ):
+        run, _ = queue.ledger.enqueue("u", "w", task, {})
+        queue.ledger.update(run, state)
+        if summary and hasattr(queue.ledger, "set_summary"):
+            queue.ledger.set_summary(run, summary)
+    window.resize(1440, 900)
+    window.show()
+    window._render_pages()
+    qtbot.wait(700)
+    window.backdrop.may_drift = lambda: False
+    out = Path(folder)
+    out.mkdir(parents=True, exist_ok=True)
+
+    def shot(name, widget):
+        qtbot.wait(500)
+        image = widget.grab()
+        image.scaledToWidth(1200, Qt.TransformationMode.SmoothTransformation).save(
+            str(out / f"{name}.png")
+        )
+
+    for index, name in ((2, "21-work"), (3, "22-files")):
+        window.select_tab(index)
+        shot(name, window)
+    for name, scope in (("23-settings", "personal"), ("24-settings-workspace", "workspace")):
+        dialog = SettingsDialog(window, scope=scope)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        dialog.show()
+        shot(name, dialog)
+        dialog.close()

@@ -1303,6 +1303,8 @@ class BuildDialog(AppDialog):
             summary = result.get("file_summary") if result["ok"] and not plan else None
             generation = self.generation
             queue, run_id = self.execution_queue, self.run_id
+            if summary and queue and run_id:
+                queue.ledger.set_summary(run_id, summary)
 
             def review_current_build():
                 if self.generation == generation and not self.invalidated:

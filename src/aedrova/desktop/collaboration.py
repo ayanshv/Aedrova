@@ -230,6 +230,7 @@ class ChatPanel(AppDialog):
             self.loaded(cached)
             self.notice.setText("Updating results…")
         else:
+            self.results.show()
             self.set_loading(self.results, True, "feed")
             self.results.clear()
         self.owner.inventory(
@@ -273,17 +274,32 @@ class ChatPanel(AppDialog):
                 unseen = (
                     " · New" if self.section == "activity" and not message.get("seen_at") else ""
                 )
-                text = (
-                    f"{prefix}{unseen}   {message['author']} · "
-                    f"{message['created_at'].replace('T', ' ')[:16]}\n"
-                    f"#{message['channel']} · {message.get('filename') or snippet(message['body'])}"
-                )
+                when = message["created_at"].replace("T", " ")[:16]
+                if self.section == "files" and message.get("filename"):
+                    # The name is what you are looking for, so it comes first.
+                    text = (
+                        f"{message['filename']}\n"
+                        f"{message['author']} · #{message['channel']} · {when}"
+                    )
+                else:
+                    shown = message.get("filename") or snippet(message["body"])
+                    text = (
+                        f"{prefix}{unseen}   {message['author']} · {when}\n"
+                        f"#{message['channel']} · {shown}"
+                    )
                 self.add(text.strip(), {"message": message})
+        empty = "Nothing here yet."
+        if self.section == "files":
+            empty = (
+                "No file matches that search."
+                if self.search.text().strip()
+                else "No files shared yet. Attach one from the message box."
+            )
         self.notice.setText(
-            f"{self.results.count()} results · Click to open"
-            if self.results.count()
-            else "Nothing here yet."
+            f"{self.results.count()} results · Click to open" if self.results.count() else empty
         )
+        if self.section == "files":
+            self.results.setVisible(bool(self.results.count()))
 
     def add(self, text, value):
         item = QListWidgetItem(text)
