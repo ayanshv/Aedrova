@@ -219,7 +219,7 @@ class AedrovaWindow(QMainWindow):
         self.invite_teammates_button = row_button("invite", "Share join code")
         self.invite_teammates_button.clicked.connect(self.show_join_code)
         self.workspace_settings_button = row_button("settings", "Workspace settings")
-        self.workspace_settings_button.clicked.connect(lambda: self.show_account("manage"))
+        self.workspace_settings_button.clicked.connect(self.show_workspace_settings)
         self.workspace_connectors_button = row_button("link", "Connectors")
         self.workspace_connectors_button.clicked.connect(lambda: self.open_connectors())
         self.workspace_people_button = row_button("people", "People and status")
@@ -2097,11 +2097,17 @@ class AedrovaWindow(QMainWindow):
 
         open_connectors(self)
 
-    def show_settings(self):
+    def show_settings(self, *, scope="personal"):
         from aedrova.desktop.preferences import SettingsDialog
 
-        self.preferences_dialog = SettingsDialog(self)
+        self.preferences_dialog = SettingsDialog(self, scope=scope)
         self.preferences_dialog.show()
+
+    def show_workspace_settings(self):
+        if self.current_user() and self.connected and self.connected.active:
+            self.show_settings(scope="workspace")
+        else:
+            self.show_account("manage")
 
     def log_out(self):
         account = getattr(self, "account_dialog", None)

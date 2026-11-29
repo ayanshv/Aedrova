@@ -28,8 +28,11 @@ def test_account_menu_routes_real_actions(qtbot, tmp_path):
     window.profile_menu.close()
     window.workspace_settings_button.click()
     assert window.invite_teammates_button.text().strip() == "Share join code"
+    assert calls == []  # it opens Settings at the workspace, not the account screen
+    team = window.preferences_dialog
+    assert team.view.sections.currentIndex() == team.view.pages["overview"]
+    team.close()
     window.invite_teammates_button.click()
-    assert calls == ["manage"]
     assert window.onboarding_team_invite.isVisible()
     window.onboarding_team_invite.close()
     assert "Log out" in actions

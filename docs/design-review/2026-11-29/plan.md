@@ -169,3 +169,13 @@ contents, never uploaded); builds made before show no files.
 Screens: `before/21-work.png`, `before/22-files.png` and the same names in `after/` (made-up data).
 Undo: revert the commit named "Design row 4".
 
+**Row 5, done:** one Settings window with Account, Preferences, Privacy, Workspace, Connected
+tools, Plan and Support groups replaces "Personal settings" and "Workspace resources". The
+sidebar's "Workspace settings" opens it at the workspace overview, and the sidebar list scrolls
+to the open section. Channels, invitations and member access stay in the account screen, now
+titled "Manage workspace", one button away (owner's choice). AI usage is requested only when
+billing is looked at, unless Settings opens at the workspace. Project settings needed nothing
+beyond row 1.
+Screens: `before/23-settings.png`, `before/24-settings-workspace.png` and the same in `after/`.
+Undo: revert the commit named "Design row 5".
+

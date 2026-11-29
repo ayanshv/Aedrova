@@ -385,7 +385,9 @@ class AccountDialog(AppDialog):
     def _workspace_page(self):
         from aedrova.desktop.workspace_settings import WorkspaceSettingsView
 
-        self.workspace_settings = WorkspaceSettingsView()
+        self.workspace_settings = WorkspaceSettingsView(
+            "Manage workspace", "Channels, invitations and access. Changes here affect your team."
+        )
         page = self.workspace_settings
         self.workspaces = ChoiceBox()
         self.workspaces.setAccessibleName("Your connected workspaces")

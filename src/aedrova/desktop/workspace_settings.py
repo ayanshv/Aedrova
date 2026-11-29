@@ -1,6 +1,6 @@
 """Scoped settings with a stable navigation rail and one focused task per page."""
 
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -30,7 +30,7 @@ class WorkspaceSettingsView(QWidget):
         body = QHBoxLayout()
         body.setSpacing(18)
         outer.addLayout(body, 1)
-        nav_scroll = QScrollArea()
+        nav_scroll = self.nav_scroll = QScrollArea()
         nav_scroll.setObjectName("SettingsNavigation")
         nav_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         nav_scroll.setWidgetResizable(True)
@@ -115,3 +115,14 @@ class WorkspaceSettingsView(QWidget):
         self.sections.setCurrentIndex(self.pages[key])
         self.buttons[key].setChecked(True)
         self.refresh_icons()
+        self.keep_in_view()
+
+    def keep_in_view(self):
+        """A long sidebar scrolls to the section being shown."""
+        chosen = self.group.checkedButton()
+        if chosen is not None:
+            self.nav_scroll.ensureWidgetVisible(chosen, 0, 40)
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        QTimer.singleShot(0, self, self.keep_in_view)  # once the sidebar has its size

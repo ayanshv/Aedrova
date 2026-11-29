@@ -20,12 +20,13 @@ from aedrova.desktop.dialogs import button, label
 
 
 class SettingsDialog(AppDialog):
+    """One window for personal and workspace settings. `scope` only picks where it opens."""
+
     def __init__(self, window, *, scope="personal"):
         super().__init__(window)
         self.window = window
         self.scope = scope
-        title = "Personal settings" if scope == "personal" else "Workspace resources"
-        self.setWindowTitle("Aedrova · " + title)
+        self.setWindowTitle("Aedrova · Settings")
         self.setMinimumSize(720, 540)
         self.resize(820, 600)
         outer = QVBoxLayout(self)
@@ -33,11 +34,15 @@ class SettingsDialog(AppDialog):
         outer.setSpacing(0)
         from aedrova.desktop.workspace_settings import WorkspaceSettingsView
 
+        account = getattr(window, "account_dialog", None)
+        user = account.service.user if account and account.service else None
+        connected = bool(window.connected and window.connected.active)
+        team = bool(user and (connected or scope == "workspace"))
         self.view = WorkspaceSettingsView(
-            title,
-            "Your preferences, across workspaces."
-            if scope == "personal"
-            else "Team tools and included AI for " + window.workspace.name + ".",
+            "Settings",
+            "Your preferences, and settings for " + window.workspace.name + "."
+            if team
+            else "Your preferences, across workspaces.",
         )
         outer.addWidget(self.view, 1)
 
@@ -73,10 +78,9 @@ class SettingsDialog(AppDialog):
             columns.append(column)
             return column
 
-        account = getattr(window, "account_dialog", None)
-        self.user = account.service.user if account and account.service else None
+        self.user = user
         self.account = account
-        if self.user and scope == "personal":
+        if self.user:
             layout = section(
                 "profile", "Profile", "Your identity across workspaces.", "people", "Account"
             )
@@ -126,166 +130,151 @@ class SettingsDialog(AppDialog):
             row.addWidget(self.name, 1)
             row.addWidget(self.save)
             layout.addLayout(row)
-        if self.user and scope == "workspace":
-            self.build_workspace_sections(section)
-            from aedrova.desktop.bud_connectors import open_connectors
+        layout = section(
+            "appearance", "Appearance", "Choose a comfortable way to work.", "appearance"
+        )
+        self.appearance = ChoiceBox()
+        self.appearance.setAccessibleName("Appearance")
+        for text, value in (("System default", "system"), ("Light", "light"), ("Dark", "dark")):
+            self.appearance.addItem(text, value)
+        self.appearance.setCurrentIndex(self.appearance.findData(window.theme_mode))
+        self.appearance.currentIndexChanged.connect(
+            lambda: window.set_theme(self.appearance.currentData())
+        )
+        layout.addWidget(label("Theme", "muted"))
+        layout.addWidget(self.appearance)
+        layout.addWidget(
+            label(
+                "System default follows your Mac or Windows light and dark setting.",
+                "muted",
+                wrap=True,
+            )
+        )
+        layout.addWidget(label("Message text size", "muted"))
+        layout.addWidget(text_size_box())
+        self.clock_format = ChoiceBox()
+        self.clock_format.setAccessibleName("Time format")
+        for text, value in (("System default", "system"), ("12-hour", "12h"), ("24-hour", "24h")):
+            self.clock_format.addItem(text, value)
+        self.clock_format.setCurrentIndex(
+            max(0, self.clock_format.findData(window.settings.value("clockFormat", "system")))
+        )
 
-            layout = section(
-                "integrations",
-                "Integrations",
-                "Connections remain scoped to each Bud and its authorized tools.",
-                "link",
-                "Connected tools",
-            )
-            connectors = button("Manage connectors…", role="outline")
-            connectors.clicked.connect(lambda: open_connectors(window))
-            layout.addWidget(connectors)
-        if scope == "personal":
-            layout = section(
-                "appearance", "Appearance", "Choose a comfortable way to work.", "appearance"
-            )
-            self.appearance = ChoiceBox()
-            self.appearance.setAccessibleName("Appearance")
-            for text, value in (("System default", "system"), ("Light", "light"), ("Dark", "dark")):
-                self.appearance.addItem(text, value)
-            self.appearance.setCurrentIndex(self.appearance.findData(window.theme_mode))
-            self.appearance.currentIndexChanged.connect(
-                lambda: window.set_theme(self.appearance.currentData())
-            )
-            layout.addWidget(label("Theme", "muted"))
-            layout.addWidget(self.appearance)
-            layout.addWidget(
-                label(
-                    "System default follows your Mac or Windows light and dark setting.",
-                    "muted",
-                    wrap=True,
-                )
-            )
-            layout.addWidget(label("Message text size", "muted"))
-            layout.addWidget(text_size_box())
-            self.clock_format = ChoiceBox()
-            self.clock_format.setAccessibleName("Time format")
-            for text, value in (("System default", "system"), ("12-hour", "12h"), ("24-hour", "24h")):
-                self.clock_format.addItem(text, value)
-            self.clock_format.setCurrentIndex(
-                max(0, self.clock_format.findData(window.settings.value("clockFormat", "system")))
-            )
+        def change_clock():
+            window.settings.setValue("clockFormat", self.clock_format.currentData())
+            window.apply_message_preferences()
 
-            def change_clock():
-                window.settings.setValue("clockFormat", self.clock_format.currentData())
-                window.apply_message_preferences()
+        self.clock_format.currentIndexChanged.connect(change_clock)
+        layout.addWidget(label("Time format", "muted"))
+        layout.addWidget(self.clock_format)
+        layout.addStretch(1)
+        layout = section(
+            "accessibility",
+            "Accessibility",
+            "Motion and transparency adapt throughout Aedrova.",
+            "permission_auto",
+        )
+        self.motion = QCheckBox("Reduce motion")
+        self.motion.setChecked(window.user_reduced_motion)
+        self.motion.toggled.connect(window.reduce_motion_action.setChecked)
+        layout.addWidget(self.motion)
+        self.transparency = QCheckBox("Reduce transparency")
+        self.transparency.setChecked(window.reduced_transparency)
+        self.transparency.toggled.connect(window.reduce_transparency_action.setChecked)
+        layout.addWidget(self.transparency)
+        layout.addWidget(label("Message text size", "muted"))
+        layout.addWidget(text_size_box())
+        layout.addWidget(
+            label(
+                "Buttons, messages and fields are labelled for screen readers such as "
+                "VoiceOver and Narrator.",
+                "muted",
+                wrap=True,
+            )
+        )
+        layout.addStretch(1)
+        layout = section(
+            "messages", "Messages", "How messages look and how you send them.", "context"
+        )
+        self.text_size = text_size_box()
+        layout.addWidget(label("Message text size", "muted"))
+        layout.addWidget(self.text_size)
+        self.send_key = ChoiceBox()
+        self.send_key.setAccessibleName("Send messages with")
+        self.send_key.addItem("Enter (Shift+Enter adds a line)", False)
+        self.send_key.addItem("Ctrl or Cmd+Enter (Enter adds a line)", True)
+        self.send_key.setCurrentIndex(
+            self.send_key.findData(window.settings.value("sendWithModifier", False, type=bool))
+        )
 
-            self.clock_format.currentIndexChanged.connect(change_clock)
-            layout.addWidget(label("Time format", "muted"))
-            layout.addWidget(self.clock_format)
-            layout.addStretch(1)
-            layout = section(
-                "accessibility",
-                "Accessibility",
-                "Motion and transparency adapt throughout Aedrova.",
-                "permission_auto",
-            )
-            self.motion = QCheckBox("Reduce motion")
-            self.motion.setChecked(window.user_reduced_motion)
-            self.motion.toggled.connect(window.reduce_motion_action.setChecked)
-            layout.addWidget(self.motion)
-            self.transparency = QCheckBox("Reduce transparency")
-            self.transparency.setChecked(window.reduced_transparency)
-            self.transparency.toggled.connect(window.reduce_transparency_action.setChecked)
-            layout.addWidget(self.transparency)
-            layout.addWidget(label("Message text size", "muted"))
-            layout.addWidget(text_size_box())
-            layout.addWidget(
-                label(
-                    "Buttons, messages and fields are labelled for screen readers such as "
-                    "VoiceOver and Narrator.",
-                    "muted",
-                    wrap=True,
-                )
-            )
-            layout.addStretch(1)
-            layout = section(
-                "messages", "Messages", "How messages look and how you send them.", "context"
-            )
-            self.text_size = text_size_box()
-            layout.addWidget(label("Message text size", "muted"))
-            layout.addWidget(self.text_size)
-            self.send_key = ChoiceBox()
-            self.send_key.setAccessibleName("Send messages with")
-            self.send_key.addItem("Enter (Shift+Enter adds a line)", False)
-            self.send_key.addItem("Ctrl or Cmd+Enter (Enter adds a line)", True)
-            self.send_key.setCurrentIndex(
-                self.send_key.findData(window.settings.value("sendWithModifier", False, type=bool))
-            )
+        def change_send_key():
+            window.settings.setValue("sendWithModifier", self.send_key.currentData())
+            window.apply_message_preferences()
 
-            def change_send_key():
-                window.settings.setValue("sendWithModifier", self.send_key.currentData())
-                window.apply_message_preferences()
+        self.send_key.currentIndexChanged.connect(change_send_key)
+        layout.addWidget(label("Send messages with", "muted"))
+        layout.addWidget(self.send_key)
+        layout.addStretch(1)
+        layout = section(
+            "notifications",
+            "Notifications",
+            "Choose when Aedrova tells you about new activity.",
+            "activity",
+        )
+        self.activity_alerts = QCheckBox("Show an alert when there is new activity")
+        self.activity_alerts.setChecked(window.settings.value("notifyActivity", True, type=bool))
+        self.activity_alerts.toggled.connect(
+            lambda checked: window.settings.setValue("notifyActivity", checked)
+        )
+        layout.addWidget(self.activity_alerts)
+        layout.addWidget(
+            label(
+                "Set your status to Busy to pause alerts without changing this.",
+                "muted",
+                wrap=True,
+            )
+        )
+        layout.addStretch(1)
+        layout = section(
+            "workflow", "Editor", "Your preferred app for opening project files.", "folder"
+        )
+        self.editor = ChoiceBox()
+        self.editor.setAccessibleName("Preferred editor")
+        editors = (
+            ("Visual Studio Code", "Cursor", "File Explorer")
+            if sys.platform == "win32"
+            else ("Visual Studio Code", "Cursor", "Xcode", "Finder")
+        )
+        for name in editors:
+            self.editor.addItem(name)
+        self.editor.setCurrentText(window.settings.value("editor", "Visual Studio Code"))
+        self.editor.currentTextChanged.connect(
+            lambda value: window.settings.setValue("editor", value)
+        )
+        layout.addWidget(label("Open project files with", "muted"))
+        layout.addWidget(self.editor)
+        layout.addWidget(
+            label(
+                "Used whenever Aedrova opens a file or folder from a project, a build or an "
+                "agent’s work.",
+                "muted",
+                wrap=True,
+            )
+        )
+        layout.addStretch(1)
+        layout = section(
+            "language",
+            "Language & translation",
+            "Read and write in your preferred language.",
+            "context",
+        )
+        from aedrova.desktop.localization import show_language_settings
 
-            self.send_key.currentIndexChanged.connect(change_send_key)
-            layout.addWidget(label("Send messages with", "muted"))
-            layout.addWidget(self.send_key)
-            layout.addStretch(1)
-            layout = section(
-                "notifications",
-                "Notifications",
-                "Choose when Aedrova tells you about new activity.",
-                "activity",
-            )
-            self.activity_alerts = QCheckBox("Show an alert when there is new activity")
-            self.activity_alerts.setChecked(window.settings.value("notifyActivity", True, type=bool))
-            self.activity_alerts.toggled.connect(
-                lambda checked: window.settings.setValue("notifyActivity", checked)
-            )
-            layout.addWidget(self.activity_alerts)
-            layout.addWidget(
-                label(
-                    "Set your status to Busy to pause alerts without changing this.",
-                    "muted",
-                    wrap=True,
-                )
-            )
-            layout.addStretch(1)
-            layout = section(
-                "workflow", "Editor", "Your preferred app for opening project files.", "folder"
-            )
-            self.editor = ChoiceBox()
-            self.editor.setAccessibleName("Preferred editor")
-            editors = (
-                ("Visual Studio Code", "Cursor", "File Explorer")
-                if sys.platform == "win32"
-                else ("Visual Studio Code", "Cursor", "Xcode", "Finder")
-            )
-            for name in editors:
-                self.editor.addItem(name)
-            self.editor.setCurrentText(window.settings.value("editor", "Visual Studio Code"))
-            self.editor.currentTextChanged.connect(
-                lambda value: window.settings.setValue("editor", value)
-            )
-            layout.addWidget(label("Open project files with", "muted"))
-            layout.addWidget(self.editor)
-            layout.addWidget(
-                label(
-                    "Used whenever Aedrova opens a file or folder from a project, a build or an "
-                    "agent’s work.",
-                    "muted",
-                    wrap=True,
-                )
-            )
-            layout.addStretch(1)
-            layout = section(
-                "language",
-                "Language & translation",
-                "Read and write in your preferred language.",
-                "context",
-            )
-            from aedrova.desktop.localization import show_language_settings
-
-            languages = button("Manage languages", role="outline")
-            languages.clicked.connect(lambda: show_language_settings(window))
-            layout.addWidget(languages)
-            layout.addStretch(1)
-        if self.user and scope == "personal":
+        languages = button("Manage languages", role="outline")
+        languages.clicked.connect(lambda: show_language_settings(window))
+        layout.addWidget(languages)
+        layout.addStretch(1)
+        if self.user:
             layout = section(
                 "privacy",
                 "Privacy & data",
@@ -305,8 +294,22 @@ class SettingsDialog(AppDialog):
                 lambda checked: window.settings.setValue("shareTyping", checked)
             )
             layout.addWidget(self.share_typing)
+        if team:
+            self.build_workspace_sections(section)
+            from aedrova.desktop.bud_connectors import open_connectors
+
+            layout = section(
+                "integrations",
+                "Integrations",
+                "Connections remain scoped to each Bud and its authorized tools.",
+                "link",
+                "Connected tools",
+            )
+            connectors = button("Manage connectors…", role="outline")
+            connectors.clicked.connect(lambda: open_connectors(window))
+            layout.addWidget(connectors)
         self.billing_origin = application_origin()
-        if self.user and scope == "workspace":
+        if team:
             layout = section(
                 "billing",
                 "Billing & credits",
@@ -357,45 +360,48 @@ class SettingsDialog(AppDialog):
                 self.activate_ai.clicked.connect(self.activate_included_ai)
                 self.activate_ai.hide()
                 layout.addWidget(self.activate_ai)
-                self.load_balance()
-        if scope == "personal":
-            layout = section(
-                "support", "Help & support", "Get help from the Aedrova team.", "smile", "Support"
+                if scope == "workspace":
+                    self.load_balance()
+                else:  # ask the server only when billing is actually looked at
+                    self.balance_asked = False
+                    self.view.buttons["billing"].toggled.connect(self.balance_when_shown)
+        layout = section(
+            "support", "Help & support", "Get help from the Aedrova team.", "smile", "Support"
+        )
+        guide = button("Show the workspace guide", role="outline")
+        guide.clicked.connect(self.replay_guide)
+        layout.addWidget(guide)
+        for caption, url in (
+            ("Help center", "https://aedrova.com/support"),
+            ("Contact support", "mailto:contact@aedrova.com"),
+            ("Privacy policy", "https://aedrova.com/privacy"),
+            ("Terms of service", "https://aedrova.com/terms"),
+        ):
+            action = button(caption, role="outline")
+            action.clicked.connect(
+                lambda checked=False, target=url: QDesktopServices.openUrl(QUrl(target))
             )
-            guide = button("Show the workspace guide", role="outline")
-            guide.clicked.connect(self.replay_guide)
-            layout.addWidget(guide)
-            for caption, url in (
-                ("Help center", "https://aedrova.com/support"),
-                ("Contact support", "mailto:contact@aedrova.com"),
-                ("Privacy policy", "https://aedrova.com/privacy"),
-                ("Terms of service", "https://aedrova.com/terms"),
-            ):
-                action = button(caption, role="outline")
-                action.clicked.connect(
-                    lambda checked=False, target=url: QDesktopServices.openUrl(QUrl(target))
-                )
-                layout.addWidget(action)
-            layout.addStretch(1)
-            from aedrova import __version__
+            layout.addWidget(action)
+        layout.addStretch(1)
+        from aedrova import __version__
 
-            layout = section(
-                "about", "About Aedrova", "Your team, plus Agents", "spaces", "Support"
-            )
-            layout.addWidget(label("Version " + __version__, "muted"))
-            website = button("Visit aedrova.com", role="outline")
-            website.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://aedrova.com")))
-            layout.addWidget(website)
-            layout.addStretch(1)
-            self.view.show_section("profile" if self.user else "appearance")
-        elif self.user:
+        layout = section(
+            "about", "About Aedrova", "Your team, plus Agents", "spaces", "Support"
+        )
+        layout.addWidget(label("Version " + __version__, "muted"))
+        website = button("Visit aedrova.com", role="outline")
+        website.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://aedrova.com")))
+        layout.addWidget(website)
+        layout.addStretch(1)
+        if team and scope == "workspace":
             self.view.show_section("overview")
+        else:
+            self.view.show_section("profile" if self.user else "appearance")
         if columns:
             columns[-1].addStretch(1)
         self.status = label(
             "Preferences save automatically on this device."
-            if scope == "personal"
-            else "Workspace access and limits are enforced by the server.",
+            + (" Workspace access and limits are enforced by the server." if team else ""),
             "muted",
             wrap=True,
         )
@@ -409,9 +415,6 @@ class SettingsDialog(AppDialog):
         footer_layout.addLayout(actions)
         outer.addWidget(footer)
         if self.user:
-            workspace = button("Workspace settings", role="outline")
-            workspace.clicked.connect(self.workspace_settings)
-            actions.addWidget(workspace)
             signout = button("Log out", role="outline")
             signout.clicked.connect(window.log_out)
             actions.addWidget(signout)
@@ -447,6 +450,9 @@ class SettingsDialog(AppDialog):
             row.addStretch(1)
             row.addWidget(label(value))
             layout.addLayout(row)
+        everything = button("Channels, invitations and access…", role="outline")
+        everything.clicked.connect(self.workspace_settings)
+        layout.addWidget(everything)
         layout.addStretch(1)
 
         layout = section(
@@ -630,6 +636,11 @@ class SettingsDialog(AppDialog):
             ("managed-balance", expected, workspace), operation, completed
         ):
             self.billing_status.setText("Connection busy. Refresh usage shortly.")
+
+    def balance_when_shown(self, shown):
+        if shown and not self.balance_asked:
+            self.balance_asked = True
+            self.load_balance()
 
     def activate_included_ai(self):
         if not self.user or not self.window.connected or getattr(self, "activation_pending", False):
