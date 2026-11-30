@@ -8,7 +8,7 @@ from PySide6.QtCore import QRectF
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 
 LOOKS = ("builder", "designer", "marketing", "finance", "research", "product")
-LABELS = ("Builder", "Designer", "Marketing", "Finance", "Research", "Product")
+LABELS = ("Navigator", "Designer", "Marketing", "Finance", "Research", "Product")
 
 BASE_COLORS = ("#9BC8ED", "#BAA1EA", "#F4CD68", "#BAD28B", "#9CCCE6", "#F3B59E")
 

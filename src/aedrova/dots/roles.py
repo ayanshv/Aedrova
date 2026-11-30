@@ -1,7 +1,7 @@
 """Curated role connector sets. Recommendations never confer provider access."""
 
 ROLES = {
-    "builder": ("Builder", ("github", "supabase"), ("vercel", "sentry")),
+    "builder": ("Navigator", ("github", "supabase"), ("vercel", "sentry")),
     "designer": ("Designer", ("figma", "notion"), ("google_drive",)),
     "marketing": (
         "Marketing",
@@ -51,7 +51,7 @@ NAMES = {
 def role_for(text):
     text = str(text or "").lower()
     prefix = text.split(" · ", 1)[0].strip()
-    aliases = {"engineering": "builder", "design": "designer"}
+    aliases = {"engineering": "builder", "navigator": "builder", "design": "designer"}
     if prefix in ROLES:
         return prefix
     if prefix in aliases:
@@ -74,7 +74,8 @@ def recommendation_set(role):
 
 
 def stored_role(role, purpose):
-    label = ROLES[role][0]
+    # Saved Buds start with the key ("Builder · ..."), which never changes with the label shown.
+    label = role.title()
     return label + (" · " + purpose.strip() if purpose.strip() else "")
 
 
@@ -83,6 +84,16 @@ def purpose_from(text):
     if separator and prefix.lower() in ROLES:
         return purpose
     return "" if prefix.lower() in ROLES else str(text or "")
+
+def shown_role(text):
+    """A saved role as people and the model should read it: the current label, then the purpose."""
+    if not str(text or "").strip():
+        return ""
+    prefix = str(text).split(" · ", 1)[0].strip().lower()
+    if prefix not in ROLES:
+        return str(text)
+    purpose = purpose_from(text)
+    return ROLES[prefix][0] + (" · " + purpose if purpose else "")
 
 
 RESPONSIBILITIES = {

@@ -50,6 +50,7 @@ from aedrova.desktop.dialogs import (
 )
 from aedrova.desktop.onboarding_motion import OnboardingStack
 from aedrova.desktop.welcome_surface import WelcomeSurface
+from aedrova.identity.names import name_problem
 from aedrova.identity.oauth import apple_login_enabled, apple_sign_in, google_sign_in
 from aedrova.identity.service import Connection, IdentityService
 from aedrova.identity.session_vault import SessionVault, SessionVaultUnavailable
@@ -500,16 +501,7 @@ class AccountDialog(AppDialog):
         self.agent_provider = self.provider_choice()
         agent.addWidget(self.agent_provider)
         self.save_agent = button("Save agent", role="primary")
-        self.save_agent.clicked.connect(
-            lambda: self.mutate(
-                "set_agent_preferences",
-                {
-                    "p_workspace": self.workspace_id(),
-                    "p_nickname": self.agent_name.text().strip(),
-                    "p_provider": self.agent_provider.currentData(),
-                },
-            )
-        )
+        self.save_agent.clicked.connect(self.save_agent_name)
         agent.addWidget(self.save_agent)
         agent.addStretch(1)
 
@@ -1306,6 +1298,30 @@ class AccountDialog(AppDialog):
 
     def workspace_id(self):
         return self.workspaces.currentData()
+
+    def save_agent_name(self, checked=False):
+        workspace = self.workspace_id()
+        name = " ".join(self.agent_name.text().split())
+        current = next(
+            (
+                p["nickname"]
+                for p in self.snapshot.get("agent_preferences", [])
+                if p["workspace_id"] == workspace
+            ),
+            None,
+        )
+        problem = name_problem(self.snapshot, workspace, name, kind="agent", previous=current)
+        if problem:
+            self.status.setText(problem)
+            return
+        self.mutate(
+            "set_agent_preferences",
+            {
+                "p_workspace": workspace,
+                "p_nickname": name,
+                "p_provider": self.agent_provider.currentData(),
+            },
+        )
 
     def open_slack(self, mode, *, onboarding=False):
         from aedrova.desktop.slack_history import open_slack_history

@@ -10,6 +10,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 from aedrova.agents.managed import ManagedClient, connector_origin
 from aedrova.agents.replies import small_talk
+from aedrova.dots.roles import shown_role
 
 
 class BudClient(ManagedClient):
@@ -193,7 +194,7 @@ def retrieve(api, context, task, runner, provider, project, emit, *, bud_id=None
             "name": r["name"],
             "provider": r["provider"],
             "resource": r["resource"],
-            "purpose": r.get("role", ""),
+            "purpose": shown_role(r.get("role", "")),
             "focus_notes": r.get("instructions", ""),
             "connections": [
                 {"id": c["id"], "provider": c["provider"], "resource": c["resource"]}

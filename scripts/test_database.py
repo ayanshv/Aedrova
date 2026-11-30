@@ -135,7 +135,9 @@ try {
    'supabase/migrations/202611240001_mobile_push.sql',
    'supabase/tests/mobile_push.sql',
    'supabase/migrations/202611250001_push_sender_access.sql',
-   'supabase/migrations/202611260001_android_push.sql']) {
+   'supabase/migrations/202611260001_android_push.sql',
+   'supabase/migrations/202611300001_agent_names.sql',
+   'supabase/tests/agent_names.sql']) {
   let sql = fs.readFileSync(file,'utf8');
   // Reproduce the already-activated original function, then verify its additive
   // conflict-response upgrade before running the lifecycle tests.

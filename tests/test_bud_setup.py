@@ -490,12 +490,14 @@ def test_oauth_rejects_external_redirect_and_stops_polling_when_closed(editor, m
 
 
 def test_look_selection_sets_specialty_and_recommendations(editor):
+    from aedrova.dots.roles import ROLES
+
     dialog, _, _, _ = editor
     for tile, specialty in dialog.appearance_buttons:
         tile.click()
         assert dialog.appearance.currentData() == specialty
         assert dialog.job_role.currentData() == specialty
-        assert dialog.recommendations.text().startswith(specialty.title() + " tools")
+        assert dialog.recommendations.text().startswith(ROLES[specialty][0] + " tools")
     assert not any("Match" in tile.text() for tile, _ in dialog.appearance_buttons)
 
 

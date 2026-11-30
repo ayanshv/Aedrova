@@ -17,6 +17,7 @@ from aedrova.agents.managed import ManagedClient, ai_access_mode, application_or
 from aedrova.desktop.controls import AppDialog, ChoiceBox, CodingProviderChoice
 from aedrova.desktop.design_system import FlowActions
 from aedrova.desktop.dialogs import button, label
+from aedrova.identity.names import name_problem
 
 
 class SettingsDialog(AppDialog):
@@ -543,9 +544,24 @@ class SettingsDialog(AppDialog):
         workspace = str(self.window.workspace_id)
         values = {
             "p_workspace": workspace,
-            "p_nickname": self.agent_name.text().strip(),
+            "p_nickname": " ".join(self.agent_name.text().split()),
             "p_provider": self.agent_provider.currentData(),
         }
+        snapshot = self.account.snapshot
+        current = next(
+            (
+                p["nickname"]
+                for p in snapshot.get("agent_preferences", [])
+                if p["workspace_id"] == workspace
+            ),
+            None,
+        )
+        problem = name_problem(
+            snapshot, workspace, values["p_nickname"], kind="agent", previous=current
+        )
+        if problem:
+            self.status.setText(problem)
+            return
         self.save_agent.setEnabled(False)
         self.status.setText("Saving the agent…")
 

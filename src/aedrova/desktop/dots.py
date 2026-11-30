@@ -15,6 +15,7 @@ from aedrova.desktop.projects import Job
 from aedrova.desktop.teammate_habitat import TeamSection
 from aedrova.dots.client import client
 from aedrova.dots.roles import NAMES, ROLES, purpose_from, role_for, stored_role
+from aedrova.identity.names import name_problem
 
 
 def shelf_rows(rows):
@@ -810,6 +811,22 @@ class DotDialog(AppDialog):
             self.status.setText("Give your Bud a name first.")
             self.show_step(2)
             return
+        snapshot = self.window.account_dialog.snapshot
+        known = {"agent_preferences": snapshot.get("agent_preferences", []), "dots": [
+            *snapshot.get("dots", []),
+            *({**other, "workspace_id": self.workspace} for other in self.rows),
+        ]}
+        problem = name_problem(
+            known,
+            self.workspace,
+            self.name.text(),
+            own_id=row["id"] if row else None,
+            previous=row["name"] if row else None,
+        )
+        if problem:
+            self.status.setText(problem)
+            self.show_step(2)
+            return
         if len(self.configured_role()) > 240:
             self.status.setText(
                 "Shorten the purpose so specialty and purpose fit in 240 characters."
@@ -839,7 +856,7 @@ class DotDialog(AppDialog):
             "p_version": row["version"] if row else 0,
             "p_provider": provider_id,
             "p_resource": resource,
-            "p_name": self.name.text().strip(),
+            "p_name": " ".join(self.name.text().split()),
             "p_color": self.color.currentData(),
             "p_shape": self.shape.currentData(),
             "p_appearance": self.appearance.currentData(),

@@ -50,7 +50,7 @@ class BudLineup(QWidget):
         self.timer.setInterval(80)
         self.timer.timeout.connect(self.animate)
         self.setFixedHeight(142)
-        self.setAccessibleName("Builder, Designer, Marketing, Finance, Research and Product Buds")
+        self.setAccessibleName("Navigator, Designer, Marketing, Finance, Research and Product Buds")
 
     def animate(self):
         self.phase += 0.08
