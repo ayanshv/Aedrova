@@ -1612,6 +1612,22 @@ class MessageView(QListView):
             self.agent_message_id = "agent-" + str(uuid4())
             self.agent_anchor = self.source_messages[-1].id if self.source_messages else None
         self.show_messages(self.source_messages, force=True)
+        # Rows added just now are not shown yet, so they were not counted. Ask once more
+        # when they are, or the end of the message ends up beyond what can be scrolled.
+        QTimer.singleShot(0, self, self.confirm_agent_height)
+
+    def confirm_agent_height(self):
+        if not self.agent_visible or not self.agent_message_id or not self.agent_feed:
+            return
+        width = self.viewport().width()
+        measured = getattr(self.agent_feed, "measured", None)
+        if measured is not None and measured[0] == self.agent_feed.measured_state(width):
+            return
+        bar = self.verticalScrollBar()
+        at_bottom = bar.value() >= bar.maximum() - 24
+        self.doItemsLayout()
+        if at_bottom:
+            self.scrollToBottom()
 
     def reader_localizer(self):
         node = self
