@@ -624,6 +624,7 @@ class SetupPages(QFrame):
 
     def signin(self, provider):
         """Sign in without leaving setup: the browser does the asking, this screen waits."""
+        self.disconnect_login()  # a retry must not wire the same signals twice
         account = self.window.ensure_account_dialog()
         account.quiet = True
         self.login_dialog = account
@@ -644,10 +645,15 @@ class SetupPages(QFrame):
             account.start_google()
 
     def signin_failed(self):
+        account = self.login_dialog
+        if account is None or account.job_kind != "sign_in" or account.queued_provider:
+            return  # something else failed, such as reconnecting; the sign-in is still to come
         for choice in getattr(self, "sign_in_buttons", []):
             choice.setEnabled(True)
         self.cancel_signin.hide()
-        self.wait_note.setText("Sign-in didn’t finish. Try again when you’re ready.")
+        self.wait_note.setText(
+            account.last_sign_in_problem or "Sign-in didn’t finish. Try again when you’re ready."
+        )
 
     def stop_signin(self):
         account = self.login_dialog

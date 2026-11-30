@@ -1,5 +1,6 @@
 """Non-blocking account and workspace administration, separate from sample chat."""
 
+import errno
 import json
 from pathlib import Path
 from threading import Event
@@ -89,6 +90,12 @@ class AccountJob(QRunnable):
             elif status == "403" or code == "42501" or isinstance(error, PermissionError):
                 reason = "denied"
             result, success = {"retryable": retryable(error), "reason": reason}, False
+            # Only these exact types carry sentences written by Aedrova for people.
+            result["error_name"] = type(error).__name__
+            if type(error) in (PermissionError, RuntimeError, TimeoutError):
+                if getattr(error, "errno", None) is None:
+                    result["detail"] = str(error)
+            result["port_busy"] = getattr(error, "errno", None) == errno.EADDRINUSE
         finally:
             self.operation = None
 
@@ -99,6 +106,25 @@ class AccountJob(QRunnable):
             except RuntimeError:
                 if isValid(self.signals):
                     raise
+
+
+def sign_in_problem(result):
+    """What to tell someone whose sign-in stopped: the real cause, in plain words."""
+    detail = result.get("detail", "")
+    if detail == "Sign-in timed out":
+        return "The browser did not finish signing in within three minutes. Try again."
+    if detail == "Could not open system browser":
+        return "Aedrova could not open your browser. Check your default browser and try again."
+    if result.get("port_busy"):
+        return (
+            "Another sign-in is still open on this computer. Quit other copies of Aedrova, "
+            "then try again."
+        )
+    if detail:
+        return detail  # our own words: not on the beta list, or declined in the browser
+    if result.get("reason") in ("offline", "timeout"):
+        return "Couldn’t reach the sign-in service. Check your connection and try again."
+    return f"Sign-in didn’t finish ({result.get('error_name', 'unknown error')}). Try again."
 
 
 class AccountDialog(AppDialog):
@@ -123,6 +149,8 @@ class AccountDialog(AppDialog):
         self.creation_workspace = None
         self.pending_team_invite_workspace = None
         self.oauth_cancel = None
+        self.queued_provider = None  # a sign-in asked for while something else was running
+        self.last_sign_in_problem = ""
         self.awaiting_sign_in_snapshot = False
         self.session_vault = None
         self.session_lock = None
@@ -255,7 +283,16 @@ class AccountDialog(AppDialog):
 
     def start_provider(self, provider):
         if self.busy:
+            signing = self.job_kind == "sign_in"
+            cancelled = self.oauth_cancel is not None and self.oauth_cancel.is_set()
+            if signing and not cancelled:
+                return  # already waiting for the browser
+            # Reconnecting, or a cancelled attempt still closing: keep the click for after.
+            self.queued_provider = provider
+            self.status.setText("Finishing a connection first…")
             return
+        self.queued_provider = None
+        self.last_sign_in_problem = ""
         try:
             connection = Connection.for_application()
             if connection is None:
@@ -289,13 +326,14 @@ class AccountDialog(AppDialog):
                 self.set_session_slot(slot if saved else None)
             self.authenticated(user)
 
-        self.run(operation, completed)
+        self.run(operation, completed, kind="sign_in")
         self.status.show()
         self.status.setText(
             f"Continue with {provider.title()} in your browser. We’ll bring your workspace here."
         )
 
     def cancel_google(self):
+        self.queued_provider = None
         if self.oauth_cancel is not None:
             self.oauth_cancel.set()
             self.status.setText("Cancelling sign-in…")
@@ -1317,6 +1355,13 @@ class AccountDialog(AppDialog):
         ):
             self.show_workspace_intent(self.pending_intent, self.pending_workspace)
         self.operation_finished.emit()
+        if self.queued_provider:
+            QTimer.singleShot(0, self, self.start_queued_sign_in)
+
+    def start_queued_sign_in(self):
+        provider, self.queued_provider = self.queued_provider, None
+        if provider and not (self.service and self.service.user):
+            self.start_provider(provider)
 
     def show_request_failure(self, result, cancelled):
         self.last_error_retryable = bool(result.get("retryable"))
@@ -1325,6 +1370,12 @@ class AccountDialog(AppDialog):
             self.show_session_retry("Couldn’t reconnect. Check your connection and retry sign-in.")
             return
         signed_in = bool(self.service and self.service.user)
+        if self.job_kind == "sign_in" and not cancelled and not signed_in:
+            self.last_sign_in_problem = sign_in_problem(result)
+            self.clear_connected()
+            self.status.setText(self.last_sign_in_problem)
+            self.status.show()
+            return
         if getattr(self, "background_job", False) and signed_in:
             return
         write = self.job_kind == "workspace_write"
