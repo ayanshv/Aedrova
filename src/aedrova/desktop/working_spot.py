@@ -24,13 +24,15 @@ def tint(colour, alpha):
 
 
 class WorkingSpot(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, size=SIZE, core=CORE, hidden=True):
         super().__init__(parent)
         self.time = 0.0  # seconds of movement; zero is the still pose
-        self.setFixedSize(SIZE, SIZE)
+        self.span, self.core = size, core
+        self.setFixedSize(size, size)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-        self.hide()
+        if hidden:
+            self.hide()
 
     def advance(self, seconds):
         self.time += seconds
@@ -38,9 +40,10 @@ class WorkingSpot(QWidget):
 
     def centre(self):
         """The spot wanders a point or so, so it never looks pinned."""
+        drift = self.core / CORE
         return QPointF(
-            SIZE / 2 + 1.2 * math.sin(TURN * self.time),
-            SIZE / 2 + 1.0 * math.sin(TURN * self.time * 2 + 1),
+            self.span / 2 + 1.2 * drift * math.sin(TURN * self.time),
+            self.span / 2 + 1.0 * drift * math.sin(TURN * self.time * 2 + 1),
         )
 
     def outline(self, radius, delay=0.0):
@@ -91,7 +94,7 @@ class WorkingSpot(QWidget):
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        radius = CORE * (1 + 0.05 * math.sin(TURN * self.time * 2))
+        radius = self.core * (1 + 0.05 * math.sin(TURN * self.time * 2))
         for scale, alpha in ((1.55, 22), (1.30, 45)):  # the halo trails the shape
             self.colour_in(
                 painter, self.outline(radius * scale, 0.5 * scale), radius * scale, alpha

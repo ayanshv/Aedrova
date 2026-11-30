@@ -202,3 +202,14 @@ step summary stays compact. The light-mode workspace glow is slightly stronger (
 0.032, then 0.043 after the owner asked for more; about 60% more tint than at first); dark mode is unchanged and text contrast still meets 4.5:1.
 Undo: revert the commit named "Room for the working spot".
 
+**Row 7, done:** "Workspace tools" is an icon-and-label row under Workspace settings; no Buds
+is one left-aligned "Connect your first Bud" row; empty Work and Files show a larger spot in the
+logo's colours that eases in once and then holds still; the first successful build and the first
+Bud play confetti once on this computer (not for people who already had builds, not with Reduce
+Motion); starting the guide now closes the search list, which used to stay on top of it.
+The empty channel went back to the original welcome at the owner's request: the logo, "Every
+good idea starts with a conversation." and "Start the conversation. Send your first message."
+It no longer names the channel. This replaces that part of row 2.
+Screens: `before/40`–`42` and the same in `after/`.
+Undo: revert the commit named "Design row 7".
+

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
 from aedrova.agents.context import authorize
 from aedrova.desktop.dialogs import inset_group, label
+from aedrova.desktop.empty_state import EmptySpot
 from aedrova.desktop.tab_layout import (
     AFTER_SECTION,
     BEFORE_SECTION,
@@ -117,13 +118,14 @@ class RecentBuilds(QWidget):
         self.column.addWidget(label("Recent builds", "section"))
         self.column.addSpacing(AFTER_SECTION)
         if not values:
-            self.column.addWidget(
-                label(
-                    "No builds yet. Start one above, or ask your agent in a conversation.",
-                    "muted",
-                    wrap=True,
-                )
+            words = label(
+                "No builds yet. Start one above, or ask your agent in a conversation.",
+                "muted",
+                wrap=True,
             )
+            spot = EmptySpot("builds", pieces=(words,))
+            self.column.addWidget(spot, 0, Qt.AlignmentFlag.AlignLeft)
+            self.column.addWidget(words)
             return
         group = QWidget()
         inner = QVBoxLayout(group)
@@ -210,7 +212,13 @@ def files_page(window, search=""):
     panel.search.setPlaceholderText("Search files by name or message…")
     panel.search.setText(search)
     dress_panel(panel, "Files", "What your team has shared in conversations you can see.")
-    panel.layout().addStretch(0)  # holds everything at the top while the list is hidden
+    layout = panel.layout()
+    panel.empty_spot = EmptySpot("files", pieces=(panel.notice,))
+    layout.insertWidget(
+        layout.indexOf(panel.notice), panel.empty_spot, 0, Qt.AlignmentFlag.AlignLeft
+    )
+    panel.empty_spot.hide()  # shown only once the list is known to be empty
+    layout.addStretch(0)  # holds everything at the top while the list is hidden
     return panel
 
 

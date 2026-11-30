@@ -9,6 +9,8 @@ from PySide6.QtGui import QDesktopServices
 
 from aedrova.desktop.bud_art import original_color
 from aedrova.desktop.controls import AppDialog
+from aedrova.desktop.dialogs import row_button
+from aedrova.desktop.first_time import bud_saved
 from aedrova.desktop.projects import Job
 from aedrova.desktop.teammate_habitat import TeamSection
 from aedrova.dots.client import client
@@ -36,7 +38,10 @@ class DotSection(TeamSection):
     def __init__(self, window):
         super().__init__(window)
         self.title.setText("Buds")
-        self.habitat.empty.setText("Your startup’s context.\nConnect your first Bud.")
+        self.first = row_button("plus", "Connect your first Bud")
+        self.first.clicked.connect(lambda: open_dots(window))
+        self.layout().addWidget(self.first)
+        self.habitat.hide()
         add = self.add_button
         add.clicked.disconnect()
         add.setAccessibleName("Connect or manage Buds")
@@ -56,6 +61,8 @@ class DotSection(TeamSection):
         user = str(self.window.current_user().id) if self.window.current_user() else ""
         rows = [{**row, **cache.get((user, row["id"], row["version"]), {})} for row in rows]
         self.title.setText("Buds" + (f" · {len(rows)}" if rows else ""))
+        self.first.setVisible(not rows)
+        self.habitat.setVisible(bool(rows))
         display_rows = shelf_rows(rows)
         self.habitat.sync(display_rows, workspace)
         avatars = {row["name"].casefold(): row["config"] for row in display_rows}
@@ -840,7 +847,10 @@ class DotDialog(AppDialog):
             "p_instructions": self.configured_instructions(),
         }
 
+        was_first = row is None and not self.rows
+
         def saved(value):
+            bud_saved(self.window, self, was_first=was_first)
             self.selected_id = value["id"]
             self.after_refresh = next_step
             self.after_save = on_saved

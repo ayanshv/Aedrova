@@ -184,6 +184,7 @@ class SpotlightTour(QWidget):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(action)
+        window.search_button.dismiss()  # its list would sit on top of the guide
         window.centralWidget().installEventFilter(self)
         self.setGeometry(self.parentWidget().rect())
         self.show_step(self.index)

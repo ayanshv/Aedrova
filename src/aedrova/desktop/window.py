@@ -233,10 +233,8 @@ class AedrovaWindow(QMainWindow):
         self.ai_team_section = DotSection(self)
         side.addWidget(self.ai_team_section)
         side.addSpacing(18)
-        self.workspace_tools_toggle = trailing_chevron(
-            button("Workspace tools", "Show workspace tools")
-        )
-        self.workspace_tools_toggle.setObjectName("WorkspaceToolsToggle")
+        self.workspace_tools_toggle = row_button("spaces", "Workspace tools")
+        self.workspace_tools_toggle.setAccessibleName("Show workspace tools")
         self.workspace_tools_toggle.setCheckable(True)
         self.workspace_tools_toggle.setToolTip(
             "Product memory, build queue, activity and saved messages"
@@ -248,6 +246,8 @@ class AedrovaWindow(QMainWindow):
             self.workspace_tools_layout.addWidget(control)
         self.workspace_tools.hide()
         self.workspace_tools_toggle.toggled.connect(self.workspace_tools.setVisible)
+        quick_actions.addWidget(self.workspace_tools_toggle)
+        quick_actions.addWidget(self.workspace_tools)
         channels_header = QHBoxLayout()
         channels_header.setContentsMargins(10, 0, 0, 0)
         channels_header.addWidget(label("Channels", "section"))
@@ -294,8 +294,6 @@ class AedrovaWindow(QMainWindow):
 
         self.workspace_usage = WorkspaceUsage(self)
         side.addWidget(self.workspace_usage)
-        side.addWidget(self.workspace_tools_toggle)
-        side.addWidget(self.workspace_tools)
         body.addWidget(self.sidebar)
         main = ClearFrame(layer="main")
         self.main_surface = main
@@ -452,11 +450,17 @@ class AedrovaWindow(QMainWindow):
         empty_layout = QVBoxLayout(empty)
         empty_layout.setContentsMargins(32, 32, 32, 32)
         empty_layout.addStretch()
-        self.empty_heading = label("", "title", wrap=True)
+        from aedrova.desktop.empty_state import EmptyMark
+
+        self.empty_mark = EmptyMark("channel")
+        empty_layout.addWidget(self.empty_mark)
+        empty_layout.addSpacing(12)
+        self.empty_heading = label("Every good idea starts\nwith a conversation.", "heading")
         empty_layout.addWidget(self.empty_heading)
-        empty_layout.addSpacing(4)
-        self.empty_line = label("", "muted", wrap=True)
+        self.empty_line = label("Start the conversation. Send your first message.", "muted")
         empty_layout.addWidget(self.empty_line)
+        self.empty_mark.pieces = (self.empty_heading, self.empty_line)
+        empty_layout.addStretch()
         empty_scroll = QScrollArea()
         empty_scroll.setWidgetResizable(True)
         empty_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -819,12 +823,6 @@ class AedrovaWindow(QMainWindow):
             if self.workspace_id == "northstar"
             else "Local conversation"
         )
-        self.empty_heading.setText(
-            f"This is the start of your conversation with {channel.name}"
-            if channel.direct
-            else f"This is the start of #{channel.name}"
-        )
-        self.empty_line.setText("Say hello, or mention @Aedrova to plan and build something.")
         self.messages.show_messages(channel.messages)
         self.message_stack.setCurrentIndex(
             0 if self.messages.model().rowCount() or self.messages.agent_visible else 1

@@ -47,6 +47,7 @@ from aedrova.desktop.controls import (
 from aedrova.desktop.conversation import markdown_html
 from aedrova.desktop.dialog_frame import actions, frame
 from aedrova.desktop.dialogs import button, label
+from aedrova.desktop.first_time import build_finished
 from aedrova.desktop.materials import system_font
 from aedrova.identity.service import ReadInterrupted
 
@@ -1306,6 +1307,8 @@ class BuildDialog(AppDialog):
             queue, run_id = self.execution_queue, self.run_id
             if summary and queue and run_id:
                 queue.ledger.set_summary(run_id, summary)
+            if result["ok"] and not plan and self.successful_build:
+                build_finished(self.window, queue, run_id, self.workspace)
 
             def review_current_build():
                 if self.generation == generation and not self.invalidated:

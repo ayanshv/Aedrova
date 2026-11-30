@@ -57,15 +57,14 @@ def test_a_long_conversation_has_no_added_space_and_still_scrolls(qtbot, tmp_pat
     assert 0 <= view.viewport().height() - bottom_of_last(view) <= 24
 
 
-def test_an_empty_channel_says_where_you_are(qtbot, tmp_path):
+def test_an_empty_channel_shows_the_welcome(qtbot, tmp_path):
     window = shown(qtbot, tmp_path, count=0)
     window._load_channel()
     window.connected.cache["c"] = {}
     window.connected.render_local_messages()
 
     assert window.message_stack.currentIndex() == 1
-    assert window.empty_heading.text() == "This is the start of #general"
-    assert "@Aedrova" in window.empty_line.text()
+    assert window.empty_heading.text() == "Every good idea starts\nwith a conversation."
 
 
 def test_answer_buttons_fit_their_words_and_long_answers_stay_whole(qtbot):

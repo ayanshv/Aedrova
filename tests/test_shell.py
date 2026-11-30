@@ -455,7 +455,7 @@ def test_brand_artwork_icon_and_reduced_motion(window, qtbot):
     assert artwork.width() < 450
     assert not app_icon().pixmap(128, 128).isNull()
     marks = window.findChildren(BrandMark)
-    assert len(marks) == 1  # once, in the title bar; the empty channel no longer repeats it
+    assert len(marks) == 2  # the title bar and the empty channel's welcome
     window.show_about()
     assert window.dialog.findChild(BrandMark)
     window.dialog.accept()

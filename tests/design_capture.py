@@ -246,3 +246,36 @@ def test_capture_dialogs(qtbot, tmp_path, monkeypatch):
             min(1100, image.width()), Qt.TransformationMode.SmoothTransformation
         ).save(str(out / f"{name}.png"))
         dialog.close()
+
+
+def test_capture_sidebar_and_empty(qtbot, tmp_path, monkeypatch):
+    """Row 7: the sidebar with no Buds, and the empty channel, Work and Files screens."""
+    folder = os.environ.get("AEDROVA_CAPTURE")
+    if not folder:
+        pytest.skip("Set AEDROVA_CAPTURE to the folder for the screenshots.")
+    window, service = setup(qtbot, tmp_path)
+    service.message_page = lambda *a, **k: []
+    window.connected.cache.clear()
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    window.set_reduced_motion(True)
+    monkeypatch.setattr(
+        window.collaboration,
+        "inventory",
+        lambda query, section, channel, done: done({"messages": []}),
+    )
+    window.resize(1440, 900)
+    window.show()
+    window._render_pages()
+    window._load_channel()
+    window.connected.cache["c"] = {}
+    window.connected.render_local_messages()
+    qtbot.wait(700)
+    window.backdrop.may_drift = lambda: False
+    out = Path(folder)
+    out.mkdir(parents=True, exist_ok=True)
+    for index, name in ((0, "40-channel-empty"), (2, "41-work-empty"), (3, "42-files-empty")):
+        window.select_tab(index)
+        qtbot.wait(500)
+        window.grab().scaledToWidth(1200, Qt.TransformationMode.SmoothTransformation).save(
+            str(out / f"{name}.png")
+        )

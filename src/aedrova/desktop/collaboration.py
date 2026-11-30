@@ -150,6 +150,7 @@ class ChatPanel(AppDialog):
     def __init__(self, owner, section, channel=None):
         super().__init__(owner.window)
         self.owner, self.section, self.channel = owner, section, channel
+        self.empty_spot = None  # the Files tab adds one
         self.generation = 0
         self.setWindowTitle(
             {
@@ -300,6 +301,10 @@ class ChatPanel(AppDialog):
         )
         if self.section == "files":
             self.results.setVisible(bool(self.results.count()))
+            if self.empty_spot is not None:
+                self.empty_spot.setVisible(
+                    not self.results.count() and not self.search.text().strip()
+                )
 
     def add(self, text, value):
         item = QListWidgetItem(text)

@@ -322,7 +322,6 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         border: {"none" if white else "1px solid " + t.border};
         border-radius: 8px; }}
     QLabel#ComposerCue {{ color: {t.muted}; font-size: 12px; font-weight: 500; padding-left: 8px; }}
-    QPushButton#WorkspaceToolsToggle {{ color: {t.secondary}; font-size: 12px; padding: 7px 8px; }}
     QWidget#WorkspaceTools QPushButton {{ padding: 5px 9px; font-size: 12px; min-height: 22px; }}
     QLabel#SpaceSymbol {{ color: {t.link}; font-size: 20px; }}
     QFrame#Quiet {{ background: transparent; border-top: 1px solid {t.border}; }}
