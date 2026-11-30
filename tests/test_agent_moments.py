@@ -7,7 +7,13 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from aedrova.desktop import motion
-from aedrova.desktop.agent_components import DeliveryCard, FourDots, StepChecklist, StepIcon
+from aedrova.desktop.agent_components import (
+    DeliveryCard,
+    FourDots,
+    StepChecklist,
+    StepIcon,
+    StepSummary,
+)
 from aedrova.desktop.agent_stream import AgentStream
 
 
@@ -225,3 +231,28 @@ def test_reduced_motion_shows_the_real_numbers_at_once(qtbot):
     review.state.emit("loaded", review.loaded)
 
     assert card.headline.text() == "3 files changed  +144 −21"
+
+
+def test_steps_leave_the_spot_room_to_move(qtbot):
+    host, steps = row_of(
+        qtbot, "Preparing an independent copy", "Checking workspace access", "Plan ready"
+    )
+    icons = [p["icon"] for key, p in steps.parts.items() if key[0] == "step"]
+    tops = sorted(centre_in(host, icon).y() for icon in icons)
+    label = steps.parts[("step", "copy")]["label"]
+    gap = label.mapTo(host, label.rect().topLeft()).x() - centre_in(host, icons[0]).x()
+
+    assert min(b - a for a, b in zip(tops, tops[1:], strict=False)) >= 30
+    assert gap >= 21
+
+
+def test_the_finished_summary_stays_compact(qtbot):
+    summary = StepSummary(
+        [
+            {"key": k, "label": k, "state": "done", "commands": []}
+            for k in ("copy", "access", "plan")
+        ]
+    )
+    qtbot.addWidget(summary)
+
+    assert summary.list.column.spacing() == 5

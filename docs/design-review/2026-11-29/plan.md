@@ -196,3 +196,9 @@ that drifts a little. Chosen by the owner from three moving previews ("Bloom"). 
 the step list, takes no clicks and holds still with Reduce Motion. This replaces the row 3 dot.
 Undo: revert the commit named "Working spot".
 
+**Two small changes on the owner's request:** the working steps are spaced further apart (about
+32 points instead of 23, with a wider gap to the text) so the moving spot has room; the finished
+step summary stays compact. The light-mode workspace glow is slightly stronger (peak 0.027 to
+0.032, about a fifth more tint); dark mode is unchanged and text contrast still meets 4.5:1.
+Undo: revert the commit named "Room for the working spot".
+

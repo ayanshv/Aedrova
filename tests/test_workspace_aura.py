@@ -150,3 +150,10 @@ def test_a_hovered_message_paints_no_block_over_the_colour(window, qtbot):
     view.delegate.paint(painter, option, index)
     painter.end()
     assert canvas.pixelColor(canvas.width() - 3, 3).alpha() == 0  # the colour shows through
+
+
+def test_light_mode_glow_is_a_touch_stronger_and_dark_is_unchanged():
+    # Raised from 0.027 at the owner's request; dark mode stays as it was.
+    assert 0.031 <= workspace_aura.PEAK_LIGHT <= 0.035
+    assert workspace_aura.PEAK_DARK == 0.032
+

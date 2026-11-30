@@ -27,6 +27,9 @@ from aedrova.desktop import motion
 from aedrova.desktop.working_spot import WorkingSpot
 
 COUNT_MS = 500  # a finished build is rare enough to take its time
+STEP_GAP = 14  # room for the working spot to move between steps
+SUMMARY_GAP = 5  # a finished list has no spot, so it stays compact
+ICON_GAP = 12
 ACCENT = "#3D74FF"
 SUCCESS = "#2E9E6B"
 FAILURE = "#D6455D"
@@ -261,8 +264,8 @@ class StepChecklist(QWidget):
         self.followed = None
         self.setAccessibleName("Agent task list")
         self.column = QVBoxLayout(self)
-        self.column.setContentsMargins(0, 2, 0, 2)
-        self.column.setSpacing(5)
+        self.column.setContentsMargins(0, 8, 0, 8)
+        self.column.setSpacing(STEP_GAP)
         self.timer = QTimer(self)
         self.timer.setInterval(40)
         self.timer.timeout.connect(self.spin)
@@ -470,7 +473,7 @@ class StepChecklist(QWidget):
     def make_part(self, key):
         if key[0] == "step":
             row = QHBoxLayout()
-            row.setSpacing(9)
+            row.setSpacing(ICON_GAP)
             icon = StepIcon("pending")
             icon.dot = icon.pulse = True
             row.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
@@ -480,7 +483,7 @@ class StepChecklist(QWidget):
             row.addWidget(label, 1)
         else:
             row = QHBoxLayout()
-            row.setContentsMargins(27, 0, 0, 0)
+            row.setContentsMargins(18 + ICON_GAP, 0, 0, 0)
             row.setSpacing(7)
             icon = StepIcon("pending")
             icon.dot = True
@@ -849,6 +852,8 @@ class StepSummary(QWidget):
         self.list = StepChecklist()
         self.list.steps = [dict(s, commands=[dict(c) for c in s["commands"]]) for s in done]
         self.list.flow = "summary"
+        self.list.column.setContentsMargins(0, 2, 0, 2)
+        self.list.column.setSpacing(SUMMARY_GAP)
         self.list.rebuild()
         self.list.setVisible(False)
         self.toggle.toggled.connect(self.expand)
