@@ -153,12 +153,15 @@ def aura_styles(t):
     return f"""
     QFrame#Topbar {{ background: {bar}; }}
     QFrame#ChannelHeader, QFrame#Rail, QWidget#Segments {{ background: transparent; }}
-    QDialog#ConversationPeople {{ background: transparent; }}
-    QDialog#ConversationPeople QListWidget#ChatResults {{ background: transparent;
+    QDialog#ConversationPeople, QDialog#ConversationFiles {{ background: transparent; }}
+    QDialog#ConversationPeople QListWidget#ChatResults,
+    QDialog#ConversationFiles QListWidget#ChatResults {{ background: transparent;
         border: none; padding: 0; }}
-    QDialog#ConversationPeople QListWidget#ChatResults::item {{ background: {t.surface};
+    QDialog#ConversationPeople QListWidget#ChatResults::item,
+    QDialog#ConversationFiles QListWidget#ChatResults::item {{ background: {t.surface};
         border: 1px solid {t.border}; border-radius: 12px; margin: 0 0 8px 0; }}
-    QDialog#ConversationPeople QListWidget#ChatResults::item:hover {{ background: {t.hover}; }}
+    QDialog#ConversationPeople QListWidget#ChatResults::item:hover,
+    QDialog#ConversationFiles QListWidget#ChatResults::item:hover {{ background: {t.hover}; }}
     QWidget#Root QLabel[role='muted'], QWidget#Root QLabel[role='section'],
     QWidget#Root QLabel#ShortcutFooter {{ color: {t.secondary}; }}
     """
@@ -232,7 +235,8 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         font-size: 12px; padding: 2px 6px; border-radius: 4px; }}
     QMainWindow, QStackedWidget#AccountPages, QWidget#AccountPage {{ background: {t.bg}; }}
     QDialog {{ background: {overlay}; }}
-    QDialog#ConversationPeople {{ background: {t.bg}; }}
+    QDialog#ConversationPeople, QDialog#ConversationFiles {{ background: {t.bg}; }}
+    QWidget#DialogContent {{ background: transparent; }}
     QDialog#AccountDialog {{ background: {t.bg}; border: none; }}
     QWidget#AccountLoginCard {{ background: transparent; border: none;
         border-radius: 0; }}
@@ -258,7 +262,6 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QComboBox#AgentPermissions {{ padding: 4px 8px; font-size: 12px; min-width: 0px; }}
     QComboBox#AgentPermissions[permissionMode="full"] {{
         background: {permission_bg}; color: {permission_ink}; }}
-    QDialog#FullAccessConfirmation {{ background: {t.bg}; }}
     QDialog#FullAccessConfirmation QLabel[role="heading"] {{ font-family: "{family}"; font-size: 24px; }}
     QLabel#FullAccessScope {{ background: {t.surface}; color: {t.secondary};
         border-radius: 8px; padding: 10px 12px; font-size: 12px; }}

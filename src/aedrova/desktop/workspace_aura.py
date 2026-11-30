@@ -31,7 +31,7 @@ SHRINK = 10  # the colour is soft, so it is drawn this much smaller and stretche
 PALETTE = ("#6366F1", "#8B5CF6", "#22D3EE")  # indigo, violet, cyan: neighbours on the wheel
 PERIODS = (22.0, 26.0, 30.0)  # seconds for each colour to go once round its path
 PEAK_LIGHT, PEAK_DARK = 0.043, 0.032  # light a little stronger, so the tint is seen
-DRIFT_SECONDS = 30  # it moves for this long each time Aedrova comes forward, then holds still
+DRIFT_SECONDS = 10  # it moves for this long each time Aedrova comes forward, then holds still
 GRAIN = 0.02
 GRAIN_TILE = 128
 

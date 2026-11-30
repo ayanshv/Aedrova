@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QFrame,
     QHBoxLayout,
@@ -414,7 +415,22 @@ class AgentStream(QScrollArea):
         self.layout.setContentsMargins(0, 0, 0, 0)
         self.layout.setSpacing(2)
 
+    def measured_state(self, width):
+        """Everything that can change the height. Cheap, and it disturbs no layout."""
+        state = [width, len(self.rows), self.inline]
+        for child in self.widget().findChildren(QWidget):
+            hint = child.sizeHint()
+            text = child.text() if isinstance(child, (QLabel, QAbstractButton)) else ""
+            state.append((child.isHidden(), hint.width(), hint.height(), hash(text)))
+        return state
+
     def content_height(self, width):
+        # The message list asks on every repaint, and the working spot repaints many times
+        # a second. Re-measuring invalidates layouts, which costs far more than the spot.
+        state = self.measured_state(width)
+        measured = getattr(self, "measured", None)
+        if measured is not None and measured[0] == state:
+            return measured[1]
         self.widget().setFixedWidth(max(100, width))
         self.layout.invalidate()
         self.layout.activate()
@@ -431,6 +447,7 @@ class AgentStream(QScrollArea):
 
             self.widget().setFixedHeight(height)
             self.setFixedHeight(height)
+        self.measured = (self.measured_state(width), height)  # as it is after laying out
         return height
 
     def add_approval(self, tool, data):

@@ -180,6 +180,17 @@ class ChatPanel(AppDialog):
         layout.addWidget(self.notice)
         self.results = QListWidget()
         self.results.setObjectName("ChatResults")
+        self.results.setAccessibleName(
+            {
+                "files": "Shared files",
+                "people": "People",
+                "search": "Search results",
+                "saved": "Saved messages",
+                "pinned": "Pinned messages",
+                "activity": "Activity",
+                "recent": "Recent activity",
+            }[section]
+        )
         self.results.setSpacing(6)
         self.results.setIconSize(QSize(16, 16))
         self.results.setWordWrap(True)

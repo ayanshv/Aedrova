@@ -37,10 +37,10 @@ def test_it_drifts_and_stops_when_aedrova_is_not_in_front(window, qtbot):
     assert canvas.timer.isActive()
 
 
-def test_it_rests_after_half_a_minute_until_aedrova_comes_forward_again(window, qtbot):
+def test_it_rests_after_ten_seconds_until_aedrova_comes_forward_again(window, qtbot):
     canvas = window.backdrop
-    assert workspace_aura.DRIFT_SECONDS == 30
-    canvas.remaining = 0.2  # the end of the half minute
+    assert workspace_aura.DRIFT_SECONDS == 10
+    canvas.remaining = 0.2  # the end of the ten seconds
     qtbot.waitUntil(lambda: not canvas.timer.isActive())
     held = canvas.phase
     qtbot.wait(450)
@@ -52,7 +52,7 @@ def test_it_rests_after_half_a_minute_until_aedrova_comes_forward_again(window, 
     canvas.state_changed(window.app_state["app"])
     window.app_state["app"] = Qt.ApplicationState.ApplicationActive
     canvas.state_changed(window.app_state["app"])
-    assert canvas.timer.isActive() and canvas.remaining == 30
+    assert canvas.timer.isActive() and canvas.remaining == 10
     qtbot.waitUntil(lambda: canvas.phase > held)
 
 

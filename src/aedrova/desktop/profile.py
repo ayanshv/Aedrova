@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from aedrova.desktop import motion
 from aedrova.desktop.controls import AppDialog, ChoiceBox
+from aedrova.desktop.dialog_frame import show_through
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.emojis import pick_emoji
 from aedrova.desktop.materials import system_font
@@ -180,7 +181,8 @@ class ProfileDialog(AppDialog):
                 scroll = QScrollArea()
                 scroll.setWidgetResizable(True)
                 scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-                scroll.setWidget(content)
+                content.setObjectName("DialogContent")
+                show_through(scroll, content)
                 self.stack.addWidget(scroll)
             self.steps.append(content)
             return layout

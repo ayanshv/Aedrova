@@ -7,6 +7,7 @@ the main one last, on the right.
 import sys
 
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame
 
 from aedrova.desktop.design_system import FlowActions
 from aedrova.desktop.dialogs import label
@@ -44,3 +45,13 @@ def sheet(dialog):
     parent = dialog.parentWidget()
     if sys.platform == "darwin" and parent is not None and parent.window().isVisible():
         dialog.setWindowModality(Qt.WindowModality.WindowModal)
+
+
+def show_through(scroll, content):
+    """A scrolling dialog body that sits on the dialog's own background, with no inner box."""
+    scroll.setWidget(content)  # this switches background filling on, so switch it off after
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.viewport().setAutoFillBackground(False)
+    content.setAutoFillBackground(False)
+    scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+

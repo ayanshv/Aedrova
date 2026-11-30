@@ -213,3 +213,18 @@ It no longer names the channel. This replaces that part of row 2.
 Screens: `before/40`–`42` and the same in `after/`.
 Undo: revert the commit named "Design row 7".
 
+**Row 8, done:**
+- Dark mode: the Files tab no longer paints a solid grey over the workspace background; the
+  profile dialog lost an inner box that pushed text against its edge; the full-access and GitHub
+  dialogs now share the other dialogs' background.
+- Speed (one Mac, 1440 by 900 window; share of one processor core): idle about 1%. While a
+  build runs the working spot costs about 12% (16.6% before a fix: the message list re-measured
+  the whole live message on every repaint). The frame rate stays at 25 (owner's choice). The
+  light-mode background drift costs about 20% and now lasts 10 seconds instead of 30 each time
+  the app comes forward (owner's choice).
+- Screen readers: build history's list and details and the lists of results now have names; the
+  other controls on the tabs and everyday dialogs already did. VoiceOver itself was not run.
+- Review: `compare/` holds side-by-side images; `after-dark/` the dark screens.
+Not done: nothing was run on Windows.
+Undo: revert the commit named "Design row 8".
+

@@ -11,7 +11,14 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
-from test_connected import setup
+from test_connected import setup as light_setup
+
+
+def setup(qtbot, tmp_path):
+    """The usual test window, in the theme named by AEDROVA_THEME."""
+    window, service = light_setup(qtbot, tmp_path)
+    window.set_theme(os.environ.get("AEDROVA_THEME", "light"), persist=False)
+    return window, service
 
 
 def test_capture(qtbot, tmp_path):

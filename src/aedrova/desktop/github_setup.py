@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from aedrova.delivery.github import GitHub, gh_path, github_environment
 from aedrova.delivery.installer import VERSION, install
 from aedrova.desktop.controls import AppDialog
-from aedrova.desktop.dialog_frame import actions, frame
+from aedrova.desktop.dialog_frame import actions, frame, show_through
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.projects import Job
 
@@ -42,8 +42,8 @@ class GitHubSetup(AppDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         content = QWidget()
-        content.setObjectName("AccountPage")
-        scroll.setWidget(content)
+        content.setObjectName("DialogContent")
+        show_through(scroll, content)
         outer.addWidget(scroll)
         layout = self.content_layout = QVBoxLayout(content)
         frame(layout)
