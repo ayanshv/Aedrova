@@ -23,6 +23,7 @@ from aedrova.agents.replies import needs_sources, small_talk, workspace_recap
 from aedrova.agents.runtime import RESPONSE_STYLE, LocalRunner, readable_error
 from aedrova.desktop import documents
 from aedrova.desktop.builds import Signals
+from aedrova.desktop.jobs import deliver
 from aedrova.dots.client import client, recheck, retrieve
 
 
@@ -402,7 +403,7 @@ class QueryJob(QRunnable):
                     managed.close()
                 except RuntimeError:
                     pass
-        self.signals.finished.emit(outcome)
+        deliver(self.signals.finished, outcome)
 
 
 def start_analysis(window, task, *, bud=None, on_build=None):

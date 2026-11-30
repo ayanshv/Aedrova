@@ -568,6 +568,20 @@ def stop_process(process, *, force=False):
 
 # What the service answers when it does not offer the provider's own web search.
 HOSTED_TOOLS_REFUSED = "Hosted tools are not included"
+EDGE_BLOCKED = "blocked this request before it reached your workspace"
+
+
+def edge_block(message):
+    """A firewall page from the hosting in front of the AI service, not the service itself.
+
+    Returns (is_block, reference). The reference is what the host needs to find the rule.
+    """
+    text = str(message)
+    page = re.search(r"(?i)<!doctype html|<html[\s>]", text)
+    if not (page and re.search(r"unexpected status 403", text)):
+        return False, ""
+    found = re.search(r"cf-ray:\s*([0-9a-f]{8,}(?:-[A-Z]{3})?)", text)
+    return True, found[1] if found else ""
 
 
 def service_reason(message, token=""):
@@ -582,6 +596,8 @@ def service_reason(message, token=""):
     )
     if not found:
         return ""
+    if re.search(r"(?i)<!doctype html|<html[\s>]", found[2]):
+        return f"it sent an error page instead of an answer (code {found[1]})."
     text = " ".join(found[2].split())
     inner = re.search(r'"(?:error|message)"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
     if inner:
@@ -662,6 +678,10 @@ class LocalRunner:
         try:
             return self._run_codex(project, prompt, plan=plan)
         except RuntimeError as exc:
+            if self.managed and EDGE_BLOCKED in str(exc) and not self.cancelled.is_set():
+                # The same task has gone through on a second try. Once, never a loop.
+                self.emit("The AI service blocked a request. Trying once more…")
+                return self._run_codex(project, prompt, plan=plan)
             if not (self.managed and self.web_search and HOSTED_TOOLS_REFUSED in str(exc)):
                 raise
             # Refused before the model ran, so nothing was done yet. Build without searching.
@@ -882,6 +902,14 @@ class LocalRunner:
         if sys.platform == "win32" and "sandbox" in str(message).lower():
             return RuntimeError(windows_sandbox.SETUP_FAILED)
         if self.managed:
+            blocked, reference = edge_block(message)
+            if blocked:
+                return RuntimeError(
+                    f"The AI service’s hosting {EDGE_BLOCKED} (code 403). Send it again. "
+                    "If it keeps happening, send this to support"
+                    + (f": Reference {reference}." if reference else " with the time it happened.")
+                    + " Partial work is retained for review."
+                )
             reason = service_reason(message, getattr(self.managed, "token", ""))
             return RuntimeError(
                 "The included AI run did not complete. "

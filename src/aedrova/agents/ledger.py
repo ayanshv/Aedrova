@@ -53,6 +53,8 @@ class RunLedger:
             columns = {row[1] for row in db.execute("PRAGMA table_info(runs)")}
             if "channels" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN channels TEXT NOT NULL DEFAULT '[]'")
+            if "problem" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN problem TEXT NOT NULL DEFAULT ''")
             if "summary" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
 
@@ -151,6 +153,11 @@ class RunLedger:
             db.execute(
                 "UPDATE runs SET channels=? WHERE id=?", (json.dumps(sorted(channels)), run_id)
             )
+
+    def set_problem(self, run_id, text):
+        """Why a build stopped, as it was shown. Kept so a repeat can be understood."""
+        with self.connect() as db:
+            db.execute("UPDATE runs SET problem=? WHERE id=?", (str(text)[:500], run_id))
 
     def set_summary(self, run_id, summary):
         """Keep a finished build's file names and line counts. Never file contents."""

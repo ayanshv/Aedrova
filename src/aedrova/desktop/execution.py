@@ -310,6 +310,8 @@ class RunHistory(AppDialog):
             if latest.output.toPlainText().strip():
                 lines.extend(["Build activity", latest.output.toPlainText(), ""])
         elif row["state"] in {"failed", "interrupted", "cancelled"}:
+            if row.get("problem"):
+                lines.extend(["Why it stopped", row["problem"], ""])
             lines.extend(
                 [
                     "This run stopped. Inspect saved files before retrying. "

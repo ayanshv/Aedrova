@@ -21,6 +21,7 @@ from aedrova.agents.runtime import readable_error
 from aedrova.delivery.github import GitHub, repository_name
 from aedrova.desktop.controls import AppDialog, CodingProviderChoice, choose_project
 from aedrova.desktop.dialogs import button, label
+from aedrova.desktop.jobs import deliver
 
 
 def binding_key(user, workspace):
@@ -217,7 +218,7 @@ class Job(QRunnable):
                 "error": "The action did not finish. Check the connection and current "
                 "state before retrying."
             }
-        self.signals.finished.emit(result)
+        deliver(self.signals.finished, result)
 
 
 class ProjectDialog(AppDialog):

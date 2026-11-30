@@ -48,6 +48,7 @@ from aedrova.desktop.conversation import markdown_html
 from aedrova.desktop.dialog_frame import actions, frame
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.first_time import build_finished
+from aedrova.desktop.jobs import deliver
 from aedrova.desktop.materials import system_font
 from aedrova.identity.service import ReadInterrupted
 
@@ -152,7 +153,7 @@ class ContextJob(QRunnable):
             close = getattr(self.service, "close_context", None)
             if close:
                 close()
-        self.signals.finished.emit({"generation": self.generation, "result": result})
+        deliver(self.signals.finished, {"generation": self.generation, "result": result})
 
 
 class BuildJob(QRunnable):
@@ -437,7 +438,7 @@ class BuildJob(QRunnable):
                     "Observed checks could not be saved locally; "
                     "they remain available until this review closes."
                 )
-        self.signals.finished.emit(outcome)
+        deliver(self.signals.finished, outcome)
 
 
 class BuildDialog(AppDialog):
@@ -1305,6 +1306,8 @@ class BuildDialog(AppDialog):
             summary = result.get("file_summary") if result["ok"] and not plan else None
             generation = self.generation
             queue, run_id = self.execution_queue, self.run_id
+            if not result["ok"] and queue and run_id:
+                queue.ledger.set_problem(run_id, result["text"])
             if summary and queue and run_id:
                 queue.ledger.set_summary(run_id, summary)
             if result["ok"] and not plan and self.successful_build:

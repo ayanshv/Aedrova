@@ -21,6 +21,7 @@ from aedrova.desktop.connector_panel import ConnectorPanel
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.design_system import FlowActions, MasterDetail
 from aedrova.desktop.dialogs import button, label
+from aedrova.desktop.jobs import deliver
 from aedrova.teammates.model import (
     COLORS,
     EFFORT,
@@ -113,9 +114,10 @@ class RoleJob(QRunnable):
         from aedrova.teammates.advisor import advise
 
         try:
-            self.signals.finished.emit({"advice": advise(self.role, self.provider, self.runner)})
+            advice = advise(self.role, self.provider, self.runner)
+            deliver(self.signals.finished, {"advice": advice})
         except Exception:
-            self.signals.finished.emit({"error": True})
+            deliver(self.signals.finished, {"error": True})
 
 
 class TeammatesDialog(AppDialog):
