@@ -105,7 +105,7 @@ is too long, rows 0 to 3 (about 6.5 days) carry most of the felt difference.
 1. Capture before. 2. Change. 3. Capture after, light and dark, wide and narrow.
 4. Add the pair to `after/` and a line to the review list. 5. Run all tests. 6. One commit.
 
-Team review: open the `before/` and `after/` pairs. To undo one screen, revert its commit.
+Team review: open the `compare/` images. For undoing, see [REVIEW.md](REVIEW.md).
 
 ## Risks
 
@@ -119,6 +119,9 @@ Team review: open the `before/` and `after/` pairs. To undo one screen, revert i
 Backend, agent behaviour, billing, permissions, mobile apps and the website.
 
 ## Progress
+
+**Correction:** the "Undo" lines below are not reliable on their own. See
+[REVIEW.md](REVIEW.md) for what actually reverts cleanly.
 
 **Row 1, done:** corner radii now come from three values and motion timings from `motion.py`;
 a mouse press shrinks a button to 0.97 and keyboard presses stay still; the effect is attached
