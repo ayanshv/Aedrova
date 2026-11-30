@@ -153,7 +153,7 @@ def test_a_hovered_message_paints_no_block_over_the_colour(window, qtbot):
 
 
 def test_light_mode_glow_is_a_touch_stronger_and_dark_is_unchanged():
-    # Raised from 0.027 at the owner's request; dark mode stays as it was.
-    assert 0.031 <= workspace_aura.PEAK_LIGHT <= 0.035
+    # Raised from 0.027, then 0.032, at the owner's request; dark mode stays as it was.
+    assert 0.040 <= workspace_aura.PEAK_LIGHT <= 0.046
     assert workspace_aura.PEAK_DARK == 0.032
 

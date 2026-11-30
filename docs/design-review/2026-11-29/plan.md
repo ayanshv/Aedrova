@@ -199,6 +199,6 @@ Undo: revert the commit named "Working spot".
 **Two small changes on the owner's request:** the working steps are spaced further apart (about
 32 points instead of 23, with a wider gap to the text) so the moving spot has room; the finished
 step summary stays compact. The light-mode workspace glow is slightly stronger (peak 0.027 to
-0.032, about a fifth more tint); dark mode is unchanged and text contrast still meets 4.5:1.
+0.032, then 0.043 after the owner asked for more; about 60% more tint than at first); dark mode is unchanged and text contrast still meets 4.5:1.
 Undo: revert the commit named "Room for the working spot".
 
