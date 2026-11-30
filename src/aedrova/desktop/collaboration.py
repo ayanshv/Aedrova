@@ -38,6 +38,8 @@ from aedrova.desktop.controls import AppDialog, AppMenu, ChoiceBox
 from aedrova.desktop.conversation import SafeDocument
 from aedrova.desktop.dialogs import button, label
 
+INVENTORY_PATIENCE = 20  # seconds before a silent request is asked again
+INVENTORY_KEPT = 40
 
 class TypingBubble(QFrame):
     def __init__(self):
@@ -237,10 +239,14 @@ class ChatPanel(AppDialog):
         self.notice.clear()
 
 
-        cached = self.owner.local_inventory(self.search.text(), self.section, self.channel)
-        if any(cached.get(key) for key in ("messages", "channels", "people")):
+        known = self.owner.known_inventory(self.search.text(), self.section, self.channel)
+        cached = known or self.owner.local_inventory(
+            self.search.text(), self.section, self.channel
+        )
+        if known is not None or any(cached.get(key) for key in ("messages", "channels", "people")):
             self.loaded(cached)
-            self.notice.setText("Updating results…")
+            if known is None:
+                self.notice.setText("Updating results…")
         else:
             self.results.show()
             self.set_loading(self.results, True, "feed")
@@ -368,6 +374,9 @@ class Collaboration(QObject):
         self.pending_link = None
         self.scope_workspace = None
         self.allowed_channels = set()
+        self.inventory_known = {}
+        self.inventory_waiting = {}
+        self.listening_to = None
 
         for title, section in [("Activity", "activity"), ("Saved", "saved")]:
             control = button(title, role="outline")
@@ -507,7 +516,21 @@ class Collaboration(QObject):
         if done:
             done(result)
 
+    def inventory_key(self, query, section, channel):
+        return ("inventory", self.window.workspace_id, query, section, channel)
+
+    def known_inventory(self, query, section, channel):
+        """The last answer for this exact request, to show while a fresh one is fetched."""
+        return self.inventory_known.get(self.inventory_key(query, section, channel))
+
+    def forget_inventory(self):
+        self.inventory_known.clear()
+        self.inventory_waiting.clear()
+
     def inventory(self, query, section, channel, done):
+        self.request_inventory(query, section, channel, done, urgent=True)
+
+    def request_inventory(self, query, section, channel, done, *, urgent):
         connected = self.connected()
         if not connected:
             done(self.local_inventory(query, section, channel))
@@ -516,13 +539,42 @@ class Collaboration(QObject):
         if not hasattr(service, "chat_inventory"):
             done({"setup_required": True})
             return
-        connected.enqueue(
-            ("inventory", workspace, query, section, channel),
+        if connected.account is not self.listening_to:
+            # A failed request never calls back, so do not keep waiting for it.
+            self.listening_to = connected.account
+            connected.account.operation_failed.connect(self.inventory_waiting.clear)
+        key = self.inventory_key(query, section, channel)
+        waiting = self.inventory_waiting.get(key)
+        if waiting is not None and time.monotonic() - waiting[0] < INVENTORY_PATIENCE:
+            waiting[1].append(done)  # one request, everyone who asked gets the answer
+            return
+        listeners = [done]
+        self.inventory_waiting[key] = (time.monotonic(), listeners)
+
+        def completed(data):
+            self.inventory_waiting.pop(key, None)
+            if not self.connected() or self.window.workspace_id != workspace:
+                return
+            if not data.get("setup_required"):
+                self.inventory_known[key] = data
+                while len(self.inventory_known) > INVENTORY_KEPT:
+                    self.inventory_known.pop(next(iter(self.inventory_known)))
+            for listener in listeners:
+                listener(data)
+
+        queued = connected.enqueue(
+            key,
             lambda: service.chat_inventory(workspace, query, section, channel),
-            lambda data: (
-                done(data) if self.connected() and self.window.workspace_id == workspace else None
-            ),
+            completed,
+            priority=urgent,  # someone is looking at an empty list
         )
+        if queued is None:
+            self.inventory_waiting.pop(key, None)
+
+    def prefetch(self, channel):
+        """Files and People are asked for early, so their tabs open with something in them."""
+        for section, where in (("files", None), ("people", channel)):
+            self.request_inventory("", section, where, lambda data: None, urgent=False)
 
     def local_inventory(self, query, section, channel):
         rows = []
@@ -642,6 +694,8 @@ class Collaboration(QObject):
         ):
             for dialog in list(self.dialogs):
                 dialog.reject()
+            self.forget_inventory()  # never show what is no longer allowed
+        first_look = self.scope_workspace != scope
         self.scope_workspace = scope
         self.allowed_channels = allowed
         previous = self.data
@@ -649,6 +703,8 @@ class Collaboration(QObject):
             self.last_availability = snapshot.get("user_profile", {}).get("availability", "online")
         self.data = data
         window = self.window
+        if first_look and scope == window.workspace_id:
+            self.prefetch(window.channel_id)
         fresh = {
             r["id"]
             for r in data.get("messages", [])
@@ -778,6 +834,7 @@ class Collaboration(QObject):
         self.channel_seen = None
         self.scope_workspace = None
         self.allowed_channels.clear()
+        self.forget_inventory()
         self.activity_button.setText("Activity")
         self.window.workspace_tools_toggle.setText("Workspace tools")
         self.typing_expiry.stop()
