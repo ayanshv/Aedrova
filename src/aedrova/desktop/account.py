@@ -51,7 +51,7 @@ from aedrova.desktop.dialogs import (
 from aedrova.desktop.onboarding_motion import OnboardingStack
 from aedrova.desktop.welcome_surface import WelcomeSurface
 from aedrova.identity.names import name_problem
-from aedrova.identity.oauth import apple_login_enabled, apple_sign_in, google_sign_in
+from aedrova.identity.oauth import apple_sign_in, google_sign_in
 from aedrova.identity.service import Connection, IdentityService
 from aedrova.identity.session_vault import SessionVault, SessionVaultUnavailable
 from aedrova.localization import choice_source
@@ -260,7 +260,6 @@ class AccountDialog(AppDialog):
         column.addWidget(self.google_button)
         self.apple_button = apple_sign_in_button()
         self.apple_button.clicked.connect(self.start_apple)
-        self.apple_button.setVisible(apple_login_enabled())
         column.addWidget(self.apple_button)
         note = label(
             "Sign in securely in your browser.\nWe’ll bring you straight back to setup.",
@@ -279,8 +278,7 @@ class AccountDialog(AppDialog):
         self.start_provider("google")
 
     def start_apple(self):
-        if apple_login_enabled():
-            self.start_provider("apple")
+        self.start_provider("apple")
 
     def start_provider(self, provider):
         if self.busy:

@@ -510,6 +510,8 @@ class ZenOnboarding(AppDialog):
         opening = stage == OPENING
         self.top.setVisible(not opening)
         self.art.setVisible(not opening)
+        # Signing in sits in the middle of its half; the other steps start from the top.
+        centred = stage == ACCOUNT and self.window.current_user() is None
         self.surface.opening = opening
         self.back.setVisible(stage not in (WELCOME, OPENING))
         self.back.setEnabled(True)
@@ -537,13 +539,13 @@ class ZenOnboarding(AppDialog):
                 QSizePolicy.Policy.Expanding,
                 (
                     QSizePolicy.Policy.Expanding
-                    if index == page_index and opening
+                    if index == page_index and (opening or centred)
                     else QSizePolicy.Policy.Preferred
                     if index == page_index
                     else QSizePolicy.Policy.Ignored
                 ),
             )
-        self.column.setStretch(0, 1 if opening else 0)
+        self.column.setStretch(0, 1 if opening or centred else 0)
         self.pages.setCurrentIndex(page_index)
         self.pages.updateGeometry()
         self.content.updateGeometry()

@@ -68,7 +68,6 @@ def main():
                     "managed_origin": application_origin(),
                     "connector_origin": connector_origin(),
                     "ai_access_mode": "included",
-                    "apple_login_enabled": False,
                     "meeting_context_enabled": False,
                     "hosted_calls_enabled": False,
                 }

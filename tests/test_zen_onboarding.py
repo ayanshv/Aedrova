@@ -61,7 +61,6 @@ def test_welcome_goes_directly_to_account_and_apple_returns_to_profile(
     fresh_window, qtbot, monkeypatch
 ):
     window = fresh_window
-    monkeypatch.setenv("AEDROVA_APPLE_LOGIN_ENABLED", "true")
     providers = []
     monkeypatch.setattr(
         AccountDialog, "start_provider", lambda _, provider: providers.append(provider)
@@ -109,8 +108,7 @@ def test_welcome_goes_directly_to_account_and_apple_returns_to_profile(
     window.connected.timer.stop()
 
 
-def test_google_still_works_when_apple_is_disabled(fresh_window, qtbot, monkeypatch):
-    monkeypatch.setenv("AEDROVA_APPLE_LOGIN_ENABLED", "false")
+def test_apple_is_always_offered_and_google_still_works(fresh_window, qtbot, monkeypatch):
     providers = []
     monkeypatch.setattr(
         AccountDialog, "start_provider", lambda _, provider: providers.append(provider)
@@ -118,7 +116,7 @@ def test_google_still_works_when_apple_is_disabled(fresh_window, qtbot, monkeypa
     flow = show_setup(fresh_window, qtbot)
     flow.primary.click()
     buttons = flow.setup.findChildren(QPushButton)
-    assert not any(b.text() == "Sign in with Apple" for b in buttons)
+    assert sum(b.text() == "Sign in with Apple" for b in buttons) == 1
     next(b for b in buttons if b.text() == "Continue with Google").click()
     assert providers == ["google"]
     fresh_window.account_dialog.reject()
@@ -126,7 +124,6 @@ def test_google_still_works_when_apple_is_disabled(fresh_window, qtbot, monkeypa
 
 
 def test_sign_in_keeps_its_heading_note_and_buttons_together(fresh_window, qtbot, monkeypatch):
-    monkeypatch.setenv("AEDROVA_APPLE_LOGIN_ENABLED", "false")
     flow = show_setup(fresh_window, qtbot)
     flow.primary.click()
     qtbot.wait(50)
@@ -814,3 +811,28 @@ def test_workspace_consent_wraps_and_its_words_still_tick_the_box(qtbot, tmp_pat
     assert words.wordWrap()
     qtbot.mouseClick(words, Qt.MouseButton.LeftButton, pos=QPoint(5, 5))
     assert flow.setup.workspace_ack.isChecked()
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (900, 640), (780, 540)])
+def test_sign_in_is_centred_in_its_half_beside_the_picture(fresh_window, qtbot, width, height):
+    flow = show_setup(fresh_window, qtbot)
+    flow.primary.click()
+    flow.resize(width, height)
+    qtbot.wait(900)
+    assert flow.art.isVisible() and flow.art.width() > width * 0.4  # two halves, as elsewhere
+    column = flow.setup
+    buttons = {b.text(): b for b in column.findChildren(QPushButton)}
+    half = flow.surface.width()
+    for name in ("Continue with Google", "Sign in with Apple"):
+        control = buttons[name]
+        left = control.mapTo(flow.surface, control.rect().topLeft()).x()
+        assert 0 <= left and left + control.width() <= half, name  # never cut off
+        assert abs(left + control.width() / 2 - half / 2) <= 12, name
+    assert buttons["Continue with Google"].width() == buttons["Sign in with Apple"].width()
+    heading = next(w for w in column.findChildren(QLabel) if w.text() == "Sign in")
+    top = heading.mapTo(flow, heading.rect().topLeft()).y()
+    if height >= 900:
+        assert top > height * 0.3  # sits in the middle, not against the top
+        assert not flow.scroll.verticalScrollBar().maximum()
+    legal = column.findChild(QLabel, "SignInLegal")
+    assert "aedrova.com/terms" in legal.text() and "aedrova.com/privacy" in legal.text()

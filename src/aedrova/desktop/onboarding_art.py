@@ -363,23 +363,45 @@ class StageArt(QWidget):
             )
 
     def paint_account(self, p):
-        ring = QPainterPath()
-        ring.addEllipse(QPointF(0, -34), 58, 58)
-        gradient = QLinearGradient(-58, -92, 58, 24)
-        for stop, color in ((0, "#FFB5DA"), (0.5, "#C9B6FF"), (1, "#B9DCFF")):
-            gradient.setColorAt(stop, QColor(color))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(gradient)
-        p.drawPath(ring)
-        p.setBrush(QColor(255, 255, 255, 235))
-        p.drawEllipse(QPointF(0, -48), 17, 17)
-        p.drawChord(QRectF(-32, -24, 64, 52), 0, 180 * 16)
-        for i, width in enumerate((200, 200)):
-            box = QRectF(-width / 2, 52 + i * 46, width, 34)
-            self.card(p, box, 11)
-            self.bar(p, box.left() + 14, box.center().y() - 3, 70 + i * 30, 7, 40)
-        p.setBrush(QColor("#3D74FF"))
-        p.drawRoundedRect(QRectF(-100, 148, 200, 34), 11, 11)
+        """Your team, already talking, with a place waiting for you. No form fields: signing
+        in happens with Google or Apple, so the picture must not suggest anything else."""
+        window = QRectF(-170, -150, 340, 300)
+        self.card(p, window, 18)
+        p.setPen(QPen(QColor("#3D74FF"), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        x, y = window.left() + 22, window.top() + 18
+        for across in (4, 11):
+            p.drawLine(QPointF(x + across + 2, y), QPointF(x + across - 2, y + 16))
+        for down in (5, 11):
+            p.drawLine(QPointF(x, y + down), QPointF(x + 16, y + down))
+        self.bar(p, x + 28, y + 5, 74, 8, 70)
+        p.setPen(QPen(QColor(self.theme.border), 1))
+        p.drawLine(QPointF(window.left(), y + 32), QPointF(window.right(), y + 32))
+        for i, (color, name, text) in enumerate(
+            (("#8275E6", 46, 190), ("#48A9AF", 58, 150), ("#E58BC8", 40, 172))
+        ):
+            top = window.top() + 66 + i * 54
+            self.dot(p, window.left() + 34, top + 18, 15, color)
+            self.bar(p, window.left() + 60, top + 2, name, 7, 70)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(self.ink(14))
+            p.drawRoundedRect(QRectF(window.left() + 60, top + 15, text, 25), 10, 10)
+            self.bar(p, window.left() + 72, top + 24, text - 38, 6, 48)
+        seat = QRectF(window.left() + 14, window.bottom() - 62, window.width() - 28, 48)
+        wash = QColor("#3D74FF")
+        wash.setAlpha(20)
+        p.setBrush(wash)
+        p.setPen(QPen(QColor("#3D74FF"), 1.4, Qt.PenStyle.DashLine))
+        p.drawRoundedRect(seat, 12, 12)
+        centre = QPointF(seat.left() + 28, seat.center().y())
+        pulse = 0.0 if motion.reduced() else 0.5 + 0.5 * math.sin(self.tick * 2.4)
+        halo = QColor("#3D74FF")
+        halo.setAlpha(round(30 + 40 * pulse))
+        self.dot(p, centre.x(), centre.y(), 15 + 3 * pulse, halo)
+        self.dot(p, centre.x(), centre.y(), 14, "#3D74FF")
+        p.setPen(QPen(QColor("#FFFFFF"), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(centre.x() - 6, centre.y()), QPointF(centre.x() + 6, centre.y()))
+        p.drawLine(QPointF(centre.x(), centre.y() - 6), QPointF(centre.x(), centre.y() + 6))
+        self.bar(p, seat.left() + 56, seat.center().y() - 4, 118, 8, 56)
 
     def paint_privacy(self, p):
         panel = QRectF(-130, -96, 260, 192)

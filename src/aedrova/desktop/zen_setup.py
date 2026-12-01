@@ -7,6 +7,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
+    QWidget,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -15,16 +16,17 @@ from PySide6.QtWidgets import (
 )
 
 from aedrova.desktop import motion
-from aedrova.desktop.brand import ASSETS
+from aedrova.desktop.brand import ASSETS, BrandMark
 from aedrova.desktop.controls import CodingProviderChoice, choose_project
 from aedrova.desktop.design_system import FlowActions
 from aedrova.desktop.dialogs import apple_sign_in_button, button, label
 from aedrova.desktop.getting_started import GOALS
 from aedrova.desktop.icons import assign, icon
 from aedrova.desktop.projects import binding, save_binding
-from aedrova.identity.oauth import apple_login_enabled
 
 WELCOME, ACCOUNT, PRIVACY, GOAL, PROJECT, PERMISSIONS, THEME, OPENING, IMPORT = range(9)
+SIGN_IN_WIDTH = 340  # the two provider buttons, equal and centred
+LINK_BLUE = "#246bfd"
 
 
 def heading(text):
@@ -121,8 +123,8 @@ class SetupPages(QFrame):
 
     def render_account(self):
         signed_in = self.window.current_user()
-        self.column.addWidget(heading("Your profile" if signed_in else "Sign in"))
         if signed_in:
+            self.column.addWidget(heading("Your profile"))
             from aedrova.desktop.profile import ProfileDialog
 
             self.profile_form = ProfileDialog(
@@ -145,32 +147,64 @@ class SetupPages(QFrame):
             self.column.addWidget(self.profile_form)
             self.sync_profile_controls()
             return
-        self.note("Create your workspace or join your team.")
+        self.render_sign_in()
+
+    def render_sign_in(self):
+        """The signed-out screen: one centred column in the left half, beside its picture."""
+        centre = Qt.AlignmentFlag.AlignHCenter
+
+        def centred(widget):
+            widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.column.addWidget(widget)
+            return widget
+
+        self.column.addStretch(1)  # render() adds the matching space below
+        self.column.addWidget(BrandMark(56), alignment=centre)
+        centred(heading("Sign in"))
+        centred(label("Create your workspace or join your team.", "muted", wrap=True))
         providers = QFrame()
+        providers.setMaximumWidth(SIGN_IN_WIDTH)  # narrower windows get narrower buttons
         provider_buttons = QVBoxLayout(providers)
-        provider_buttons.setContentsMargins(0, 0, 0, 0)
-        provider_buttons.setSpacing(12)
+        provider_buttons.setContentsMargins(0, 6, 0, 0)
+        provider_buttons.setSpacing(10)
         google = button("Continue with Google", role="primary")
         google.setIcon(QIcon(str(ASSETS / "google-g.png")))
         google.setIconSize(QSize(18, 18))
         google.setMinimumHeight(44)
         google.clicked.connect(lambda: self.signin("google"))
         provider_buttons.addWidget(google)
+        apple = apple_sign_in_button()
+        apple.clicked.connect(lambda: self.signin("apple"))
+        provider_buttons.addWidget(apple)
         self.first_action = google
-        self.sign_in_buttons = [google]
-        if apple_login_enabled():
-            apple = apple_sign_in_button()
-            apple.clicked.connect(lambda: self.signin("apple"))
-            provider_buttons.addWidget(apple)
-            self.sign_in_buttons.append(apple)
-        self.column.addWidget(providers)
-        self.wait_note = label("", "muted", wrap=True)
+        self.sign_in_buttons = [google, apple]
+        row = QWidget()
+        across = QHBoxLayout(row)
+        across.setContentsMargins(0, 0, 0, 0)
+        across.addStretch(1)
+        across.addWidget(providers, 100)
+        across.addStretch(1)
+        self.column.addWidget(row)
+        self.wait_note = centred(label("", "muted", wrap=True))
         self.wait_note.hide()
-        self.column.addWidget(self.wait_note)
         self.cancel_signin = button("Cancel", role="outline")
         self.cancel_signin.hide()
         self.cancel_signin.clicked.connect(self.stop_signin)
-        self.column.addWidget(self.cancel_signin, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.column.addWidget(self.cancel_signin, alignment=centre)
+        centred(label("Opens your browser, then brings you back here.", "muted", wrap=True))
+        centred(label("Team chat  ·  Shared context  ·  Builds you approve", "muted", wrap=True))
+        legal = centred(label(""))
+        legal.setObjectName("SignInLegal")
+        legal.setTextFormat(Qt.TextFormat.RichText)
+        legal.setText(
+            f'<a style="color:{LINK_BLUE}" href="https://aedrova.com/terms">Terms of service</a>'
+            f'&nbsp;&nbsp;·&nbsp;&nbsp;<a style="color:{LINK_BLUE}" '
+            'href="https://aedrova.com/privacy">Privacy policy</a>'
+        )
+        legal.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse
+                                      | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        legal.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        legal.setOpenExternalLinks(True)
 
     def render_privacy(self):
         self.column.addWidget(heading("You’re in control"))
