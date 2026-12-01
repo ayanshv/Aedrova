@@ -1,7 +1,6 @@
 """Private local build studio using real provider runtimes."""
 
 import json
-import re
 import threading
 import time
 from contextlib import nullcontext
@@ -28,7 +27,7 @@ from aedrova.agents.checkout import changes, git, prepare
 from aedrova.agents.context import authorize, gather
 from aedrova.agents.file_lock import open_private_file
 from aedrova.agents.managed import ManagedClient, ai_access_mode, application_ai_origin
-from aedrova.agents.retrieval import retrieval_record, validate_citations
+from aedrova.agents.retrieval import cited_plan, retrieval_record
 from aedrova.agents.runtime import (
     CLARIFICATION,
     BuildCancelled,
@@ -311,29 +310,17 @@ class BuildJob(QRunnable):
             if question and credential_rules(json.dumps(question, ensure_ascii=False).encode()):
                 raise ValueError("The agent’s question contained a credential and was hidden.")
             if self.plan and not question:
-                try:
-                    validate_citations(self.context, result)
-                except ValueError as error:
-                    if "omitted source citations" not in str(error):
-                        raise
-                    # Ask once, plainly, rather than make the person start over.
-                    self.signals.progress.emit("Asking the agent to cite its sources…")
-                    result = CodingAdapter(self.provider, self.runner).execute(
-                        self.project,
-                        prompt
-                        + "\nYour previous plan cited no sources. Cite the exact sources you "
-                        "relied on, or, if this request is self-contained and used no workspace "
-                        "evidence, write the single line 'Sources: none needed'. Return the "
-                        "complete plan again.",
-                        plan=self.plan,
+
+                def ask_again(note):
+                    self.signals.progress.emit("Asking the agent to check its sources…")
+                    again = CodingAdapter(self.provider, self.runner).execute(
+                        self.project, prompt + "\n" + note, plan=self.plan
                     )
                     if self.runner.cancelled.is_set():
-                        raise BuildCancelled() from None
-                    # Asked once. A new project often has nothing to cite, and the person reads
-                    # the plan before approving it, so only invented sources still stop it.
-                    if not validate_citations(self.context, result, require=False):
-                        if not re.search(r"(?i)sources:\W*none", result):
-                            result += "\n\nSources: none cited"
+                        raise BuildCancelled()
+                    return again
+
+                result = cited_plan(self.context, result, ask_again)
             if not self.plan and not question:
                 from aedrova.agents.checkout import hoist_misplaced_project
 

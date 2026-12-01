@@ -340,6 +340,38 @@ def retrieval_record(context, query):
         index.close()
 
 
+# What a model writes when it means the request it was just given. The request is not evidence,
+# so these are neither a source nor an invented one.
+REQUEST_LABELS = frozenset({"message:user", "message:request", "message:current"})
+
+
+def cited_plan(context, plan, ask_again):
+    """The plan, once its citations hold. `ask_again(note)` returns one replacement plan.
+
+    One wrong or missing citation should not make the person start over, so the agent is told
+    what was wrong and asked once. A source that still does not exist stops the plan.
+    """
+    try:
+        validate_citations(context, plan)
+        return plan
+    except ValueError as error:
+        if "omitted source citations" in str(error):
+            problem = "Your previous plan cited no sources."
+        else:
+            wrong = str(error).split(": ", 1)[1]
+            problem = f"Your previous plan cited sources that do not exist ({wrong})."
+    plan = ask_again(
+        problem + " Cite only exact ids that appear in the evidence. The current request has no "
+        "id, so never cite it. If this request is self-contained and used no workspace evidence, "
+        "write the single line 'Sources: none needed'. Return the complete plan again."
+    )
+    # A new project often has nothing to cite, and the person reads the plan before approving it.
+    if not validate_citations(context, plan, require=False):
+        if not re.search(r"(?i)sources:\W*none", plan):
+            plan += "\n\nSources: none cited"
+    return plan
+
+
 def validate_citations(context, plan, *, require=True):
     """Verify source existence, not whether a model's interpretation is correct."""
     index = ContextIndex(context)
@@ -355,6 +387,7 @@ def validate_citations(context, plan, *, require=True):
                 plan,
             )
         )
+        cited -= REQUEST_LABELS
         unknown = cited - available
         if unknown:
             raise ValueError(
