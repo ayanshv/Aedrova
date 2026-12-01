@@ -17,6 +17,8 @@ from aedrova.dots.client import client
 from aedrova.dots.roles import NAMES, ROLES, purpose_from, role_for, stored_role
 from aedrova.identity.names import name_problem
 
+BUD_LIMIT = "Your workspace has reached its Bud limit. Remove a Bud or change your plan."
+
 
 def shelf_rows(rows):
     return [
@@ -40,14 +42,14 @@ class DotSection(TeamSection):
         super().__init__(window)
         self.title.setText("Buds")
         self.first = row_button("plus", "Connect your first Bud")
-        self.first.clicked.connect(lambda: open_dots(window))
+        self.first.clicked.connect(lambda: open_dots(window, new=True))
         self.layout().addWidget(self.first)
         self.habitat.hide()
         add = self.add_button
         add.clicked.disconnect()
-        add.setAccessibleName("Connect or manage Buds")
-        add.setToolTip("Connect or manage Buds")
-        add.clicked.connect(lambda: open_dots(window))
+        add.setAccessibleName("Add a new Bud")
+        add.setToolTip("Add a new Bud")
+        add.clicked.connect(lambda: open_dots(window, new=True))
 
     def mention(self, row):
         from aedrova.desktop.bud_chat import open_bud_chat
@@ -80,7 +82,7 @@ class DotSection(TeamSection):
 
 
 class DotDialog(AppDialog):
-    def __init__(self, window, selected=None, *, required=False):
+    def __init__(self, window, selected=None, *, required=False, new=False):
         super().__init__(window)
         self.window, self.workspace = window, window.workspace_id
         self.user = str(window.current_user().id)
@@ -92,9 +94,18 @@ class DotDialog(AppDialog):
 
         build_setup(self, window)
         self.selected_id = selected
+        self.creating = False  # a blank Bud was asked for; refreshing must not pick an old one
         self.preview()
         self.prime_configuration()
+        if new and self.admin():
+            self.start_new()
         self.refresh()
+
+    def start_new(self):
+        """Clear the editor for a Bud that does not exist yet."""
+        self.creating = True
+        self.new_dot()
+        self.show_step(0)
 
     def prime_configuration(self):
         """Show authorized in-memory config before the connector host responds."""
@@ -357,8 +368,11 @@ class DotDialog(AppDialog):
             for row in self.rows:
                 self.list.addItem(row["name"] + "  ·  " + row["status"])
             index = next((i for i, r in enumerate(self.rows) if r["id"] == self.selected_id), 0)
+            full = bool(self.capacity and self.capacity["remaining"] <= 0)
+            blank = self.creating and self.selected_id is None and not full
             if self.rows:
-                self.list.setCurrentRow(index if not keep_draft or previous_row else -1)
+                show = not blank and (not keep_draft or previous_row)
+                self.list.setCurrentRow(index if show else -1)
                 self.list.setVisible(True)
             else:
                 self.list.setVisible(False)
@@ -378,12 +392,22 @@ class DotDialog(AppDialog):
                 self.show_step(step)
             elif resume_step is not None and self.rows:
                 self.show_step(resume_step)
+            if self.creating and self.selected_id is not None and full:
+                self.status.setText(BUD_LIMIT)
             self.update_controls()
             callback, self.after_save = getattr(self, "after_save", None), None
             if callback:
                 callback(self.current())
 
         self.run(fetch, loaded, recovery=True)
+
+    def free_name(self):
+        """A starting name no Bud or agent here already has, so saving does not fail on it."""
+        snapshot = self.window.account_dialog.snapshot
+        names = ("Orbit", "Pixel", "Echo", "Scout", "Milo", "Nova", "Juno", "Atlas", "Wren")
+        return next(
+            (name for name in names if not name_problem(snapshot, self.workspace, name)), ""
+        )
 
     def current(self):
         index = self.list.currentRow()
@@ -405,6 +429,7 @@ class DotDialog(AppDialog):
         row = self.current()
         if not row:
             return
+        self.creating = False
         self.selected_id = row["id"]
         self.provider.setCurrentIndex(self.provider.findData(row["provider"]))
         self.name.setText(row["name"])
@@ -537,13 +562,11 @@ class DotDialog(AppDialog):
 
     def new_dot(self):
         if self.capacity and self.capacity["remaining"] <= 0:
-            self.status.setText(
-                "Your workspace has reached its Bud limit. Remove a Bud or change your plan."
-            )
+            self.status.setText(BUD_LIMIT)
             return
         self.list.setCurrentRow(-1)
         self.selected_id = None
-        self.name.setText("Orbit")
+        self.name.setText(self.free_name())
         self.appearance.setCurrentIndex(0)
         self.job_role.setCurrentIndex(0)
         self.role.clear()
@@ -954,7 +977,7 @@ class DotDialog(AppDialog):
             )
 
 
-def open_dots(window, selected=None):
+def open_dots(window, selected=None, *, new=False):
     if not window.connected or not window.current_user():
         window.notify("Sign in to connect Buds.")
         return
@@ -965,12 +988,14 @@ def open_dots(window, selected=None):
         and existing.workspace == window.workspace_id
         and existing.user == str(window.current_user().id)
     ):
-        if selected and selected != existing.selected_id and not existing.pending:
+        if new and existing.selected_id is not None and not existing.pending and existing.admin():
+            existing.start_new()  # an unsaved new Bud already on screen is left as typed
+        elif selected and selected != existing.selected_id and not existing.pending:
             index = next((i for i, row in enumerate(existing.rows) if row["id"] == selected), -1)
             existing.list.setCurrentRow(index)
         existing.raise_()
         existing.activateWindow()
         return
-    dialog = DotDialog(window, selected)
+    dialog = DotDialog(window, selected, new=new)
     window.dots_dialog = dialog
     dialog.open()

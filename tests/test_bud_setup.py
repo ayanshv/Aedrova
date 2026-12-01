@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import Qt
 from test_connected import setup
 
-from aedrova.desktop.dots import DotDialog
+from aedrova.desktop.dots import DotDialog, open_dots
 
 
 @pytest.fixture
@@ -713,3 +713,64 @@ def test_reopening_visible_bud_setup_keeps_draft_without_refetch(editor, monkeyp
     open_dots(window)
     assert window.dots_dialog is dialog
     assert dialog.pages.currentIndex() == 3 and dialog.name.text() == "My draft"
+
+
+def existing_bud(rows, window, name="Orbit"):
+    row = dict(
+        id="bud-1", workspace_id="w", version=3, name=name, provider="github",
+        resource="owner/repository", shape="round", color="#4388F5", role="Research · notes",
+        instructions="", appearance="auto", status="Connected", last_sync=0, tools={},
+        permissions="Read-only repository",
+    )
+    rows[:] = [row]
+    window.account_dialog.snapshot["dots"] = [deepcopy(row)]
+    return row
+
+
+def blank(dialog):
+    return (
+        dialog.selected_id is None and dialog.current() is None
+        and dialog.pages.currentIndex() == 0 and not dialog.resource.text()
+        and dialog.name.text() != "Orbit"  # never the name an existing Bud already has
+    )
+
+
+def test_the_sidebar_plus_always_starts_a_new_bud(editor, qtbot):
+    first, rows, saved, window = editor
+    first.close()
+    existing_bud(rows, window)
+    window.ai_team_section.add_button.click()
+    dialog = window.dots_dialog
+    qtbot.addWidget(dialog)
+    assert dialog is not first and blank(dialog)  # still blank after the list refreshed
+    dialog.refresh()
+    assert blank(dialog)
+    dialog.close()
+
+
+def test_the_plus_switches_an_open_editor_to_a_new_bud(editor, qtbot):
+    first, rows, saved, window = editor
+    first.close()
+    existing_bud(rows, window)
+    open_dots(window, "bud-1")
+    dialog = window.dots_dialog
+    qtbot.addWidget(dialog)
+    assert dialog.selected_id == "bud-1"
+    window.ai_team_section.add_button.click()
+    assert window.dots_dialog is dialog and blank(dialog)
+    # Pressing it again keeps what is being typed into the new Bud.
+    dialog.name.setText("Scribe")
+    window.ai_team_section.add_button.click()
+    assert dialog.name.text() == "Scribe"
+    dialog.close()
+
+
+def test_managing_a_chosen_bud_still_opens_that_bud(editor, qtbot):
+    first, rows, saved, window = editor
+    first.close()
+    existing_bud(rows, window)
+    open_dots(window, "bud-1")
+    qtbot.addWidget(window.dots_dialog)
+    assert window.dots_dialog.selected_id == "bud-1"
+    assert window.dots_dialog.name.text() == "Orbit"
+    window.dots_dialog.close()

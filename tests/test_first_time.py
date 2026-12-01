@@ -32,7 +32,9 @@ def shown(qtbot, tmp_path):
 # -- sidebar ------------------------------------------------------------------------
 def test_no_buds_is_one_left_aligned_row_that_opens_setup(qtbot, tmp_path, monkeypatch):
     opened = []
-    monkeypatch.setattr("aedrova.desktop.dots.open_dots", lambda window: opened.append(1))
+    monkeypatch.setattr(
+        "aedrova.desktop.dots.open_dots", lambda window, *, new=False: opened.append(new)
+    )
     window, _ = shown(qtbot, tmp_path)
     section = window.ai_team_section
     section.sync([], "w")
@@ -42,7 +44,7 @@ def test_no_buds_is_one_left_aligned_row_that_opens_setup(qtbot, tmp_path, monke
     assert row.text() == "Connect your first Bud" and row.objectName() == "SidebarRow"
     assert row.x() <= 12
     row.click()
-    assert opened == [1]
+    assert opened == [True]  # the row asks for a new Bud
 
 
 def test_workspace_tools_is_a_row_under_the_top_actions(qtbot, tmp_path):
