@@ -4536,3 +4536,12 @@ browser microphone activity. The suggestion stays visible when switching to the
 browser, and capture still starts only after consent. The native helper compiled
 and the synthetic detection and dismissal checks passed. A live Google Meet
 check on a signed-in Mac remains open.
+
+## November 30 — planned integrations named
+
+Planned, not started: Google Drive, Google Calendar, PostHog and Google Analytics.
+Drive supports the Designer, Research and Product Buds; Calendar supports meetings;
+PostHog and Google Analytics support Pulse and the Marketing Bud. Each needs its own
+provider app, consent review, read-only scopes and live acceptance, and the owner's
+permission before implementation begins. The website hero shows their icons and
+labels them planned. Linear stays out unless the owner brings it back.
