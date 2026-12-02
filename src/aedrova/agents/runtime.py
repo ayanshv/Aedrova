@@ -17,6 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from aedrova.agents import windows_sandbox
+from aedrova.agents.flatten_proxy import FlattenProxy
 
 # Keeps console windows from flashing up over the desktop app. Zero outside Windows.
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -639,7 +640,6 @@ def service_reason(message, token=""):
 class LocalRunner:
     def __init__(self, emit, approve=lambda _tool, _data: False, timeout=1800):
         self.web_search = True
-        self.browser_notice = False
         self.emit, self.approve, self.timeout = emit, approve, timeout
         self.cancelled = threading.Event()
         self.process = None
@@ -652,7 +652,7 @@ class LocalRunner:
         self.run_dir = None  # a private folder for this run, when the real project is edited
         self.browser = None  # how to reach the in-app browser's tool server, when it is on
         self.run_tools = None  # the same for running the app and looking at it, when it is on
-        self.run_notice = False
+        self.relay_url = None  # the local relay that lets included AI carry tool servers
 
     def cancel(self):
         self.cancelled.set()
@@ -722,7 +722,20 @@ class LocalRunner:
     def _run_codex(self, project, prompt, *, plan):
         if self.managed:
             with codex_home("aedrova-managed-codex-") as managed_home:
-                return self._codex(project, prompt, plan=plan, managed_home=managed_home)
+                # The service refuses grouped tools, so tool servers go through a local relay
+                # that flattens them. A build with no tool servers does not need it.
+                relay = (
+                    FlattenProxy(self.managed.base_url)
+                    if self.browser or (self.run_tools and not plan)
+                    else None
+                )
+                try:
+                    self.relay_url = relay.start() if relay else None
+                    return self._codex(project, prompt, plan=plan, managed_home=managed_home)
+                finally:
+                    self.relay_url = None
+                    if relay:
+                        relay.stop()
         return self._codex(project, prompt, plan=plan)
 
     def _codex(self, project, prompt, *, plan, managed_home=None):
@@ -777,18 +790,13 @@ class LocalRunner:
         command[2:2] = ["-c", f'web_search="{search}"']
         if windows:
             command[2:2] = windows_sandbox.SANDBOX_ARGUMENTS
-        # The included AI service takes only plain tools. Codex sends browser tools as a
-        # grouped or searchable tool, which it refuses, failing the whole build.
-        if self.browser and not self.managed:
+        # The included AI service takes only plain tools, so its tool servers are reached
+        # through the local relay (see flatten_proxy), which is up whenever they are on.
+        tools_ready = not self.managed or self.relay_url is not None
+        if self.browser and tools_ready:
             command[2:2] = codex_browser(self.browser)
-        elif self.browser and not self.browser_notice:
-            self.browser_notice = True  # say it once, not again for a retry or the next phase
-            self.emit("The agent can't use the in-app browser with included AI yet.")
-        if self.run_tools and not self.managed and not plan:
+        if self.run_tools and not plan and tools_ready:
             command[2:2] = codex_browser(self.run_tools, "aedrova_run")
-        elif self.run_tools and self.managed and not plan and not self.run_notice:
-            self.run_notice = True
-            self.emit("The agent can't run your app with included AI yet.")
         provider_env = environment()
         if self.managed:
             access = self.managed
@@ -798,7 +806,7 @@ class LocalRunner:
                 # Left unset, the included model did no reasoning and often skipped its tools.
                 "model_reasoning_effort": "medium",
                 "model_providers.aedrova_managed.name": "Aedrova included AI",
-                "model_providers.aedrova_managed.base_url": access.base_url,
+                "model_providers.aedrova_managed.base_url": self.relay_url or access.base_url,
                 "model_providers.aedrova_managed.env_key": "AEDROVA_BUILD_TOKEN",
                 "model_providers.aedrova_managed.wire_api": "responses",
                 "model_providers.aedrova_managed.requires_openai_auth": False,
@@ -813,6 +821,8 @@ class LocalRunner:
                 "model_context_window": 200000,
                 "model_auto_compact_token_limit": 150000,
             }
+            if self.relay_url:
+                overrides["features.enable_request_compression"] = False  # the relay reads JSON
             for key, value in overrides.items():
                 command[2:2] = ["-c", key + "=" + json.dumps(value)]
             provider_env["AEDROVA_BUILD_TOKEN"] = access.token

@@ -108,38 +108,76 @@ def test_a_build_continues_without_web_search_when_the_service_refuses_it(monkey
     assert searched == [True, False] and any("Web search" in e for e in events)
 
 
-@pytest.mark.parametrize("managed", [True, False])
-def test_included_ai_builds_never_send_the_browser_tools_it_would_refuse(
-    monkeypatch, tmp_path, managed
-):
+def managed_runner(monkeypatch, tmp_path, *, tools):
     from types import SimpleNamespace
 
     from aedrova.agents import runtime
 
-    seen, events = {}, []
+    seen = {}
     monkeypatch.setattr(runtime, "executable", lambda name: str(tmp_path / "codex"))
     monkeypatch.setattr(
         "aedrova.agents.codex_approvals.run",
-        lambda runner, project, prompt, **kw: seen.update(kw) or "plan",
+        lambda runner, project, prompt, **kw: seen.update(kw, relay=runner.relay_url) or "plan",
     )
+    events = []
     runner = runtime.LocalRunner(events.append)
     runner.permission_mode = "ask"
-    runner.browser = {"command": "tool-server", "args": [], "env": {"AEDROVA_BROWSER_PORT": "1"}}
-    if managed:
-        runner.managed = SimpleNamespace(
-            provider="codex",
-            model="m",
-            base_url="https://x/gateway/codex/v1",
-            token="t" * 40,
-            limits={},
-        )
+    runner.managed = SimpleNamespace(
+        provider="codex",
+        model="m",
+        base_url="https://x/gateway/codex/v1",
+        token="t" * 40,
+        limits={},
+    )
+    if tools:
+        server = {"command": "tool-server", "args": []}
+        runner.browser = {**server, "env": {"AEDROVA_BROWSER_PORT": "1"}}
+        runner.run_tools = {**server, "env": {"AEDROVA_RUN_PORT": "1"}}
     project = tmp_path / "project"
     project.mkdir()
+    return runner, project, seen, events
 
-    assert runner.run("codex", project, "plan it", plan=True) == "plan"
 
-    has_browser = any("mcp_servers.aedrova_browser" in part for part in seen["command"])
-    assert has_browser is not managed
-    assert any("browser" in e for e in events) is managed
+def test_included_ai_builds_reach_the_tool_servers_through_the_local_relay(monkeypatch, tmp_path):
+    runner, project, seen, events = managed_runner(monkeypatch, tmp_path, tools=True)
+
     runner.run("codex", project, "build it", plan=False)
-    assert sum("browser" in e for e in events) == int(managed)  # said once
+
+    command = " ".join(seen["command"])
+    assert "mcp_servers.aedrova_browser" in command
+    assert "mcp_servers.aedrova_run" in command
+    assert seen["relay"].startswith("http://127.0.0.1:")
+    assert seen["relay"].endswith("/gateway/codex/v1")
+    assert 'base_url="' + seen["relay"] + '"' in command
+    assert "features.enable_request_compression=false" in command
+    assert not any("included AI" in event for event in events)
+    assert runner.relay_url is None  # the relay is closed when the run ends
+
+
+def test_planning_leaves_out_the_run_tools_but_keeps_the_browser(monkeypatch, tmp_path):
+    runner, project, seen, _events = managed_runner(monkeypatch, tmp_path, tools=True)
+
+    runner.run("codex", project, "plan it", plan=True)
+
+    command = " ".join(seen["command"])
+    assert "mcp_servers.aedrova_browser" in command
+    assert "mcp_servers.aedrova_run" not in command
+
+
+def test_included_ai_without_tool_servers_talks_straight_to_the_service(monkeypatch, tmp_path):
+    runner, project, seen, _events = managed_runner(monkeypatch, tmp_path, tools=False)
+
+    runner.run("codex", project, "build it", plan=False)
+
+    assert seen["relay"] is None
+    assert 'base_url="https://x/gateway/codex/v1"' in " ".join(seen["command"])
+
+
+def test_your_own_sign_in_builds_never_use_the_relay(monkeypatch, tmp_path):
+    runner, project, seen, _events = managed_runner(monkeypatch, tmp_path, tools=True)
+    runner.managed = None
+
+    runner.run("codex", project, "build it", plan=False)
+
+    assert seen["relay"] is None
+    assert "mcp_servers.aedrova_run" in " ".join(seen["command"])
