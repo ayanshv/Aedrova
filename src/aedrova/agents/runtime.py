@@ -422,6 +422,16 @@ def instructions(task, context_file, *, plan, approved_plan=""):
     )
 
 
+class Incomplete(RuntimeError):
+    """Codex stopped without finishing and gave no reason we recognise. Often a one-off."""
+
+
+CONTINUE = (
+    "\nA previous attempt in this folder stopped before finishing. Some files may already be "
+    "changed. Read the current state, keep what is correct, and finish the job."
+)
+
+
 def remember_failure(message):
     """Keep the provider's last raw error on this computer only, so an unrecognised failure
     can be diagnosed. It never leaves the machine and is overwritten by the next failure."""
@@ -510,7 +520,7 @@ def codex_failure(message):
             "Codex lost its provider connection after reconnecting. Check your network "
             "and provider availability, then retry. Partial build files are preserved."
         )
-    return RuntimeError(
+    return Incomplete(
         "Codex did not return a completed result. Its failure was not a recognized "
         "login, quota or connection error. Retry after checking the Codex CLI; "
         "partial files are preserved and were not applied or published."
@@ -720,6 +730,10 @@ class LocalRunner:
         try:
             return self._run_codex(project, prompt, plan=plan)
         except RuntimeError as exc:
+            if isinstance(exc, Incomplete) and not self.cancelled.is_set():
+                # Once, never a loop. The folder keeps any edits the first attempt made.
+                self.emit("Codex stopped early. Continuing where it left off…")
+                return self._run_codex(project, prompt + CONTINUE, plan=plan)
             if self.managed and EDGE_BLOCKED in str(exc) and not self.cancelled.is_set():
                 # The same task has gone through on a second try. Once, never a loop.
                 self.emit("The AI service blocked a request. Trying once more…")

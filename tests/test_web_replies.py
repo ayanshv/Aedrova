@@ -204,3 +204,72 @@ def test_builds_think_hard_and_plans_think_steadily(monkeypatch, tmp_path, manag
     command = " ".join(seen["command"])
     assert f'model_reasoning_effort="{effort}"' in command
     assert command.count("model_reasoning_effort") == 1
+
+
+def retrying_runner(monkeypatch, tmp_path, outcomes):
+    from aedrova.agents import runtime
+
+    events, prompts = [], []
+    runner = runtime.LocalRunner(events.append)
+
+    def attempt(self, project, prompt, *, plan):
+        prompts.append(prompt)
+        outcome = outcomes[len(prompts) - 1]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(runtime.LocalRunner, "_run_codex", attempt)
+    return runner, events, prompts
+
+
+def test_a_run_that_stops_early_is_continued_once(monkeypatch, tmp_path):
+    from aedrova.agents import runtime
+
+    runner, events, prompts = retrying_runner(
+        monkeypatch, tmp_path, [runtime.codex_failure("nothing recognised"), "Finished."]
+    )
+    assert runner.codex(tmp_path, "build it", plan=False) == "Finished."
+    assert len(prompts) == 2
+    assert "stopped before finishing" in prompts[1] and prompts[1].startswith("build it")
+    assert any("Continuing" in event for event in events)
+
+
+def test_a_run_that_stops_early_twice_reports_the_failure(monkeypatch, tmp_path):
+    import pytest
+
+    from aedrova.agents import runtime
+
+    failure = runtime.codex_failure("nothing recognised")
+    runner, _events, prompts = retrying_runner(monkeypatch, tmp_path, [failure, failure])
+    with pytest.raises(RuntimeError, match="did not return a completed result"):
+        runner.codex(tmp_path, "build it", plan=False)
+    assert len(prompts) == 2  # once, never a loop
+
+
+@pytest.mark.parametrize("message", ["401 unauthorized", "usage limit reached", "stream timeout"])
+def test_known_failures_are_not_retried(monkeypatch, tmp_path, message):
+    import pytest
+
+    from aedrova.agents import runtime
+
+    runner, _events, prompts = retrying_runner(
+        monkeypatch, tmp_path, [runtime.codex_failure(message), "never reached"]
+    )
+    with pytest.raises(RuntimeError):
+        runner.codex(tmp_path, "build it", plan=False)
+    assert len(prompts) == 1
+
+
+def test_a_cancelled_run_is_not_continued(monkeypatch, tmp_path):
+    import pytest
+
+    from aedrova.agents import runtime
+
+    runner, _events, prompts = retrying_runner(
+        monkeypatch, tmp_path, [runtime.codex_failure("nothing recognised"), "never reached"]
+    )
+    runner.cancelled.set()
+    with pytest.raises(RuntimeError):
+        runner.codex(tmp_path, "build it", plan=False)
+    assert len(prompts) == 1
