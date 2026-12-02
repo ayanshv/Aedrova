@@ -442,7 +442,8 @@ def test_build_plan_then_approval_and_worker_cleanup(qtbot, tmp_path, monkeypatc
     assert dialog.start_button.text() == "Approve plan and build"
     dialog.start_button.click()
     qtbot.waitUntil(lambda: not dialog.pending, timeout=10000)
-    assert plans == [True, False]
+    # The build, then one polish round that looked and changed nothing, so it stopped.
+    assert plans == [True, False, False]
     assert (dialog.project / "feature.py").read_text() == "value = 42\n"
     # A clean Git project is edited in place, on its own branch, and nothing is committed
     # without the person's approval in the default Ask mode.

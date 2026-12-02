@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from aedrova.agents import branch
 from aedrova.agents.checkout import changes, git, prepare
 from aedrova.agents.context import authorize, gather
+from aedrova.agents.craft import POLISH_ROUNDS, fingerprint, polish_prompt
 from aedrova.agents.file_lock import open_private_file
 from aedrova.agents.managed import ManagedClient, ai_access_mode, application_ai_origin
 from aedrova.agents.retrieval import cited_plan, retrieval_record
@@ -202,6 +203,36 @@ class BuildJob(QRunnable):
         self.runner.run_tools = bridge.launch_config()
         return controller, bridge
 
+    def polish(self, prompt, result, untouched):
+        """Look at the first version and fix what is weak, for a few rounds at most.
+
+        A round that changes nothing ends it early; its "nothing to improve" note is not
+        the report, so the last round that did change something stays the report.
+        """
+        from aedrova.agents.routing import CodingAdapter
+
+        before = fingerprint(self.project)
+        if before == untouched:
+            return result  # nothing was built, so there is nothing to look at
+        for number in range(1, POLISH_ROUNDS + 1):
+            self.signals.progress.emit(
+                "First version ready. Polishing it…"
+                if number == 1
+                else f"Polishing it further, round {number}…"
+            )
+            again = CodingAdapter(self.provider, self.runner).execute(
+                self.project,
+                prompt + polish_prompt(self.task, number, POLISH_ROUNDS),
+                plan=False,
+            )
+            if self.runner.cancelled.is_set():
+                raise BuildCancelled()
+            after = fingerprint(self.project)
+            if after == before:
+                break
+            result, before = again, after
+        return result
+
     def permission(self, tool, data):
         request = {"tool": tool, "data": data, "event": threading.Event(), "allow": False}
         self.signals.permission.emit(request)
@@ -363,6 +394,8 @@ class BuildJob(QRunnable):
                         "so plainly and carry on. Never claim you looked at the app if you did "
                         "not."
                     )
+            polishing = bool(run_tools and branch_run and not self.bud and not self.teammate)
+            untouched = fingerprint(self.project) if polishing else None
             result = CodingAdapter(self.provider, self.runner).execute(
                 self.project, prompt, plan=self.plan
             )
@@ -372,6 +405,8 @@ class BuildJob(QRunnable):
                 recheck(self.dot_client, self.context)
             if self.runner.cancelled.is_set():
                 raise BuildCancelled()
+            if polishing:
+                result = self.polish(prompt, result, untouched)
             question = clarification_question(result) if self.plan else None
             if question and credential_rules(json.dumps(question, ensure_ascii=False).encode()):
                 raise ValueError("The agent’s question contained a credential and was hidden.")

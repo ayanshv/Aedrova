@@ -265,3 +265,84 @@ def test_run_tools_are_shut_down_even_when_the_build_fails(qtbot, tmp_path, monk
     qtbot.waitUntil(lambda: not dialog.pending and not dialog.background_transition, timeout=10000)
     assert calls == ["shutdown", "stop"]
     assert not dialog.successful_build
+
+
+def fake_tools(monkeypatch):
+    class Controller:
+        shots = []
+
+        def shutdown(self):
+            pass
+
+    class Bridge:
+        def stop(self):
+            pass
+
+    def start_tools(self):
+        self.runner.run_tools = {"command": "x", "args": [], "env": {}}
+        return Controller(), Bridge()
+
+    monkeypatch.setattr("aedrova.desktop.builds.BuildJob.start_run_tools", start_tools)
+
+
+def scripted_builder(monkeypatch, edits_per_round):
+    """A fake agent: round 0 is the first build, then one entry per polish round."""
+    prompts = []
+
+    def run(self, provider, project, prompt, *, plan):
+        if plan:
+            return "Add hello.py. Sources: none needed"
+        number = len(prompts)
+        prompts.append(prompt)
+        if number < len(edits_per_round) and edits_per_round[number]:
+            (project / "hello.py").write_text(f"version = {number}\n")
+        return f"Report {number}"
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    return prompts
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_a_first_version_is_polished_until_a_round_changes_nothing(qtbot, tmp_path, monkeypatch):
+    window, _root = configured(qtbot, tmp_path, monkeypatch)
+    fake_tools(monkeypatch)
+    prompts = scripted_builder(monkeypatch, [True, True, False])
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    assert len(prompts) == 3  # first build, a polish round that fixed things, one that did not
+    assert "Polish round" not in prompts[0]
+    assert "Polish round 1 of 2" in prompts[1] and "Polish round 2 of 2" in prompts[2]
+    assert "Add hello" in prompts[1]
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_polishing_never_runs_more_than_the_fixed_number_of_rounds(qtbot, tmp_path, monkeypatch):
+    from aedrova.agents import craft
+
+    window, _root = configured(qtbot, tmp_path, monkeypatch)
+    fake_tools(monkeypatch)
+    prompts = scripted_builder(monkeypatch, [True] * 10)
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    assert len(prompts) == 1 + craft.POLISH_ROUNDS
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_nothing_is_polished_when_the_app_cannot_be_run(qtbot, tmp_path, monkeypatch):
+    window, _root = configured(qtbot, tmp_path, monkeypatch)
+    monkeypatch.setattr("aedrova.desktop.builds.BuildJob.start_run_tools", lambda self: None)
+    prompts = scripted_builder(monkeypatch, [True])
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    assert len(prompts) == 1
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_a_first_build_that_changed_nothing_is_not_polished(qtbot, tmp_path, monkeypatch):
+    window, _root = configured(qtbot, tmp_path, monkeypatch)
+    fake_tools(monkeypatch)
+    prompts = scripted_builder(monkeypatch, [False])
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: bool(prompts), timeout=10000)
+    qtbot.wait(500)
+    assert len(prompts) == 1

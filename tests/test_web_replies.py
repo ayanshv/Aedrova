@@ -181,3 +181,26 @@ def test_your_own_sign_in_builds_never_use_the_relay(monkeypatch, tmp_path):
 
     assert seen["relay"] is None
     assert "mcp_servers.aedrova_run" in " ".join(seen["command"])
+
+
+def test_codex_may_run_in_a_folder_that_is_not_a_git_repository(monkeypatch, tmp_path):
+    runner, project, seen, _events = managed_runner(monkeypatch, tmp_path, tools=False)
+    runner.managed = None
+
+    runner.run("codex", project, "answer it", plan=True)
+
+    assert "--skip-git-repo-check" in seen["command"]
+
+
+@pytest.mark.parametrize("managed", [False, True])
+@pytest.mark.parametrize("plan,effort", [(True, "medium"), (False, "high")])
+def test_builds_think_hard_and_plans_think_steadily(monkeypatch, tmp_path, managed, plan, effort):
+    runner, project, seen, _events = managed_runner(monkeypatch, tmp_path, tools=False)
+    if not managed:
+        runner.managed = None
+
+    runner.run("codex", project, "do it", plan=plan)
+
+    command = " ".join(seen["command"])
+    assert f'model_reasoning_effort="{effort}"' in command
+    assert command.count("model_reasoning_effort") == 1

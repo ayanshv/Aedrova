@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from aedrova.agents import windows_sandbox
+from aedrova.agents import craft, windows_sandbox
 from aedrova.agents.flatten_proxy import FlattenProxy
 
 # Keeps console windows from flashing up over the desktop app. Zero outside Windows.
@@ -416,9 +416,21 @@ def instructions(task, context_file, *, plan, approved_plan=""):
             + approved_plan
             + "\n"
         )
+        + (craft.PLAN_BRIEF if plan else craft.BUILD_BRIEF)
         + "\nUser request:\n"
         + task
     )
+
+
+def remember_failure(message):
+    """Keep the provider's last raw error on this computer only, so an unrecognised failure
+    can be diagnosed. It never leaves the machine and is overwritten by the next failure."""
+    try:
+        folder = Path.home() / ".aedrova"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        (folder / "last-agent-failure.txt").write_text(str(message)[-8000:], encoding="utf-8")
+    except OSError:
+        pass
 
 
 def codex_failure(message):
@@ -759,6 +771,10 @@ class LocalRunner:
         command = [
             str(Path(executable("codex")).resolve()),
             "exec",
+            # Codex refuses a folder outside Git unless told otherwise, and ignoring the
+            # person's config also ignores any folder they have marked as trusted. The sandbox
+            # settings below are what protect the folder, not this check.
+            "--skip-git-repo-check",
             "--ignore-user-config",
             "--ignore-rules",
             "--ephemeral",
@@ -788,6 +804,10 @@ class LocalRunner:
             command[2:2] = ["-c", "features." + feature + "=false"]
         search = "live" if self.web_search else "disabled"
         command[2:2] = ["-c", f'web_search="{search}"']
+        # Planning reads and reasons; a build is where the work is, so it thinks hardest.
+        effort = "medium" if plan else "high"
+        if not self.managed:
+            command[2:2] = ["-c", f'model_reasoning_effort="{effort}"']
         if windows:
             command[2:2] = windows_sandbox.SANDBOX_ARGUMENTS
         # The included AI service takes only plain tools, so its tool servers are reached
@@ -804,7 +824,7 @@ class LocalRunner:
                 "model_provider": "aedrova_managed",
                 "model": access.model,
                 # Left unset, the included model did no reasoning and often skipped its tools.
-                "model_reasoning_effort": "medium",
+                "model_reasoning_effort": effort,
                 "model_providers.aedrova_managed.name": "Aedrova included AI",
                 "model_providers.aedrova_managed.base_url": self.relay_url or access.base_url,
                 "model_providers.aedrova_managed.env_key": "AEDROVA_BUILD_TOKEN",
@@ -968,6 +988,7 @@ class LocalRunner:
                 )
                 + "Partial work is retained for review."
             )
+        remember_failure(message)
         return codex_failure(message)
 
     async def claude(self, project, prompt, *, plan):
