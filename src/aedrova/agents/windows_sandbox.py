@@ -49,17 +49,20 @@ SETUP_FAILED = (
 )
 
 
-def shell_environment(project):
+def shell_environment(project, run_dir=None):
     """Variables for the agent's commands, with a scratch folder beside the project copy."""
     host = {key.upper(): value for key, value in os.environ.items()}
     result = {key: host[key] for key in SHELL_VARIABLES if key in host}
-    scratch = scratch_folder(project)
+    scratch = scratch_folder(project, run_dir)
     scratch.mkdir(parents=True, exist_ok=True)
     result["TEMP"] = result["TMP"] = str(scratch)
     return result
 
 
-def scratch_folder(project):
+def scratch_folder(project, run_dir=None):
+    """Beside an isolated copy, or inside the run folder when the real project is edited."""
+    if run_dir is not None:
+        return Path(run_dir).resolve() / "scratch"
     root = Path(project).resolve()
     return root.parent / (root.name + "-tmp")
 

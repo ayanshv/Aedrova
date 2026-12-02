@@ -78,6 +78,21 @@ def test_legacy_planning_consent_does_not_authorize_coding(qtbot, tmp_path):
     assert not window.composer.editor.toPlainText()  # the prompt posted as chat
 
 
+def one_question(title="Which greeting should it use?"):
+    return "AEDROVA_CLARIFICATION\n" + json.dumps(
+        {
+            "title": title,
+            "fields": [
+                {
+                    "label": "Greeting",
+                    "type": "single",
+                    "options": ["Welcome aboard (Recommended)", "Hello there"],
+                }
+            ],
+        }
+    )
+
+
 def test_agent_question_pauses_build_until_answered(qtbot, tmp_path, monkeypatch):
     window, _, root = configured(qtbot, tmp_path, monkeypatch)
     runs = []
@@ -85,19 +100,11 @@ def test_agent_question_pauses_build_until_answered(qtbot, tmp_path, monkeypatch
     def run(self, provider, project, prompt, *, plan):
         runs.append(plan)
         if len(runs) == 1:
-            return "AEDROVA_CLARIFICATION\n" + json.dumps(
-                {
-                    "title": "What should the greeting say?",
-                    "fields": [
-                        {"label": "Greeting", "type": "text"},
-                        {"label": "Audience", "type": "single", "options": ["Team", "Visitors"]},
-                        {"label": "Include", "type": "multiple", "options": ["Name", "Date"]},
-                    ],
-                }
-            )
+            return one_question()
         assert "Welcome aboard" in prompt
-        assert '"answer": "Team"' in prompt and '"answer": ["Name"]' in prompt
         if plan:
+            assert "at most one question" in prompt
+            assert "already answered a question" in prompt  # it must not ask a second time
             return "Add the greeting to hello.py. [message:requirement]"
         (project / "hello.py").write_text("print('Welcome aboard')\n")
         return "Built the greeting."
@@ -115,17 +122,86 @@ def test_agent_question_pauses_build_until_answered(qtbot, tmp_path, monkeypatch
     assert window.execution_queue.active[1] is dialog
     assert runs == [True]
 
-    greeting, _ = card.inputs[0][1], None
-    audience, choices = card.inputs[1][2], card.inputs[2][2]
-    greeting.setText("Welcome aboard")
-    audience[0].click()
-    card.send_button.click()
-    assert dialog.clarification and runs == [True]  # a required answer is still missing
-    choices[0].click()
-    card.send_button.click()
+    card.inputs[0][2][0].click()  # one tap on the recommended option answers it
     qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
-    assert runs == [True, True, False]
+    assert runs == [True, True, False]  # no plan approval step in between
     assert not (root / "hello.py").exists()
+
+
+def test_extra_fields_in_a_question_are_dropped():
+    from aedrova.agents.runtime import clarification_question
+
+    question = clarification_question(
+        "AEDROVA_CLARIFICATION\n"
+        + json.dumps(
+            {
+                "title": "Which?",
+                "fields": [
+                    {"label": "First", "type": "text"},
+                    {"label": "Second", "type": "text"},
+                ],
+            }
+        )
+    )
+    assert [field["label"] for field in question["fields"]] == ["First"]
+
+
+def test_a_second_question_becomes_a_plan_instead(qtbot, tmp_path, monkeypatch):
+    window, _, root = configured(qtbot, tmp_path, monkeypatch)
+    prompts = []
+
+    def run(self, provider, project, prompt, *, plan):
+        prompts.append(prompt)
+        if len(prompts) <= 2:
+            return one_question()  # asks, is answered, then asks again anyway
+        if plan:
+            return "Add the greeting. [message:requirement]"
+        (project / "hello.py").write_text("print('hi')\n")
+        return "Built."
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Build the requested greeting")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: bool(dialog.clarification), timeout=10000)
+    dialog.prompt_card.inputs[0][2][0].click()
+    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    assert any("You have already asked the person" in prompt for prompt in prompts)
+    assert not dialog.clarification
+
+
+def test_asking_again_after_the_reminder_stops_with_a_plain_message(qtbot, tmp_path, monkeypatch):
+    window, _, root = configured(qtbot, tmp_path, monkeypatch)
+
+    def run(self, provider, project, prompt, *, plan):
+        return one_question()
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Build the requested greeting")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: bool(dialog.clarification), timeout=10000)
+    dialog.prompt_card.inputs[0][2][0].click()
+    qtbot.waitUntil(lambda: not dialog.pending and not dialog.clarification, timeout=10000)
+    assert not dialog.successful_build
+    assert "kept asking" in dialog.response.toPlainText()
+
+
+def test_typed_answer_and_text_questions_still_need_send(qtbot):
+    from aedrova.desktop.agent_components import PromptCard
+
+    card = PromptCard(
+        {
+            "title": "What should it say?",
+            "fields": [{"label": "Text", "type": "text", "required": True}],
+        }
+    )
+    qtbot.addWidget(card)
+    sent = []
+    card.submitted.connect(sent.append)
+    card.send_button.click()
+    assert not sent and "Choose or type" in card.note.text()
+    card.inputs[0][1].setText("Hello")
+    card.send_button.click()
+    assert sent == [[{"label": "Text", "answer": "Hello"}]]
 
 
 def test_new_messages_do_not_interrupt_existing_background_plan(qtbot, tmp_path, monkeypatch):
@@ -155,6 +231,7 @@ def test_new_messages_do_not_interrupt_existing_background_plan(qtbot, tmp_path,
             "unrelated new conversation"
             not in (project.parent / "workspace-context.jsonl").read_text()
         )
+        (project / "hello.py").write_text("hello = True\n")
         return "Completed"
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -397,3 +474,47 @@ def test_a_plan_that_still_cites_nothing_goes_ahead_and_says_so(qtbot, tmp_path,
     dialog = window.build_dialog
     qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
     assert len(plans) == 2
+
+
+def test_one_tap_answers_a_single_choice_question(qtbot):
+    from aedrova.desktop.agent_components import PromptCard
+
+    card = PromptCard(
+        {
+            "title": "Which database?",
+            "fields": [
+                {
+                    "label": "Database",
+                    "type": "single",
+                    "required": True,
+                    "options": ["SQLite (Recommended)", "Postgres"],
+                }
+            ],
+        }
+    )
+    qtbot.addWidget(card)
+    sent = []
+    card.submitted.connect(sent.append)
+    card.inputs[0][2][1].click()
+    assert sent == [[{"label": "Database", "answer": "Postgres"}]]
+    card.inputs[0][2][0].click()  # a second tap after answering does nothing
+    assert len(sent) == 1
+
+
+def test_a_multi_part_question_still_needs_send(qtbot):
+    from aedrova.desktop.agent_components import PromptCard
+
+    card = PromptCard(
+        {
+            "title": "Details?",
+            "fields": [
+                {"label": "Pick", "type": "single", "required": True, "options": ["A", "B"]},
+                {"label": "Name", "type": "text", "required": True},
+            ],
+        }
+    )
+    qtbot.addWidget(card)
+    sent = []
+    card.submitted.connect(sent.append)
+    card.inputs[0][2][0].click()
+    assert not sent

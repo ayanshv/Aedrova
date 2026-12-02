@@ -30,8 +30,8 @@ class Handler(socketserver.StreamRequestHandler):
             if not hmac.compare_digest(token, bridge.token):
                 raise PermissionError("Not authorized.")
             action, args = request.get("action"), request.get("args") or {}
-            if action not in ACTIONS or not isinstance(args, dict):
-                raise ValueError("That browser action is not available.")
+            if action not in bridge.actions or not isinstance(args, dict):
+                raise ValueError("That action is not available.")
             result = bridge.controller.submit(action, args).result(timeout=TIMEOUT)
             reply = {"ok": True, "result": result}
         except Exception as error:  # the agent gets a plain sentence, never a traceback
@@ -45,6 +45,11 @@ class Server(socketserver.ThreadingTCPServer):
 
 
 class BrowserBridge:
+    actions = ACTIONS
+    prefix = "BROWSER"  # names the environment variables the tool server reads
+    module = "aedrova.browser.mcp_server"
+    flag = "--browser-mcp"
+
     def __init__(self, controller):
         self.controller = controller
         self.token = secrets.token_urlsafe(24)
@@ -71,14 +76,14 @@ class BrowserBridge:
         """What the agent runtime needs to start the tool server and reach this bridge."""
         self.start()
         if getattr(sys, "frozen", False):
-            command, args = sys.executable, ["--browser-mcp"]
+            command, args = sys.executable, [self.flag]
         else:
-            command, args = sys.executable, ["-m", "aedrova.browser.mcp_server"]
+            command, args = sys.executable, ["-m", self.module]
         return {
             "command": command,
             "args": args,
             "env": {
-                "AEDROVA_BROWSER_PORT": str(self.port),
-                "AEDROVA_BROWSER_TOKEN": self.token,
+                f"AEDROVA_{self.prefix}_PORT": str(self.port),
+                f"AEDROVA_{self.prefix}_TOKEN": self.token,
             },
         }

@@ -8,8 +8,19 @@ import json
 import math
 import re
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPalette, QPen
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QPointF,
+    QRectF,
+    QRunnable,
+    Qt,
+    QThreadPool,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
+from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -347,6 +358,13 @@ class StepChecklist(QWidget):
         if step["state"] != "failed":
             step["state"] = "running"
 
+    def name_step(self, key, label):
+        """Say what this step really is when the project is edited in place."""
+        step = self.find(key)
+        if step is not None:
+            step["label"] = label
+        self.start(key, label)
+
     @staticmethod
     def close_commands(step):
         for command in step["commands"]:
@@ -359,7 +377,13 @@ class StepChecklist(QWidget):
         lowered = text.casefold().strip()
         if not self.flow:
             building = lowered.startswith(
-                ("preparing an independent", "plan ready", "files changed", "working")
+                (
+                    "preparing an independent",
+                    "opening your project",
+                    "plan ready",
+                    "files changed",
+                    "working",
+                )
             )
             self.seed("build" if building else "chat")
         if lowered.startswith("running:"):
@@ -389,6 +413,14 @@ class StepChecklist(QWidget):
             self.finish(ok=lowered.startswith("build ready"))
         elif lowered.startswith(("preparing an independent",)):
             self.start("copy")
+        elif lowered.startswith("opening your project folder"):
+            self.name_step("copy", "Opening your project")
+        elif lowered.startswith("running the app"):
+            self.start("run", "Running the app")
+        elif lowered.startswith("screenshot saved"):
+            self.name_step("run", "Checking it in a real window")
+        elif lowered.startswith("working on branch "):
+            self.name_step("build", "Making changes on " + text.split("branch ", 1)[1].strip())
         elif lowered.startswith(
             ("checking workspace access", "checking your workspace’s included ai")
         ):
@@ -642,6 +674,8 @@ class Card(QFrame):
 
 def describe(tool, data):
     """Plain-language title and detail for an action awaiting approval."""
+    if tool == "RunApp":
+        return "Run your app on this computer", str(data.get("command", ""))[:600]
     if tool == "Bash":
         return "Run a command in your build copy", str(data.get("command", ""))[:600]
     paths = data.get("paths") or [data.get("file_path", "")]
@@ -759,6 +793,8 @@ class PromptCard(Card):
                     chip.setAccessibleName(option)
                     if kind == "single":
                         chip.clicked.connect(lambda _c, c=chip, group=chips: self.choose(c, group))
+                        if len(question["fields"]) == 1 and field["required"]:
+                            chip.clicked.connect(lambda _c: self.send())  # one tap answers it
                     chips.append(chip)
                     wrap.addWidget(chip)
                 wrap.addStretch()
@@ -1080,6 +1116,272 @@ class DeliveryCard(QFrame):
 
         if self.url.startswith("https://"):
             QDesktopServices.openUrl(QUrl(self.url))
+
+
+class ShotsStrip(QFrame):
+    """Pictures the agent took of the running app. Click one to open it full size."""
+
+    THUMB = 168
+
+    def __init__(self, paths):
+        super().__init__()
+        self.paths = [str(p) for p in paths][:8]
+        self.setObjectName("AgentShots")
+        self.setAccessibleName("Screenshots of the running app")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 4, 0, 4)
+        row.setSpacing(8)
+        for index, path in enumerate(self.paths, 1):
+            thumb = QToolButton()
+            thumb.setAutoRaise(True)
+            thumb.setCursor(Qt.CursorShape.PointingHandCursor)
+            thumb.setToolTip("Open this screenshot")
+            thumb.setAccessibleName(f"Screenshot {index} of {len(self.paths)}. Open full size.")
+            pixmap = QPixmap(path)
+            if pixmap.isNull():
+                thumb.setText("Screenshot")
+            else:
+                scaled = pixmap.scaledToWidth(
+                    self.THUMB, Qt.TransformationMode.SmoothTransformation
+                )
+                thumb.setIcon(QIcon(scaled))
+                thumb.setIconSize(scaled.size())
+            thumb.clicked.connect(lambda _c=False, target=path: self.open(target))
+            row.addWidget(thumb)
+        row.addStretch()
+
+    def open(self, path):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def showEvent(self, event):  # noqa: N802
+        first = not getattr(self, "shown_once", False)
+        self.shown_once = True
+        super().showEvent(event)
+        if first:
+            motion.fade_in(self) if reduced_motion() else motion.rise_in(self)
+
+
+class GitAction(QRunnable):
+    """One approved git step, run off the interface thread."""
+
+    class Signals(QObject):
+        done = Signal(str, object)
+        failed = Signal(str, str)
+
+    def __init__(self, run, action, message):
+        super().__init__()
+        self.git_run, self.action, self.message = run, action, message
+        self.signals = GitAction.Signals()
+
+    def run(self):
+        from aedrova.agents import branch
+
+        try:
+            result = branch.act(self.git_run, self.action, self.message)
+        except ValueError as exc:
+            self.signals.failed.emit(self.action, str(exc))
+        except Exception:
+            self.signals.failed.emit(self.action, "Git could not finish that step.")
+        else:
+            self.signals.done.emit(self.action, result)
+
+
+class BranchCard(QFrame):
+    """What the agent left on its branch, and the next steps the person can approve.
+
+    Aedrova already did whatever the agent allowance permits. Every step shown here is
+    something still waiting for a click. Undo deletes only the agent's branch.
+    """
+
+    def __init__(self, outcome):
+        super().__init__()
+        self.git_run = outcome["branch_run"]
+        self.message = outcome.get("commit_message", "Aedrova changes")
+        self.committed = bool(outcome.get("commit"))
+        self.pushed = bool(outcome.get("pushed"))
+        self.url = outcome.get("pull_request_url") or ""
+        self.wants = set(outcome.get("needs_approval", ()))
+        self.stats = outcome.get("summary", (0, 0, 0))
+        self.mode = "ready"
+        self.problem = "; ".join(outcome.get("problems", ()))
+        self.undone = False
+        self.setObjectName("AgentCardPanel")
+        self.setAccessibleName("Agent branch")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(14, 12, 14, 12)
+        column.setSpacing(9)
+        self.headline = QLabel("")
+        self.headline.setStyleSheet("font-weight: 600;")
+        self.headline.setWordWrap(True)
+        self.headline.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        column.addWidget(self.headline)
+        self.detail = QLabel("")
+        self.detail.setWordWrap(True)
+        self.detail.setTextFormat(Qt.TextFormat.PlainText)
+        self.detail.setProperty("role", "muted")
+        self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        column.addWidget(self.detail)
+        self.buttons = QHBoxLayout()
+        self.buttons.setSpacing(8)
+        self.commit_button = Card.action("Commit", primary=True)
+        self.push_button = Card.action("Push branch")
+        self.pr_button = Card.action("Push and open pull request", primary=True)
+        self.link_button = Card.action("Open on GitHub", primary=True)
+        self.undo_button = Card.action("Undo")
+        self.confirm_button = Card.action("Delete branch", primary=True)
+        self.keep_button = Card.action("Keep it")
+        self.controls = {
+            "commit": self.commit_button,
+            "push": self.push_button,
+            "pull_request": self.pr_button,
+            "link": self.link_button,
+            "undo": self.undo_button,
+            "confirm": self.confirm_button,
+            "keep": self.keep_button,
+        }
+        for control in self.controls.values():
+            self.buttons.addWidget(control)
+        self.buttons.addStretch()
+        column.addLayout(self.buttons)
+        self.commit_button.clicked.connect(lambda: self.run_action("commit"))
+        self.push_button.clicked.connect(lambda: self.run_action("push"))
+        self.pr_button.clicked.connect(lambda: self.run_action("pull_request"))
+        self.link_button.clicked.connect(self.open_link)
+        self.undo_button.clicked.connect(self.ask_undo)
+        self.confirm_button.clicked.connect(self.undo)
+        self.keep_button.clicked.connect(self.refresh)
+        self.refresh()
+
+    # -- state ---------------------------------------------------------------
+    def counts(self):
+        files, added, removed = self.stats
+        base = f"based on {self.git_run.base_branch}"
+        return f"{changed_line(files, added, removed)} · {base}" if files else base
+
+    def show_buttons(self, *names):
+        for name, control in self.controls.items():
+            control.setVisible(name in names)
+
+    def available(self):
+        """The buttons that make sense now, in the order a person would take the steps."""
+        if self.undone:
+            return []
+        names = []
+        if not self.committed:
+            names.append("commit")
+        elif not self.pushed:
+            names.append("push")
+            names.append("pull_request")
+        elif not self.url and "pull_request" in self.wants:
+            names.append("pull_request")
+        if self.url:
+            names.append("link")
+        if not self.pushed:
+            names.append("undo")
+        return names
+
+    def refresh(self):
+        self.mode = "ready"
+        branch = self.git_run.branch
+        if self.undone:
+            self.headline.setText(f"Deleted {branch}")
+            self.detail.setText(f"You are back on {self.git_run.base_branch}.")
+        elif self.url:
+            self.headline.setText("Pull request opened")
+            self.detail.setText(f"{self.url}\n{branch}")
+        elif self.pushed:
+            self.headline.setText(f"Pushed {branch}")
+            self.detail.setText(self.counts())
+        elif self.committed:
+            self.headline.setText(f"Committed on {branch}")
+            self.detail.setText(self.counts())
+        else:
+            self.headline.setText(f"Changes are on {branch}")
+            self.detail.setText(self.counts() + "\nNothing is committed yet.")
+        if self.problem:
+            self.detail.setText(self.detail.text() + "\n" + self.problem)
+        self.headline.setAccessibleName(self.headline.text())
+        self.show_buttons(*self.available())
+
+    def busy(self, text):
+        self.mode = "busy"
+        self.headline.setText(text)
+        self.problem = ""
+        self.show_buttons()
+
+    # -- actions ---------------------------------------------------------------
+    def run_action(self, action):
+        if self.mode != "ready":
+            return
+        self.busy(
+            {
+                "commit": "Committing…",
+                "push": "Pushing…",
+                "pull_request": "Pushing and opening the pull request…",
+            }[action]
+        )
+        job = GitAction(self.git_run, action, self.message)
+        job.signals.done.connect(self.finished)
+        job.signals.failed.connect(self.failed)
+        self.job = job  # the signals live as long as the card
+        QThreadPool.globalInstance().start(job)
+
+    def finished(self, action, result):
+        if action == "commit":
+            self.committed = True
+        if result.get("pushed"):
+            self.pushed = True
+        if result.get("pull_request_url"):
+            self.url = result["pull_request_url"]
+        from aedrova.agents import branch
+
+        try:
+            self.stats = branch.summary(self.git_run)
+        except ValueError:
+            pass
+        self.refresh()
+
+    def failed(self, action, reason):
+        self.problem = reason
+        self.refresh()
+
+    def ask_undo(self):
+        self.mode = "confirm"
+        self.headline.setText(f"Delete {self.git_run.branch}?")
+        self.detail.setText(
+            f"This removes the agent's changes. Your files on {self.git_run.base_branch} stay "
+            "as they were."
+        )
+        self.show_buttons("confirm", "keep")
+
+    def undo(self):
+        from aedrova.agents import branch
+
+        try:
+            branch.undo(self.git_run)
+        except ValueError as exc:
+            self.problem = str(exc)
+            self.refresh()
+            return
+        self.undone = True
+        self.refresh()
+
+    def open_link(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        if self.url.startswith("https://"):
+            QDesktopServices.openUrl(QUrl(self.url))
+
+    def showEvent(self, event):  # noqa: N802
+        first = not getattr(self, "shown_once", False)
+        self.shown_once = True
+        super().showEvent(event)
+        if first:
+            motion.fade_in(self) if reduced_motion() else motion.rise_in(self)
 
 
 def wrapped(text, width):

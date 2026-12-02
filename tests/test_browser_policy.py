@@ -143,3 +143,40 @@ def test_codex_is_told_how_to_start_the_browser_tools_without_extra_prompts():
     assert 'args=["-m", "aedrova.browser.mcp_server"]' in joined
     assert 'env={AEDROVA_BROWSER_PORT="5555",AEDROVA_BROWSER_TOKEN="tok"}' in joined
     assert 'default_tools_approval_mode="approve"' in joined and pairs
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:3000/a",
+        "http://127.0.0.1:3000",
+        "http://[::1]:3000/",
+        "https://localhost:3000",
+    ],
+)
+def test_only_the_running_apps_own_ports_open_on_this_computer(url):
+    assert check_url(url, local_ports={3000}, resolver=public)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:3001",
+        "http://localhost",
+        "http://127.0.0.1:22",
+        "http://10.0.0.5:3000",
+        "http://192.168.1.1:3000",
+        "http://printer.local:3000",
+        "http://169.254.169.254:3000",
+        "http://0x7f.1:3000",
+        "http://2130706433:3000",
+    ],
+)
+def test_other_ports_and_other_local_addresses_stay_blocked(url):
+    with pytest.raises(Refusal):
+        check_url(url, local_ports={3000}, resolver=public)
+
+
+def test_no_registered_ports_means_localhost_is_blocked_as_before():
+    with pytest.raises(Refusal):
+        check_url("http://localhost:3000", local_ports=(), resolver=public)

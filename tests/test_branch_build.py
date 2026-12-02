@@ -1,0 +1,267 @@
+"""A mention builds in the real folder on an agent branch, and falls back to a copy when unsafe."""
+
+import subprocess
+
+import pytest
+from test_connected import setup
+
+from aedrova.agents.checkout import prepare as real_prepare
+from aedrova.agents.runtime import LocalRunner
+from aedrova.desktop.agent_permissions import key
+from aedrova.desktop.builds import start_background_build
+from aedrova.desktop.projects import save_binding
+
+
+def sh(folder, *args):
+    return subprocess.run(
+        ["git", "-C", str(folder), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def configured(qtbot, tmp_path, monkeypatch, *, mode="full", repo=True, dirty=False):
+    window, service = setup(qtbot, tmp_path)
+    root = tmp_path / "work" / "project"
+    root.mkdir(parents=True)
+    (root / "a.txt").write_text("one\n")
+    if repo:
+        sh(root, "init", "-q", "-b", "main")
+        sh(root, "config", "user.name", "Test")
+        sh(root, "config", "user.email", "t@example.com")
+        sh(root, "add", ".")
+        sh(root, "commit", "-qm", "first")
+    if dirty:
+        (root / "a.txt").write_text("edited by the person\n")
+    service.context_page = lambda channel, after: (
+        []
+        if after
+        else [
+            {
+                "id": "requirement",
+                "channel_id": channel,
+                "sequence": 1,
+                "body": "Build hello.py",
+                "parent_id": None,
+            }
+        ]
+    )
+    service.attachments_for = lambda _: []
+    save_binding(window, {"folder": str(root), "provider": "codex", "background_build": True})
+    window.settings.setValue(key(window, window.workspace_id), mode)
+    monkeypatch.setattr(
+        "aedrova.desktop.builds.prepare",
+        lambda source, _: real_prepare(source, tmp_path / "copies"),
+    )
+    return window, root
+
+
+def fake_agent(monkeypatch, seen=None):
+    def run(self, provider, project, prompt, *, plan):
+        if seen is not None:
+            seen.append((plan, project, self.run_dir))
+        if plan:
+            return "Add hello.py. Sources: none needed"
+        (project / "hello.py").write_text("hello = True\n")
+        return "Implemented hello.py"
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_build_edits_real_folder_on_agent_branch(qtbot, tmp_path, monkeypatch):
+    window, root = configured(qtbot, tmp_path, monkeypatch)
+    seen = []
+    fake_agent(monkeypatch, seen)
+    assert start_background_build(window, "Add hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    assert dialog.project == root.resolve()
+    assert (root / "hello.py").exists()
+    assert sh(root, "rev-parse", "--abbrev-ref", "HEAD") == "aedrova/add-hello"
+    assert "hello.py" in sh(root, "show", "--stat", "--format=", "HEAD")
+    assert sh(root, "rev-parse", "main") != sh(root, "rev-parse", "HEAD")
+    assert sh(root, "status", "--porcelain") == ""
+    assert not (root.parent / "workspace-context.jsonl").exists()
+    building = [s for s in seen if not s[0]][0]
+    assert building[2] is not None and building[2] != root.parent
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_planning_never_creates_a_branch(qtbot, tmp_path, monkeypatch):
+    window, root = configured(qtbot, tmp_path, monkeypatch)
+    branches_during_plan = []
+
+    def run(self, provider, project, prompt, *, plan):
+        if plan:
+            branches_during_plan.append(sh(root, "rev-parse", "--abbrev-ref", "HEAD"))
+            return "Add hello.py. Sources: none needed"
+        (project / "hello.py").write_text("x = 1\n")
+        return "Implemented hello.py"
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    assert branches_during_plan == ["main"]
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_dirty_folder_falls_back_to_a_copy_and_leaves_the_persons_edits_alone(
+    qtbot, tmp_path, monkeypatch
+):
+    window, root = configured(qtbot, tmp_path, monkeypatch, dirty=True)
+    fake_agent(monkeypatch)
+    assert start_background_build(window, "Add hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    assert dialog.project != root.resolve()
+    assert not (root / "hello.py").exists()
+    assert (root / "a.txt").read_text() == "edited by the person\n"
+    assert sh(root, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_folder_that_is_not_a_repository_still_builds_in_a_copy(qtbot, tmp_path, monkeypatch):
+    window, root = configured(qtbot, tmp_path, monkeypatch, repo=False)
+    fake_agent(monkeypatch)
+    assert start_background_build(window, "Add hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    assert dialog.project != root.resolve()
+    assert not (root / "hello.py").exists()
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+@pytest.mark.parametrize(("mode", "committed"), [("full", True), ("auto", True), ("ask", False)])
+def test_commit_follows_the_agent_allowance(qtbot, tmp_path, monkeypatch, mode, committed):
+    window, root = configured(qtbot, tmp_path, monkeypatch, mode=mode)
+    fake_agent(monkeypatch)
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    assert sh(root, "rev-parse", "--abbrev-ref", "HEAD") == "aedrova/add-hello"
+    status = sh(root, "status", "--porcelain")
+    assert (status == "") is committed
+    if not committed:
+        assert "hello.py" in status
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_branch_reply_says_where_the_work_is_and_offers_no_apply_card(qtbot, tmp_path, monkeypatch):
+    from aedrova.desktop.agent_components import DeliveryCard
+
+    window, root = configured(qtbot, tmp_path, monkeypatch, mode="auto")
+    fake_agent(monkeypatch)
+    replies = []
+    original = type(window).finish_agent_response
+
+    def record(self, workspace, text, **kwargs):
+        replies.append((text, kwargs))
+        return original(self, workspace, text, **kwargs)
+
+    monkeypatch.setattr(type(window), "finish_agent_response", record)
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    qtbot.waitUntil(lambda: bool(replies), timeout=5000)
+    text, kwargs = replies[-1]
+    assert "Committed on `aedrova/add-hello`" in text
+    assert "switch back to `main`" in text
+    assert kwargs.get("open_changes") is None
+    assert not window.agent_feed.findChildren(DeliveryCard)
+    from aedrova.desktop.agent_components import BranchCard
+
+    cards = window.agent_feed.findChildren(BranchCard)
+    assert len(cards) == 1 and cards[0].headline.text() == "Committed on aedrova/add-hello"
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_no_branch_card_when_nothing_changed(qtbot, tmp_path, monkeypatch):
+    from aedrova.desktop.agent_components import BranchCard
+
+    window, root = configured(qtbot, tmp_path, monkeypatch, mode="auto")
+
+    def run(self, provider, project, prompt, *, plan):
+        return "Add nothing. Sources: none needed" if plan else "Nothing to do."
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Do nothing")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: not dialog.pending and not dialog.background_transition, timeout=10000)
+    assert not window.agent_feed.findChildren(BranchCard)
+    assert sh(root, "status", "--porcelain") == ""
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_run_tools_are_offered_to_the_build_and_always_shut_down(qtbot, tmp_path, monkeypatch):
+    from aedrova.desktop.agent_components import ShotsStrip
+
+    window, root = configured(qtbot, tmp_path, monkeypatch)
+    shot = tmp_path / "app-1.png"
+    from PySide6.QtGui import QImage
+
+    image = QImage(400, 300, QImage.Format.Format_RGB32)
+    image.fill(0xFF2E9E6B)
+    image.save(str(shot))
+    calls = []
+    configs = []
+
+    class Controller:
+        shots = [str(shot)]
+
+        def shutdown(self):
+            calls.append("shutdown")
+
+    class Bridge:
+        def stop(self):
+            calls.append("stop")
+
+    def start_tools(self):
+        self.runner.run_tools = {"command": "x", "args": [], "env": {}}
+        return Controller(), Bridge()
+
+    monkeypatch.setattr("aedrova.desktop.builds.BuildJob.start_run_tools", start_tools)
+
+    def run(self, provider, project, prompt, *, plan):
+        if not plan:
+            configs.append((self.run_tools, prompt))
+            (project / "hello.py").write_text("x = 1\n")
+        return "Add hello.py. Sources: none needed" if plan else "Built hello.py."
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Add hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    assert configs and configs[0][0] is not None
+    assert "app_start" in configs[0][1] and "Never claim you looked" in configs[0][1]
+    assert calls == ["shutdown", "stop"]  # the app never outlives the run
+    qtbot.waitUntil(lambda: bool(window.agent_feed.findChildren(ShotsStrip)), timeout=5000)
+    assert window.agent_feed.findChildren(ShotsStrip)[0].paths == [str(shot)]
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_run_tools_are_shut_down_even_when_the_build_fails(qtbot, tmp_path, monkeypatch):
+    window, root = configured(qtbot, tmp_path, monkeypatch)
+    calls = []
+
+    class Controller:
+        shots = []
+
+        def shutdown(self):
+            calls.append("shutdown")
+
+    class Bridge:
+        def stop(self):
+            calls.append("stop")
+
+    monkeypatch.setattr(
+        "aedrova.desktop.builds.BuildJob.start_run_tools", lambda self: (Controller(), Bridge())
+    )
+
+    def run(self, provider, project, prompt, *, plan):
+        if plan:
+            return "Add hello.py. Sources: none needed"
+        raise RuntimeError("The agent crashed.")
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Add hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: not dialog.pending and not dialog.background_transition, timeout=10000)
+    assert calls == ["shutdown", "stop"]
+    assert not dialog.successful_build

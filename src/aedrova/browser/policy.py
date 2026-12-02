@@ -57,9 +57,13 @@ def is_public_address(value):
     return address.is_global and not address.is_multicast
 
 
-def check_url(url, *, resolver=socket.getaddrinfo):
+LOCAL_NAMES = {"localhost", "127.0.0.1", "::1"}
+
+
+def check_url(url, *, resolver=socket.getaddrinfo, local_ports=()):
     """Return the cleaned URL, or raise Refusal. Resolves the host so a name cannot hide a
-    private address."""
+    private address. `local_ports` are ports of the app the agent itself is running: only those
+    ports on this computer may be opened, and only while that app is running."""
     if not isinstance(url, str) or len(url) > 2048 or any(ord(c) < 32 for c in url):
         raise Refusal("That is not a web address I can open.")
     candidate = url.strip()
@@ -75,6 +79,12 @@ def check_url(url, *, resolver=socket.getaddrinfo):
     host = (parts.hostname or "").translate(DOT_LOOKALIKES).rstrip(".").lower()
     if not host or parts.username or parts.password:
         raise Refusal("That address is not allowed.")
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if host in LOCAL_NAMES and port is not None and port in set(local_ports):
+        return candidate
     if NUMERIC_HOST.fullmatch(host) and not CANONICAL_IPV4.fullmatch(host):
         # Octal, hex and single-number spellings (0177.0.0.1, 0x7f.1, 2130706433) are read by
         # browsers as other addresses than a plain resolver reports, so they never open.

@@ -1,6 +1,8 @@
 """Private local build studio using real provider runtimes."""
 
 import json
+import shutil
+import tempfile
 import threading
 import time
 from contextlib import nullcontext
@@ -23,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from aedrova.agents import branch
 from aedrova.agents.checkout import changes, git, prepare
 from aedrova.agents.context import authorize, gather
 from aedrova.agents.file_lock import open_private_file
@@ -32,7 +35,9 @@ from aedrova.agents.runtime import (
     CLARIFICATION,
     BuildCancelled,
     LocalRunner,
+    already_asked,
     clarification_question,
+    context_path,
     instructions,
     readable_error,
 )
@@ -49,6 +54,7 @@ from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.first_time import build_finished
 from aedrova.desktop.jobs import deliver
 from aedrova.desktop.materials import system_font
+from aedrova.desktop.response_actions import CHOICE_MARKER
 from aedrova.identity.service import ReadInterrupted
 
 
@@ -170,7 +176,31 @@ class BuildJob(QRunnable):
         self.managed_client = None
         self.dot_client = None
         self.run_id = None
+        self.shots_dir = None  # set by the dialog: where this run's pictures are kept
+        self.run_ports = None  # shared with the browser panel: ports of the app being run
         self.runner = LocalRunner(self.signals.progress.emit, self.permission)
+
+    def start_run_tools(self):
+        """Tools to run the app and look at it, or None where that is not available."""
+        from aedrova.agents.runtime import PRIVATE_HOME_PATHS
+        from aedrova.runner import policy as run_policy
+        from aedrova.runner.bridge import RunBridge
+        from aedrova.runner.controller import RunController
+
+        if self.shots_dir is None or not run_policy.available():
+            return None
+        controller = RunController(
+            self.project,
+            mode=lambda: self.runner.permission_mode,
+            approve=self.permission,
+            emit=lambda text: self.runner.emit(text),
+            shots_dir=self.shots_dir,
+            private_paths=PRIVATE_HOME_PATHS,
+            local_ports=self.run_ports,
+        )
+        bridge = RunBridge(controller)
+        self.runner.run_tools = bridge.launch_config()
+        return controller, bridge
 
     def permission(self, tool, data):
         request = {"tool": tool, "data": data, "event": threading.Event(), "allow": False}
@@ -187,6 +217,9 @@ class BuildJob(QRunnable):
     def run(self):
         context_file = None
         retention_lease = None
+        branch_run = None
+        run_tools = None
+        direct = False
         started = time.monotonic()
         try:
             if self.runner.cancelled.is_set():
@@ -208,14 +241,26 @@ class BuildJob(QRunnable):
                     if line and "connector_source" not in json.loads(line)
                 ]
                 self.context = replace(self.context, text="\n".join(retained) + "\n" + external)
+            fallback_reason = None
             if self.project is None:
-                self.signals.progress.emit("Preparing an independent local Git copy…")
-                self.project = prepare(
-                    self.repository, Path.home() / "Library/Application Support/Aedrova/builds"
-                )
-            from aedrova.agents.retention import protect
+                fallback_reason = branch.preflight(self.repository)
+                if fallback_reason is None:
+                    self.project = Path(self.repository).expanduser().resolve()
+                else:
+                    self.signals.progress.emit("Preparing an independent local Git copy…")
+                    self.project = prepare(
+                        self.repository,
+                        Path.home() / "Library/Application Support/Aedrova/builds",
+                    )
+            direct = not (self.project.parent / "snapshot-info.json").is_file()
+            if direct:
+                self.signals.progress.emit("Opening your project folder")
+                run_dir = Path(tempfile.mkdtemp(prefix="aedrova-run-"))
+                self.runner.run_dir = run_dir
+            else:
+                from aedrova.agents.retention import protect
 
-            retention_lease = protect(self.project)
+                retention_lease = protect(self.project)
             if self.ledger and self.run_id:
                 self.ledger.save_channels(self.run_id, self.context.channel_ids)
                 self.ledger.update(
@@ -236,7 +281,7 @@ class BuildJob(QRunnable):
                     "Build input contains a recognizable credential. "
                     "Remove it before starting the agent."
                 )
-            context_file = self.project.parent / "workspace-context.jsonl"
+            context_file = context_path(self.project, self.runner.run_dir)
             context_file.touch(mode=0o600)
             context_file.write_text(
                 retrieval_record(self.context, self.task) + "\n" + self.context.text,
@@ -247,7 +292,13 @@ class BuildJob(QRunnable):
             )
             from aedrova.agents.checkout import original_folder
 
-            folder = original_folder(self.project)
+            folder = original_folder(self.project) if not direct else None
+            if direct:
+                prompt += (
+                    "\nProject root: the current directory is the person’s real project, on its "
+                    "own Git branch. Edit files directly in it. You cannot commit or switch "
+                    "branches: Aedrova commits your work when you finish."
+                )
             if folder is not None:
                 prompt += (
                     "\nProject root: the current directory is the person’s folder "
@@ -297,6 +348,21 @@ class BuildJob(QRunnable):
                 )
             from aedrova.agents.routing import CodingAdapter
 
+            if direct and not self.plan:
+                branch_run = branch.start(self.project, self.task)
+                self.signals.progress.emit(f"Working on branch {branch_run.branch}")
+                run_tools = self.start_run_tools()
+                if run_tools:
+                    prompt += (
+                        "\nYou can run the app and look at it. app_start starts it with one "
+                        "command, app_screenshot takes a picture of its window and app_logs "
+                        "reads its output. For a web app, open the local address that app_start "
+                        "reports with browser_open and use browser_screenshot. Before you "
+                        "report, run the app and look at it, then say what you saw. If a "
+                        "screenshot is refused, for example because Screen Recording is off, say "
+                        "so plainly and carry on. Never claim you looked at the app if you did "
+                        "not."
+                    )
             result = CodingAdapter(self.provider, self.runner).execute(
                 self.project, prompt, plan=self.plan
             )
@@ -309,6 +375,23 @@ class BuildJob(QRunnable):
             question = clarification_question(result) if self.plan else None
             if question and credential_rules(json.dumps(question, ensure_ascii=False).encode()):
                 raise ValueError("The agent’s question contained a credential and was hidden.")
+            if question and already_asked(self.task):
+                self.signals.progress.emit("Continuing with your earlier answer…")
+                result = CodingAdapter(self.provider, self.runner).execute(
+                    self.project,
+                    prompt
+                    + "\nYou have already asked the person. Do not ask again: decide, state "
+                    "your assumptions and return the plan.",
+                    plan=True,
+                )
+                if self.runner.cancelled.is_set():
+                    raise BuildCancelled()
+                question = clarification_question(result)
+                if question:
+                    raise ValueError(
+                        "The agent kept asking instead of planning. Send the request again "
+                        "with a little more detail."
+                    )
             if self.plan and not question:
 
                 def ask_again(note):
@@ -321,7 +404,7 @@ class BuildJob(QRunnable):
                     return again
 
                 result = cited_plan(self.context, result, ask_again)
-            if not self.plan and not question:
+            if not self.plan and not question and not direct:
                 from aedrova.agents.checkout import hoist_misplaced_project
 
                 moved = hoist_misplaced_project(self.project)
@@ -336,7 +419,25 @@ class BuildJob(QRunnable):
                 "commands": self.runner.command_results,
                 "baseline": git(self.project, "rev-parse", "HEAD").strip(),
             }
-            if not self.plan:
+            if direct:
+                outcome["workspace"] = "branch"
+                if run_tools:
+                    outcome["screenshots"] = list(run_tools[0].shots)
+                if branch_run:
+                    message = "Aedrova: " + " ".join(self.task.split())[:60]
+                    outcome.update(
+                        branch.settle(branch_run, self.runner.permission_mode, message),
+                        branch=branch_run.branch,
+                        base_branch=branch_run.base_branch,
+                        branch_run=branch_run,
+                        commit_message=message,
+                    )
+                    try:
+                        outcome["summary"] = branch.summary(branch_run)
+                    except ValueError:
+                        outcome["summary"] = (0, 0, 0)
+                    outcome["baseline"] = git(self.project, "rev-parse", "HEAD").strip()
+            elif not self.plan:
                 from aedrova.delivery.files import make_review
 
                 try:
@@ -351,7 +452,8 @@ class BuildJob(QRunnable):
         except BuildCancelled:
             outcome = {
                 "ok": False,
-                "text": "Cancelled. Partial edits are retained in the build folder for review.",
+                "text": "Cancelled. Partial edits are kept for review"
+                + (f" on branch {branch_run.branch}." if branch_run else " in the build folder."),
                 "project": self.project,
             }
         except (ValueError, TimeoutError, RuntimeError, PermissionError) as exc:
@@ -367,6 +469,12 @@ class BuildJob(QRunnable):
         finally:
             if context_file:
                 context_file.unlink(missing_ok=True)
+            if run_tools:
+                run_tools[0].shutdown()  # the app stops with the run
+                run_tools[1].stop()
+                self.runner.run_tools = None
+            if self.runner.run_dir:
+                shutil.rmtree(self.runner.run_dir, ignore_errors=True)
             if retention_lease:
                 try:
                     (self.project.parent / ".last-used").touch(mode=0o600)
@@ -415,7 +523,7 @@ class BuildJob(QRunnable):
         outcome["provider"] = self.provider
         outcome["routing"] = getattr(self, "routing_decision", None)
         outcome["commands"] = self.runner.command_results
-        if not self.plan and self.project:
+        if not self.plan and self.project and not outcome.get("workspace") == "branch":
             try:
                 path = self.project.parent / "observed-checks.json"
                 with open_private_file(path, truncate=True) as stream:
@@ -919,12 +1027,6 @@ class BuildDialog(AppDialog):
         self.window.agent_activity(self.workspace, self.status.text())
         if plan:
             self.successful_build = False
-            from aedrova.desktop.projects import binding, save_binding
-
-            saved = binding(self.window, self.workspace)
-            if saved:
-                saved["provider"] = self.provider.currentData()
-                save_binding(self.window, saved, self.workspace)
             self.output.clear()
             self.response.clear()
             self.last_progress = ""
@@ -1043,6 +1145,17 @@ class BuildDialog(AppDialog):
             from aedrova.desktop.window_browser import browser_launch_config
 
             self.job.runner.browser = browser_launch_config(self.window)
+            controller = getattr(self.window, "browser_controller", None)
+            if not plan:
+                from aedrova.runner.shots import new_folder
+
+                try:
+                    self.job.shots_dir = new_folder()
+                except OSError:
+                    self.job.shots_dir = None
+                if controller is not None:
+                    controller.shots_dir, controller.shots = self.job.shots_dir, []
+                    self.job.run_ports = controller.local_ports
             self.job.teammate = getattr(self, "teammate", None)
             self.job.bud = getattr(self, "bud", None)
             self.job.managed_client = result.get("managed")
@@ -1217,6 +1330,15 @@ class BuildDialog(AppDialog):
             self.response.clear()
             return
         self.folder_button.setEnabled(bool(self.project))
+        # A reply that only describes the work is not a build. A question is not a failure.
+        idle = bool(
+            not plan
+            and result["ok"]
+            and "changes" in result
+            and not result["changes"].strip()
+            and not result.get("commands")
+            and CHOICE_MARKER not in result["text"]
+        )
         if plan and result["ok"] and result.get("question"):
             self.clarification = result["question"]
             self.approved_plan = ""
@@ -1261,7 +1383,10 @@ class BuildDialog(AppDialog):
                 self.workspace,
                 "Plan ready" if plan else "Build ready · review changes",
             )
-            if not plan:
+            if idle:
+                self.status.setText("Nothing was built. Send the request again.")
+                self.window.agent_activity(self.workspace, "Needs attention · nothing was built")
+            elif not plan:
                 self.successful_build = True
                 self.repository.setText(str(self.project))
                 if result["changes"].strip():
@@ -1290,11 +1415,15 @@ class BuildDialog(AppDialog):
             QTimer.singleShot(0, lambda: self.continue_background(generation))
         else:
             self.background_run = False
-            summary = result.get("file_summary") if result["ok"] and not plan else None
+            summary = result.get("file_summary") if result["ok"] and not plan and not idle else None
             generation = self.generation
             queue, run_id = self.execution_queue, self.run_id
             if not result["ok"] and queue and run_id:
                 queue.ledger.set_problem(run_id, result["text"])
+            if idle and queue and run_id:
+                queue.ledger.set_problem(
+                    run_id, "Nothing was built. The agent replied without changing a file."
+                )
             if summary and queue and run_id:
                 queue.ledger.set_summary(run_id, summary)
             if result["ok"] and not plan and self.successful_build:
@@ -1309,7 +1438,14 @@ class BuildDialog(AppDialog):
                     self.window.notify("This build’s review is no longer open.")
 
             text = result["text"]
-            if result["ok"] and not plan:
+            if idle:
+                text += (
+                    "\n\n**Nothing was built.** The agent replied without changing a file or "
+                    "running a command. Send the request again."
+                )
+            elif result["ok"] and not plan:
+                if result.get("git_note"):
+                    text += "\n\n" + result["git_note"]
                 commands = result.get("commands", [])
                 passed = sum(check.get("state") == "passed" for check in commands)
                 failed = sum(check.get("state") == "failed" for check in commands)
@@ -1327,10 +1463,46 @@ class BuildDialog(AppDialog):
                 file_summary=summary,
                 open_changes=review_current_build if summary else None,
             )
+            on_branch = result.get("workspace") == "branch"
+            controller = getattr(self.window, "browser_controller", None)
+            pictures = list(result.get("screenshots", ()))
+            if on_branch and controller is not None:
+                pictures += [shot for shot in controller.shots if shot not in pictures]
+                controller.shots_dir, controller.shots = None, []
+                controller.local_ports.clear()
+            if (
+                pictures
+                and result["ok"]
+                and not plan
+                and self.window.workspace_id == self.workspace
+                and not getattr(self, "bud", None)
+                and not getattr(self, "teammate", None)
+            ):
+                from aedrova.desktop.agent_components import ShotsStrip
+
+                feed = self.window.agent_feed
+                feed.reply_row.column.addWidget(ShotsStrip(pictures))
+                feed.changed.emit()
+            if (
+                on_branch
+                and result["ok"]
+                and result.get("changed")
+                and result.get("branch_run") is not None
+                and not plan
+                and self.window.workspace_id == self.workspace
+                and not getattr(self, "bud", None)
+                and not getattr(self, "teammate", None)
+            ):
+                from aedrova.desktop.agent_components import BranchCard
+
+                feed = self.window.agent_feed
+                feed.reply_row.column.addWidget(BranchCard(result))
+                feed.changed.emit()
             if (
                 result["ok"]
                 and self.successful_build
                 and not plan
+                and not on_branch
                 and self.window.workspace_id == self.workspace
                 and self.project
                 and not getattr(self, "bud", None)
@@ -1347,6 +1519,7 @@ class BuildDialog(AppDialog):
                 and self.successful_build
                 and not plan
                 and not summary
+                and not on_branch
                 and self.window.workspace_id == self.workspace
             ):
                 feed = self.window.agent_feed

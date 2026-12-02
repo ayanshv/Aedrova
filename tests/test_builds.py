@@ -404,7 +404,9 @@ def test_build_plan_then_approval_and_worker_cleanup(qtbot, tmp_path, monkeypatc
 
     def run(self, provider, project, prompt, *, plan):
         plans.append(plan)
-        assert (project.parent / "workspace-context.jsonl").exists()
+        from aedrova.agents.runtime import context_path
+
+        assert context_path(project, self.run_dir).exists()
         if not plan:
             (project / "feature.py").write_text("value = 42\n")
         return (
@@ -442,7 +444,19 @@ def test_build_plan_then_approval_and_worker_cleanup(qtbot, tmp_path, monkeypatc
     qtbot.waitUntil(lambda: not dialog.pending, timeout=10000)
     assert plans == [True, False]
     assert (dialog.project / "feature.py").read_text() == "value = 42\n"
-    assert not (repository / "feature.py").exists()
+    # A clean Git project is edited in place, on its own branch, and nothing is committed
+    # without the person's approval in the default Ask mode.
+    import subprocess
+
+    def git_output(*args):
+        return subprocess.run(
+            ["git", "-C", str(repository), *args], capture_output=True, text=True, check=True
+        ).stdout
+
+    assert dialog.project == repository.resolve()
+    assert git_output("rev-parse", "--abbrev-ref", "HEAD").startswith("aedrova/")
+    assert "feature.py" in git_output("status", "--porcelain")
+    assert "feature.py" not in git_output("ls-tree", "-r", "--name-only", "HEAD")
     assert not dialog.build_button.isEnabled()
 
 

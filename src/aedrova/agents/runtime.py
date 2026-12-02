@@ -185,9 +185,9 @@ PRIVATE_FILE_PATTERNS = (
 )
 
 
-def codex_browser(config):
-    """Codex settings that start the browser tool server. Its safety rules live in the app."""
-    prefix = "mcp_servers.aedrova_browser."
+def codex_browser(config, name="aedrova_browser"):
+    """Codex settings that start an Aedrova tool server. Its safety rules live in the app."""
+    prefix = f"mcp_servers.{name}."
     environment = ",".join(f"{key}={json.dumps(value)}" for key, value in config["env"].items())
     return [
         "-c",
@@ -203,16 +203,22 @@ def codex_browser(config):
     ]
 
 
-def codex_permissions(project, *, plan):
+def context_path(project, run_dir=None):
+    """Where the workspace evidence for a run is written, never inside the person's project."""
+    base = Path(run_dir) if run_dir is not None else Path(project).parent
+    return base / "workspace-context.jsonl"
+
+
+def codex_permissions(project, *, plan, run_dir=None):
     root = Path(project).resolve()
     paths = {
         ":minimal": "read",
         str(root): "read" if plan else "write",
-        str(root.parent / "workspace-context.jsonl"): "read",
+        str(context_path(root, run_dir and Path(run_dir).resolve())): "read",
     }
     windows = sys.platform == "win32"
     if windows:
-        paths[str(windows_sandbox.scratch_folder(root))] = "write"
+        paths[str(windows_sandbox.scratch_folder(root, run_dir))] = "write"
 
     for path in () if windows else ("/opt/homebrew", "/usr/local"):
         if Path(path).is_dir():
@@ -262,6 +268,12 @@ RESPONSE_STYLE = (
     "over-compress: finish your thoughts in full sentences."
 )
 CLARIFICATION = "AEDROVA_CLARIFICATION"
+ANSWERED = "\n\nClarification\n"  # joins the person's answer to the request it belongs to
+
+
+def already_asked(task):
+    """True once the person has answered a question for this request: it must not ask again."""
+    return ANSWERED in str(task or "")
 
 
 def clarification_question(result):
@@ -283,6 +295,7 @@ def clarification_question(result):
     if isinstance(question, dict):
         title, fields = question.get("title"), question.get("fields")
         if valid_text(title, 250) and isinstance(fields, list) and 1 <= len(fields) <= 4:
+            fields = fields[:1]  # one question at most; the rest were not asked
             normalized = []
             for field in fields:
                 if not isinstance(field, dict):
@@ -357,15 +370,24 @@ def instructions(task, context_file, *, plan, approved_plan=""):
             "requests below describe the future approved build, not a conflict with planning. "
             "A plan that postpones inspecting evidence is incomplete. Include actual exact "
             "source identifiers you inspected, never message:<id> placeholders.\n"
-            "Resolve routine implementation choices from the repository and evidence. "
-            "Ask only if a missing answer would materially change the result or its safety. "
-            "If blocked, return exactly two lines and no markdown. The first line is "
-            f"{CLARIFICATION}. The second is one JSON string with a short question or "
-            'one JSON object such as {"title":"A short question","fields":'
-            '[{"label":"Details","type":"text","required":true},'
-            '{"label":"Choose options","type":"multiple","options":["A","B"]}]}. '
-            "Use single for one choice, multiple for checkboxes, and text for open answers. "
-            "Use at most four fields and two to five options per choice. "
+            "Resolve routine implementation choices from the repository, the workspace evidence "
+            "and the web, and look before you ask. Ask at most one question, and only when a "
+            "missing answer would materially change the result or its safety and nothing you "
+            "can read answers it. If several things are unclear, ask about the one that matters "
+            "most and state your assumption for each of the others in the plan. "
+            + (
+                "The person has already answered a question for this request. Do not ask "
+                "another: decide, and state your assumptions in the plan. "
+                if already_asked(task)
+                else ""
+            )
+            + "If you must ask, return exactly two lines and no markdown. The first line is "
+            f"{CLARIFICATION}. The second is one JSON object with a title that is one short "
+            'sentence and exactly one field, for example {"title":"Which database should it '
+            'use?","fields":[{"label":"Database","type":"single","required":true,'
+            '"options":["SQLite (Recommended)","Postgres"]}]}. '
+            "For a choice use single, with two to four options and the one you recommend first. "
+            "Use text only when no sensible options exist. "
             "Ask in the user's language. Otherwise return the plan as Markdown. "
             "Open with one sentence describing the intended outcome. "
             + RESPONSE_STYLE
@@ -373,7 +395,11 @@ def instructions(task, context_file, *, plan, approved_plan=""):
             "checks and the tests you plan to run, each introduced by one plain sentence "
             "rather than a heading. Keep source IDs beside the relevant requirement.\n"
             if plan
-            else "IMPLEMENT the approved plan. Run the smallest relevant checks first. "
+            else "IMPLEMENT the approved plan now, using your tools. The plan only describes "
+            "the work: nothing exists until you run a command or edit a file in this turn. "
+            "Begin with a tool call, not a message, and write your report only after reading "
+            "the tool results. Never describe a change or a check that you did not perform "
+            "with a tool. Run the smallest relevant checks first. "
             "For UI work, use existing project interaction tests or offscreen previews "
             "where available in the sandbox. Return a short Markdown report. Open with the "
             "result in a sentence or two, then say what changed (a bullet per file or area), "
@@ -623,7 +649,10 @@ class LocalRunner:
         self.lease_fd = None
         self.managed = None
         self.permission_mode = None
+        self.run_dir = None  # a private folder for this run, when the real project is edited
         self.browser = None  # how to reach the in-app browser's tool server, when it is on
+        self.run_tools = None  # the same for running the app and looking at it, when it is on
+        self.run_notice = False
 
     def cancel(self):
         self.cancelled.set()
@@ -713,7 +742,7 @@ class LocalRunner:
             "GIT_CONFIG_NOSYSTEM": "1",
         }
         if windows:
-            shell_variables.update(windows_sandbox.shell_environment(project))
+            shell_variables.update(windows_sandbox.shell_environment(project, self.run_dir))
         command = [
             str(Path(executable("codex")).resolve()),
             "exec",
@@ -739,9 +768,9 @@ class LocalRunner:
             str(project),
             "-",
         ]
-        command[2:2] = codex_permissions(
-            project, plan=plan or self.permission_mode in {"ask", "auto"}
-        )
+        # Ask and Auto still prompt before every edit and untrusted command. The build copy
+        # has to be writable, or an approved command fails anyway.
+        command[2:2] = codex_permissions(project, plan=plan, run_dir=self.run_dir)
         for feature in ("hooks", "plugins", "multi_agent", "multi_agent_v2", "apps", "browser_use"):
             command[2:2] = ["-c", "features." + feature + "=false"]
         search = "live" if self.web_search else "disabled"
@@ -755,12 +784,19 @@ class LocalRunner:
         elif self.browser and not self.browser_notice:
             self.browser_notice = True  # say it once, not again for a retry or the next phase
             self.emit("The agent can't use the in-app browser with included AI yet.")
+        if self.run_tools and not self.managed and not plan:
+            command[2:2] = codex_browser(self.run_tools, "aedrova_run")
+        elif self.run_tools and self.managed and not plan and not self.run_notice:
+            self.run_notice = True
+            self.emit("The agent can't run your app with included AI yet.")
         provider_env = environment()
         if self.managed:
             access = self.managed
             overrides = {
                 "model_provider": "aedrova_managed",
                 "model": access.model,
+                # Left unset, the included model did no reasoning and often skipped its tools.
+                "model_reasoning_effort": "medium",
                 "model_providers.aedrova_managed.name": "Aedrova included AI",
                 "model_providers.aedrova_managed.base_url": access.base_url,
                 "model_providers.aedrova_managed.env_key": "AEDROVA_BUILD_TOKEN",
@@ -996,7 +1032,9 @@ class LocalRunner:
                     scoped = path.is_relative_to(root)
                     if tool in {"Read", "Glob", "Grep"}:
                         allowed = scoped or (
-                            tool == "Read" and path == root.parent / "workspace-context.jsonl"
+                            tool == "Read"
+                            and path
+                            == context_path(root, self.run_dir and Path(self.run_dir).resolve())
                         )
                     elif scoped and not plan:
                         from aedrova.agents.checkout import excluded
@@ -1083,7 +1121,12 @@ class LocalRunner:
                     ],
                     "allowRead": [
                         str(Path(project).resolve()),
-                        str(Path(project).resolve().parent / "workspace-context.jsonl"),
+                        str(
+                            context_path(
+                                Path(project).resolve(),
+                                self.run_dir and Path(self.run_dir).resolve(),
+                            )
+                        ),
                     ],
                     "denyWrite": [
                         str(Path(project).resolve() / name)

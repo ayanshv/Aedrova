@@ -33,6 +33,9 @@ class BrowserController(QObject):
         super().__init__(panel)
         self.panel, self.mode = panel, mode
         self.resolver = resolver
+        self.local_ports = set()  # ports of the app the agent is running, set by the runner
+        self.shots_dir = None  # where screenshots taken during an agent run are kept
+        self.shots = []
         self.queue = deque()
         self.busy = False
         self.stopped = False
@@ -156,7 +159,9 @@ class BrowserController(QObject):
     # -- actions --------------------------------------------------------------------
     def do_open(self, args, done):
         url = check_url(
-            args.get("url", ""), **({"resolver": self.resolver} if self.resolver else {})
+            args.get("url", ""),
+            local_ports=self.local_ports,
+            **({"resolver": self.resolver} if self.resolver else {}),
         )
         host = host_of(url)
 
@@ -187,7 +192,19 @@ class BrowserController(QObject):
         buffer.setBuffer(data)
         buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         pixmap.save(buffer, "PNG")
-        done({"image": base64.b64encode(bytes(data)).decode()})
+        saved = ""
+        if self.shots_dir is not None:
+            from pathlib import Path
+
+            target = Path(self.shots_dir) / f"page-{len(self.shots) + 1}.png"
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(bytes(data))
+                self.shots.append(str(target))
+                saved = str(target)
+            except OSError:
+                pass
+        done({"image": base64.b64encode(bytes(data)).decode(), "path": saved})
 
     def do_scroll(self, args, done):
         amount = max(-5000, min(5000, int(args.get("pixels", 600))))
