@@ -26,7 +26,7 @@ Bugs the live runs found, now fixed with tests:
 
 ## Automated
 
-- Full suite offscreen (before the last fixes): 2,340 passed, 2 failed. Both failures were older tests that expected the pre-fix cancel error; they were updated. See the final run in the owner report.
+- Full suite offscreen (before the last fixes): 2,340 passed, 2 failed. Both failures were older tests that expected the pre-fix cancel error; they were updated. Final full run after all fixes: 2,342 passed, 3 skipped, 0 failed.
 - New test files: `test_agent_network.py`, `test_durable_sessions.py`, `test_project_map.py`, `test_observed_checks.py`, `test_checkpoints.py`, `test_workspace_tools.py`, plus additions to `test_branch_build.py`.
 - Sandbox checks with `codex sandbox`: allowed host 200, other host refused, `--noproxy` and raw sockets refused, loopback dev server reachable.
 
