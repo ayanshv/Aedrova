@@ -901,6 +901,9 @@ class MessageView(QListView):
         self._scroll_timer.setSingleShot(True)
         self._scroll_timer.timeout.connect(self._finish_scroll)
         self.verticalScrollBar().rangeChanged.connect(lambda *_: self._scroll_timer.start(0))
+        self.verticalScrollBar().valueChanged.connect(
+            lambda *_: self._scroll_timer.start(0) if self._following_bottom() else None
+        )
         self.verticalScrollBar().sliderPressed.connect(self._cancel_scroll)
         self.verticalScrollBar().actionTriggered.connect(lambda *_: self._cancel_scroll())
         self.agent_feed = None
@@ -1584,12 +1587,10 @@ class MessageView(QListView):
             self._scroll_target = None
             return
         index = self.model().index(self._scroll_target.row())
-        super().scrollTo(index, self._scroll_hint)
-        if (
-            self._scroll_hint == QListView.ScrollHint.PositionAtBottom
-            and index.row() == self.model().rowCount() - 1
-        ):
+        if self._following_bottom():
             self.verticalScrollBar().setValue(self.verticalScrollBar().maximum())
+            return
+        super().scrollTo(index, self._scroll_hint)
 
 
 

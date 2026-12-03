@@ -266,6 +266,9 @@ def test_bottom_follow_survives_late_row_layout_but_respects_manual_scroll(qtbot
             <= view.viewport().mapToGlobal(view.viewport().rect().bottomLeft()).y()
         )
     )
+    # Qt can adjust an index widget's position after reporting the new scroll range.
+    bar.setValue(max(0, bar.maximum() - 40))
+    qtbot.waitUntil(lambda: bar.value() == bar.maximum())
     bar.triggerAction(QAbstractSlider.SliderAction.SliderToMinimum)
     assert bar.value() == 0
     window.agent_feed.rows[-1].message.setText("Further response detail. " * 240)
