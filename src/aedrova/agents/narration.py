@@ -22,7 +22,9 @@ def unmark(line):
 
 def clip(text):
     """At most two short sentences of plain prose. Code, lists and walls of text are not updates."""
-    text = " ".join(str(text).split())
+    text = str(text)
+    text = text[: text.find("AEDROVA_")] if "AEDROVA_" in text else text  # protocol, not prose
+    text = " ".join(text.split())
     if not text or "```" in text:
         return ""
     sentences = re.split(r"(?<=[.!?])\s+", text)

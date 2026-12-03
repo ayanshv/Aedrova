@@ -304,3 +304,92 @@ def test_a_failed_included_run_says_why_without_secrets_or_addresses():
     runner.managed = SimpleNamespace(token="t" * 40)
     assert "Your allowance is used up" in str(runner.failure(raw))
     assert "Check your workspace plan" in str(runner.failure("Incomplete run"))
+
+
+def test_the_agent_can_choose_to_run_or_stop_the_app_with_a_marker():
+    assert decision.chose_app_action("AEDROVA_RUN_APP") == "run"
+    assert decision.chose_app_action("`aedrova_stop_app`.") == "stop"
+    for reply in ("", "Run it like this: AEDROVA_RUN_APP", "AEDROVA_BUILD", "AEDROVA_RUN_APP now"):
+        assert decision.chose_app_action(reply) is None
+    assert not decision.chose_to_build("AEDROVA_RUN_APP")  # running is not building
+    assert decision.may_be_marker("AEDROVA_RUN") and decision.may_be_marker("AEDROVA_STOP_A")
+
+
+def connected(window, tmp_path):
+    folder = tmp_path / "forma"
+    folder.mkdir()
+    (folder / "index.html").write_text("x")
+    save_binding(window, {"folder": str(folder), "provider": "codex", "background_build": True})
+    return folder
+
+
+def test_the_agent_decides_to_open_the_app_whatever_the_wording(qtbot, tmp_path, monkeypatch):
+    window, _ = setup(qtbot, tmp_path)
+    window.made = tmp_path / "made"
+    connected(window, tmp_path)
+    prompts, started, shown = decided(window, qtbot, monkeypatch, decision.RUN_APP)
+    acted = []
+    monkeypatch.setattr(
+        "aedrova.desktop.open_app.act", lambda win, action: acted.append(action) or True
+    )
+    request = "let me see what forma looks like right now"
+
+    assert window.start_agent_request("@Aedrova " + request)
+    qtbot.waitUntil(lambda: bool(acted), timeout=10000)
+
+    assert acted == ["run"] and started == []  # it opened the app; it did not build anything
+    assert (
+        request in prompts[0] and decision.RUN_APP in prompts[0] and decision.STOP_APP in prompts[0]
+    )
+    assert not shown  # the marker is never put in the chat
+    assert window.dot_query is None
+
+
+def test_the_agent_decides_to_stop_the_app_it_was_told_is_running(qtbot, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    window, _ = setup(qtbot, tmp_path)
+    window.made = tmp_path / "made"
+    connected(window, tmp_path)
+    window.running_app = SimpleNamespace(
+        name="forma", url="http://localhost:5555", stop=lambda: None
+    )
+    prompts, started, shown = decided(window, qtbot, monkeypatch, decision.STOP_APP)
+    service = window.account_dialog.service
+    service.context_page = lambda channel, after: []
+    service.attachments_for = lambda ids: []
+    acted = []
+    monkeypatch.setattr(
+        "aedrova.desktop.open_app.act", lambda win, action: acted.append(action) or True
+    )
+
+    assert window.start_agent_request("@Aedrova I'm finished looking, close it for now")
+    qtbot.waitUntil(lambda: bool(acted), timeout=10000)
+
+    assert acted == ["stop"] and started == []
+    assert "forma" in prompts[0] and "http://localhost:5555" in prompts[0]
+
+
+def test_with_no_project_the_agent_is_not_offered_the_app_markers(qtbot, tmp_path, monkeypatch):
+    window, _ = setup(qtbot, tmp_path)
+    window.made = tmp_path / "made"
+    prompts, _started, _shown = decided(window, qtbot, monkeypatch, "Which project do you mean?")
+
+    assert window.start_agent_request("@Aedrova open forma")
+    qtbot.waitUntil(lambda: bool(prompts), timeout=10000)
+
+    assert decision.RUN_APP not in prompts[0]
+
+
+def test_the_agent_is_told_the_project_by_name_with_file_names_only(tmp_path):
+    folder = tmp_path / "forma"
+    (folder / "src").mkdir(parents=True)
+    (folder / "index.html").write_text("<h1>secret contents</h1>")
+    (folder / ".env").write_text("TOKEN=abc")
+    (folder / "node_modules").mkdir()
+    (folder / "src" / "main.tsx").write_text("x")
+    summary = decision.project_summary(folder)
+    assert "forma" in summary and "index.html" in summary and "src" in summary
+    assert ".env" not in summary and "node_modules" not in summary
+    assert "secret contents" not in summary and "abc" not in summary
+    assert "main.tsx" not in summary  # top level only

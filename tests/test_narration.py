@@ -122,3 +122,17 @@ def test_an_update_from_a_running_build_appears_in_the_conversation(qtbot, tmp_p
         for row in window.agent_feed.rows
     )
     del window.build_dialog
+
+
+def test_the_agents_internal_markers_are_never_shown_as_updates():
+    question = 'AEDROVA_CLARIFICATION\n{"title":"Which one?","fields":[]}'
+    assert narration.clip(question) == ""
+    assert narration.clip("AEDROVA_BUILD") == ""
+    assert narration.clip('Which do you prefer?\nAEDROVA_CHOICES ["A","B"]') == "Which do you prefer?"
+
+
+def test_a_clarifying_question_is_not_narrated_by_the_runner():
+    events = []
+    runner = LocalRunner(events.append)
+    runner.say('AEDROVA_CLARIFICATION\n{"title":"Which one?","fields":[]}')
+    assert events == []

@@ -41,8 +41,10 @@ class QueryJob(QRunnable):
         include_workspace=False,
         project_folder="",
         can_build=False,
+        running_app=None,
     ):
         super().__init__()
+        self.running_app = running_app
         self.service, self.workspace, self.channel, self.task, self.provider = (
             service,
             workspace,
@@ -71,6 +73,7 @@ class QueryJob(QRunnable):
         self.private_history = private_history
         self.can_build = can_build and private_history is None
         self.include_workspace = include_workspace
+        self.connected_folder = project_folder if not self.bud else ""  # for starting its app
         self.project_folder = (
             project_folder
             if not self.bud
@@ -299,6 +302,15 @@ class QueryJob(QRunnable):
                     + documents.INSTRUCTIONS
                     + " "
                     + (decision.INSTRUCTIONS if self.can_build else decision.NO_BUILDS)
+                    + (
+                        decision.app_instructions(
+                            getattr(self.running_app, "name", ""),
+                            getattr(self.running_app, "url", ""),
+                            decision.project_summary(self.connected_folder),
+                        )
+                        if self.can_build and self.connected_folder
+                        else ""
+                    )
                 )
                 if self.recap and (not private or self.include_workspace):
                     prompt += (
@@ -346,6 +358,11 @@ class QueryJob(QRunnable):
                     emit=self._stream if not self.sources else None,
                 )
                 building = self.can_build and decision.chose_to_build(result)
+                app_action = (
+                    decision.chose_app_action(result)
+                    if self.can_build and self.connected_folder
+                    else None
+                )
                 if private and (not result.strip() or len(result) > 20000):
                     raise ValueError(
                         "Ask for a shorter reply; this answer exceeded the chat limit."
@@ -374,9 +391,11 @@ class QueryJob(QRunnable):
             outcome = (
                 {"build": True, "new_project": decision.wants_new_project(result)}
                 if building
+                else {"app": app_action}
+                if app_action
                 else {"text": result}
             )
-            if not private and not building:
+            if not private and not building and not app_action:
                 outcome["source_channels"] = sorted(context.channel_ids or {self.channel})
                 outcome["shareable"] = (
                     not uses_slack
@@ -489,6 +508,7 @@ def start_analysis(window, task, *, bud=None, on_build=None):
             bud=bud,
             project_folder=project,
             can_build=on_build is not None,
+            running_app=getattr(window, "running_app", None),
         )
         window.archive_finished_agent()
 
@@ -558,6 +578,17 @@ def start_analysis(window, task, *, bud=None, on_build=None):
                     result = {
                         "text": "Your project connection changed. "
                         "Ask again to use the current folder.",
+                        "error": True,
+                    }
+                if result.get("app"):
+                    # The agent chose to start or stop the person's app.
+                    from aedrova.desktop import open_app
+
+                    window.agent_feed.clear()
+                    if open_app.act(window, result["app"]):
+                        return
+                    result = {
+                        "text": "I couldn't do that just now. Check the project and ask again.",
                         "error": True,
                     }
                 if result.get("build"):
