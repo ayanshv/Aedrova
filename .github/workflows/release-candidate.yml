@@ -68,6 +68,11 @@ jobs:
     timeout-minutes: 25
     env:
       QT_QPA_PLATFORM: offscreen
+      AEDROVA_SUPABASE_URL: "https://scvmvqlzcqhwrrsiahpj.supabase.co"
+      AEDROVA_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_rqwoqVho3GvJxWu0j3mz3Q_zdOVdLF-"
+      AEDROVA_MANAGED_ORIGIN: "https://aedrova-beta-staging.onrender.com"
+      AEDROVA_CONNECTOR_ORIGIN: "https://aedrova-beta-staging.onrender.com"
+      AEDROVA_AI_ACCESS_MODE: "included"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v5
