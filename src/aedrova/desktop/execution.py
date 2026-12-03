@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl
+from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QListWidget, QPlainTextEdit, QVBoxLayout
 
@@ -86,6 +86,10 @@ class ExecutionQueue(QObject):
         )
         self.tick()
         return True
+
+    @Slot()
+    def wake(self):
+        QTimer.singleShot(0, self, self.tick)
 
     def tick(self):
         if getattr(self.window, "dot_query", None):

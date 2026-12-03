@@ -942,7 +942,7 @@ class BuildDialog(AppDialog):
             self.review_dialog = ReviewDialog(self)
             queue = self.execution_queue
             if queue:
-                self.review_dialog.state.connect(lambda *_: queue.tick())
+                self.review_dialog.state.connect(queue.wake)
         return self.review_dialog
 
     def open_review(self):
@@ -1625,7 +1625,7 @@ class BuildDialog(AppDialog):
         self.window.update_agent_cancel()
         queue = getattr(self, "execution_queue", None)
         if queue and not (self.pending or self.background_transition or self.clarification):
-            queue.tick()
+            queue.wake()
 
     def verify_memory(self, force=False):
         if self.invalidated or not self.context or getattr(self, "memory_check_pending", False):
