@@ -91,7 +91,8 @@ def test_a_build_keeps_its_session_and_reports_the_thread(tmp_path, monkeypatch)
     assert runner.thread_id == "thread-123"
     assert seen == ["thread-123"]
     assert (tmp_path / "session").is_dir()
-    assert oct((tmp_path / "session").stat().st_mode & 0o777) == "0o700"
+    if sys.platform != "win32":  # Windows has no POSIX modes
+        assert oct((tmp_path / "session").stat().st_mode & 0o777) == "0o700"
 
 
 def test_without_a_session_home_the_run_stays_ephemeral(tmp_path, monkeypatch):
@@ -273,6 +274,7 @@ def test_time_spent_waiting_for_an_approval_is_not_inactivity(tmp_path, monkeypa
     assert runner.run("codex", tmp_path, "Build", plan=False) == "Done"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps no sessions")
 def test_a_resumed_run_records_its_own_session(tmp_path):
     from aedrova.agents.branch import BranchRun
     from aedrova.desktop.builds import BuildJob

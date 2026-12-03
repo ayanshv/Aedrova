@@ -47,6 +47,7 @@ def test_build_instructions_say_what_the_network_allows():
 
 def test_the_workspace_tool_server_is_handed_to_codex(monkeypatch, tmp_path):
     seen = {}
+    monkeypatch.setattr(sys, "platform", "darwin")  # the Windows sandbox has its own tests
 
     def fake_run(runner, project, prompt, *, plan, command, env):
         seen["command"] = command
