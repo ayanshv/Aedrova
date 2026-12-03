@@ -306,3 +306,44 @@ def test_busy_review_closes_and_ignores_late_results(qtbot, tmp_path, method):
     assert not review.isVisible() and review.job is None
     window.connected.queue.clear()
     window.account_dialog.busy = False
+
+
+def test_apply_to_project_opens_its_confirmation_and_applies_when_confirmed(
+    qtbot, tmp_path, monkeypatch
+):
+    """The real click-through: no stand-in for the confirmation dialog."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from aedrova.agents.checkout import prepare
+    from aedrova.desktop.review import ConfirmDialog
+
+    window, service = setup(qtbot, tmp_path)
+    service.fork_for_context = lambda: service
+    service.close_context = lambda: None
+    source = tmp_path / "empty-folder"
+    source.mkdir()
+    build = BuildDialog(window)
+    qtbot.addWidget(build)
+    build.project = prepare(source, tmp_path / "copies")
+    (build.project / "index.html").write_text("<h1>hi</h1>\n")
+    review = ReviewDialog(build)
+    qtbot.addWidget(review)
+    review.show()
+    qtbot.waitUntil(lambda: review.review is not None, timeout=5000)
+    asked = []
+
+    def answer():
+        for widget in QApplication.topLevelWidgets():
+            if isinstance(widget, ConfirmDialog) and widget.isVisible():
+                asked.append(widget.confirm.text())
+                widget.confirm.click()
+                return
+        QTimer.singleShot(100, answer)
+
+    QTimer.singleShot(200, answer)
+    review.apply_button.click()
+    qtbot.waitUntil(lambda: not review.job and bool(asked), timeout=8000)
+    assert asked == ["Apply changes"]
+    assert (source / "index.html").read_text() == "<h1>hi</h1>\n", review.status.text()
+    assert not review.apply_button.isEnabled()

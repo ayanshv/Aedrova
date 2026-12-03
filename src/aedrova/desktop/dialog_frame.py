@@ -7,7 +7,7 @@ the main one last, on the right.
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame
+from PySide6.QtWidgets import QFrame, QWidget
 
 from aedrova.desktop.design_system import FlowActions
 from aedrova.desktop.dialogs import label
@@ -43,7 +43,9 @@ def actions(*controls):
 def sheet(dialog):
     """On a Mac, attach a short task to its window. Elsewhere it stays an ordinary dialog."""
     parent = dialog.parentWidget()
-    if sys.platform == "darwin" and parent is not None and parent.window().isVisible():
+    # Qt's own method, not `parent.window()`: some dialogs keep the app window in an attribute
+    # named `window`, which hides the method and made Apply to project do nothing.
+    if sys.platform == "darwin" and parent is not None and QWidget.window(parent).isVisible():
         dialog.setWindowModality(Qt.WindowModality.WindowModal)
 
 

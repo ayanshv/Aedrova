@@ -156,3 +156,22 @@ def test_profile_lines_up_with_the_same_margins(make):
 
     assert (margins.left(), margins.top()) == (28, 28)
     assert (inner.left(), inner.top()) == (0, 0)  # no second indent
+
+
+def test_a_sheet_still_opens_when_its_parent_hides_qts_window_method(qtbot):
+    """ReviewDialog keeps the app window in an attribute called `window`, which shadows Qt's."""
+    import sys
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog
+
+    from aedrova.desktop.dialog_frame import sheet
+
+    parent = QDialog()
+    parent.window = object()  # not callable, like the app window it really holds
+    qtbot.addWidget(parent)
+    parent.show()
+    child = QDialog(parent)
+    sheet(child)  # must not raise
+    if sys.platform == "darwin":
+        assert child.windowModality() == Qt.WindowModality.WindowModal
