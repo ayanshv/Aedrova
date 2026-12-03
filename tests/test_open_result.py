@@ -47,6 +47,8 @@ def opened_by(qtbot, window, monkeypatch, message):
     monkeypatch.setattr(
         window, "finish_conversation_response", lambda *a: replies.append(a[3])
     )
+    # Finish the previous send before submitting the same idempotent request again.
+    qtbot.waitUntil(lambda: not window.connected.pending, timeout=5000)
     window.composer.editor.setPlainText(message)
     window.send_message(message)
     qtbot.waitUntil(lambda: bool(replies), timeout=5000)
