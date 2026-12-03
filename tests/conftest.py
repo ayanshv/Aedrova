@@ -29,7 +29,7 @@ def written_steps_stay_offline(monkeypatch):
     def offline(*_args, **_kwargs):
         raise ConnectionError("Tests do not reach included AI.")
 
-    monkeypatch.setattr(step_plan, "ManagedClient", offline)
+    monkeypatch.setattr(step_plan, "reply", offline)
 
 
 @pytest.fixture(autouse=True)

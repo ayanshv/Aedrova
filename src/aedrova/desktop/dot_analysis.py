@@ -187,6 +187,7 @@ class QueryJob(QRunnable):
                 _, _, token, _ = self.service.realtime_credentials()
                 managed = ManagedClient(origin, token)
                 self.runner.managed = managed.begin(self.workspace, self.provider, str(uuid4()))
+                self.signals.access.emit(self.runner.managed)
             with TemporaryDirectory(prefix="aedrova-dot-analysis-") as directory:
                 project = Path(directory)
                 if use_connectors:
@@ -518,8 +519,12 @@ def start_analysis(window, task, *, bud=None, on_build=None):
         from aedrova.desktop.step_plans import request_steps
 
         # Steps named for this request replace the generic ones as soon as they are written.
-        request_steps(
-            window, task, "chat", cancelled, current=lambda: window.dot_query is job
+        # They use this request's own run: opening a second one took the workspace's only slot
+        # and refused the request itself.
+        job.signals.access.connect(
+            lambda access: request_steps(
+                window, task, "chat", access, cancelled, current=lambda: window.dot_query is job
+            )
         )
         window.account_dialog.session_closed.connect(job.runner.cancel)
         window.activity_channel = channel

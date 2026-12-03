@@ -105,12 +105,11 @@ def fake_window(qtbot):
 def test_request_steps_reaches_the_task_list(qtbot, monkeypatch):
     from aedrova.desktop import step_plans
 
-    monkeypatch.setattr(step_plans, "application_ai_origin", lambda: "https://aedrova.test")
     monkeypatch.setattr(
         step_plans.step_plan, "steps_for", lambda *a: ["Reading the thread", "Writing the reply"]
     )
     window = fake_window(qtbot)
-    assert step_plans.request_steps(window, "Summarise the launch thread", "chat")
+    assert step_plans.request_steps(window, "Summarise the launch thread", "chat", "access")
     qtbot.waitUntil(lambda: window.agent_feed.personal_steps is not None)
     assert window.agent_feed.personal_steps == (["Reading the thread", "Writing the reply"], "chat")
 
@@ -118,17 +117,17 @@ def test_request_steps_reaches_the_task_list(qtbot, monkeypatch):
 def test_request_steps_ignores_a_finished_request(qtbot, monkeypatch):
     from aedrova.desktop import step_plans
 
-    monkeypatch.setattr(step_plans, "application_ai_origin", lambda: "https://aedrova.test")
     monkeypatch.setattr(step_plans.step_plan, "steps_for", lambda *a: ["One step", "Two step"])
     window = fake_window(qtbot)
-    job = step_plans.request_steps(window, "x", "chat", current=lambda: False)
+    running = [True]
+    job = step_plans.request_steps(window, "x", "chat", "access", current=lambda: running[0])
+    running[0] = False  # the request finished before its steps were written
     qtbot.waitUntil(lambda: getattr(window, "step_plan_job", job) is job, timeout=500)
     qtbot.wait(200)
     assert window.agent_feed.personal_steps is None
 
 
-def test_request_steps_needs_included_ai(qtbot, monkeypatch):
+def test_request_steps_needs_included_ai(qtbot):
     from aedrova.desktop import step_plans
 
-    monkeypatch.setattr(step_plans, "application_ai_origin", lambda: "")
-    assert step_plans.request_steps(fake_window(qtbot), "x", "chat") is None
+    assert step_plans.request_steps(fake_window(qtbot), "x", "chat", None) is None

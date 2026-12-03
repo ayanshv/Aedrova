@@ -6,9 +6,7 @@ holds up or changes the work itself.
 """
 
 import re
-from uuid import uuid4
 
-from aedrova.agents.managed import ManagedClient
 from aedrova.agents.replies import reply
 from aedrova.security.credentials import credential_rules
 
@@ -56,21 +54,16 @@ def parse_steps(text):
     return steps if len(steps) >= 2 else []
 
 
-def steps_for(origin, token, workspace, provider, request, flow, cancelled):
-    """The steps for this request, or [] when they could not be written quickly."""
-    if not request.strip() or credential_rules(request.encode()):
+def steps_for(access, request, flow, cancelled):
+    """The steps for this request, or [] when they could not be written quickly.
+
+    It uses the access of the run the request already opened, never a run of its own: the
+    workspace allows one run at a time, and a second one refused the request it described.
+    """
+    if access is None or not request.strip() or credential_rules(request.encode()):
         return []
-    managed = None
     try:
-        managed = ManagedClient(origin, token)
-        access = managed.begin(workspace, provider, str(uuid4()))
         text = reply(access, plan_prompt(request, flow), cancelled, timeout=TIMEOUT, effort="low")
         return parse_steps(text)
     except Exception:
         return []
-    finally:
-        if managed is not None:
-            try:
-                managed.close()
-            except Exception:
-                pass

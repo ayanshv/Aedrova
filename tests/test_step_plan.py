@@ -45,57 +45,31 @@ def test_prompt_carries_the_request_and_never_asks_for_an_answer():
     assert "copy" in prompt  # build plans leave the safety rows to Aedrova
 
 
-def test_steps_for_uses_included_ai_and_closes_the_run(monkeypatch):
+def test_steps_for_uses_the_requests_own_run_and_never_opens_one(monkeypatch):
     calls = {}
-
-    class Client:
-        def __init__(self, origin, token):
-            calls["origin"] = origin
-
-        def begin(self, workspace, provider, request_id):
-            calls["begin"] = (workspace, provider)
-            return "access"
-
-        def close(self):
-            calls["closed"] = True
 
     def reply(access, prompt, cancelled, emit=None, **options):
         calls["reply"] = (access, options.get("effort"))
         return "Reading the request\nAdding the keypad\nChecking the sums"
 
-    monkeypatch.setattr(step_plan, "ManagedClient", Client)
     monkeypatch.setattr(step_plan, "reply", reply)
-    steps = step_plan.steps_for(
-        "https://aedrova.test",
-        "token",
-        "w",
-        "codex",
-        "Build a calculator",
-        "build",
-        threading.Event(),
-    )
+    # The workspace allows one run at a time; a second run refused the request itself.
+    assert not hasattr(step_plan, "ManagedClient")
+    steps = step_plan.steps_for("access", "Build a calculator", "build", threading.Event())
     assert steps == ["Reading the request", "Adding the keypad", "Checking the sums"]
-    assert calls["begin"] == ("w", "codex") and calls["closed"]
     assert calls["reply"] == ("access", "low")
 
 
-@pytest.mark.parametrize("problem", [RuntimeError("down"), TimeoutError()])
-def test_steps_for_fails_quietly(monkeypatch, problem):
-    class Client:
-        def __init__(self, *a):
-            pass
+def test_steps_for_fails_quietly(monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError("Another AI request in this workspace is still finishing.")
 
-        def begin(self, *a):
-            raise problem
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(step_plan, "ManagedClient", Client)
-    assert step_plan.steps_for("o", "t", "w", "codex", "x", "chat", threading.Event()) == []
+    monkeypatch.setattr(step_plan, "reply", broken)
+    assert step_plan.steps_for("access", "x", "chat", threading.Event()) == []
 
 
-def test_steps_for_refuses_credentials(monkeypatch):
-    monkeypatch.setattr(step_plan, "ManagedClient", lambda *a: pytest.fail("no call"))
+def test_steps_for_needs_access_and_refuses_credentials(monkeypatch):
+    monkeypatch.setattr(step_plan, "reply", lambda *a, **k: pytest.fail("no call"))
+    assert step_plan.steps_for(None, "Build it", "chat", threading.Event()) == []
     secret = "use key sk-ant-api03-" + "a" * 90
-    assert step_plan.steps_for("o", "t", "w", "codex", secret, "chat", threading.Event()) == []
+    assert step_plan.steps_for("access", secret, "chat", threading.Event()) == []

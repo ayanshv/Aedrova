@@ -5,7 +5,6 @@ import threading
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
 from aedrova.agents import step_plan
-from aedrova.agents.managed import application_ai_origin
 
 
 class StepPlanSignals(QObject):
@@ -13,30 +12,26 @@ class StepPlanSignals(QObject):
 
 
 class StepPlanJob(QRunnable):
-    def __init__(self, origin, token, workspace, task, flow, cancelled):
+    def __init__(self, access, task, flow, cancelled):
         super().__init__()
         self.signals = StepPlanSignals()
-        self.arguments = (origin, token, workspace, "codex", task, flow, cancelled)
+        self.arguments = (access, task, flow, cancelled)
 
     def run(self):
         self.signals.ready.emit(step_plan.steps_for(*self.arguments))
 
 
-def request_steps(window, task, flow, cancelled=None, current=lambda: True):
-    """Ask included AI for this request's steps; the task list swaps them in on arrival.
+def request_steps(window, task, flow, access, cancelled=None, current=lambda: True):
+    """Ask included AI for this request's steps, through the request's own run.
 
-    Without included AI (the person's own Codex), the standard steps simply stay.
+    The task list swaps them in on arrival. Without included AI (the person's own Codex),
+    there is no access and the standard steps simply stay.
     """
-    try:
-        origin = application_ai_origin()
-        token = window.account_dialog.service.realtime_credentials()[2]
-    except Exception:
-        return None
-    if not origin or not token:
+    if access is None or not current():
         return None
     workspace = window.workspace_id
     feed = window.agent_feed
-    job = StepPlanJob(origin, token, workspace, task, flow, cancelled or threading.Event())
+    job = StepPlanJob(access, task, flow, cancelled or threading.Event())
     window.step_plan_job = job
 
     def ready(steps):

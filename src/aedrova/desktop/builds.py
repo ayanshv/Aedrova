@@ -61,6 +61,7 @@ from aedrova.identity.service import ReadInterrupted
 
 class Signals(QObject):
     progress = Signal(str)
+    access = Signal(object)  # the run's included AI access, once open, for the checklist
     reply = Signal(str)
     permission = Signal(object)
     finished = Signal(object)
@@ -372,6 +373,7 @@ class BuildJob(QRunnable):
                 self.runner.managed = self.managed_client.begin(
                     self.context.workspace_id, self.provider, str(uuid4())
                 )
+                self.signals.access.emit(self.runner.managed)
             if self.dot_client:
                 from aedrova.dots.client import retrieve
 
@@ -1968,11 +1970,18 @@ def _start_background_build(window, task, *, teammate=None, bud=None, origin_cha
         return False
     from aedrova.desktop.step_plans import request_steps
 
-    # "Making changes" becomes the real work, named for this request, once it is written.
-    request_steps(
-        window,
-        task,
-        "build",
-        current=lambda: getattr(window, "build_dialog", None) is dialog and dialog.pending,
-    )
+    # "Making changes" becomes the real work, named for this request, once it is written. The
+    # steps use this build's own run: a second run would take the workspace's only slot.
+    job = dialog.job
+    if job is not None and hasattr(job, "signals"):
+        job.signals.access.connect(
+            lambda access: request_steps(
+                window,
+                task,
+                "build",
+                access,
+                current=lambda: getattr(window, "build_dialog", None) is dialog
+                and dialog.pending,
+            )
+        )
     return True
