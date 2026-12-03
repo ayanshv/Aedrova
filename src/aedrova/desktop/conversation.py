@@ -552,8 +552,7 @@ class MessageDelegate(QStyledItemDelegate):
         if animation is not None:  # a rise into place, never a scale: text stays sharp
             progress = float(animation.currentValue() or 0)
             painter.translate(0, round(animation.rise * (1 - progress)))
-            # Fully visible early, so the words can be read while they settle.
-            painter.setOpacity(min(1.0, progress / motion.SEND_FADE))
+            painter.setOpacity(progress)
         selected = option.state & QStyle.StateFlag.State_Selected
         hovered = option.state & QStyle.StateFlag.State_MouseOver
         # No block behind a message: its edges showed as hard lines across the background.
@@ -1650,13 +1649,15 @@ class MessageView(QListView):
         """
         if identifier in self.send_animations:
             return
-        still = getattr(self.window(), "reduced_motion", False) or motion.reduced()
-        departure = None if still else motion.take_departure()
+        if getattr(self.window(), "reduced_motion", False) or motion.reduced():
+            motion.take_departure()  # nothing travels; the message simply appears
+            return
+        # Words the person just sent fly here from the composer; anything else, such as a
+        # teammate's message, rises a few points into place.
+        departure = motion.take_departure()
         animation = QVariantAnimation(self)
-        animation.rise = 0 if still or departure else motion.SEND_RISE
-        animation.setDuration(
-            motion.FAST if still else motion.LAND if departure else motion.SEND
-        )
+        animation.rise = 0 if departure else motion.RISE
+        animation.setDuration(motion.LAND if departure else motion.BASE)
         animation.setStartValue(0.0)
         animation.setEndValue(1.0)
         animation.setEasingCurve(motion.ease_out())
