@@ -35,7 +35,9 @@ def _global_excludes():
     if not value:
         default = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "git"
         value = str(default / "ignore")
-    path = Path(os.path.expanduser(value))
+    if value.startswith("~"):  # git expands ~ with HOME on every platform, Windows included
+        value = (os.environ.get("HOME") or str(Path.home())) + value[1:]
+    path = Path(value)
     return path if path.is_file() else None
 
 
