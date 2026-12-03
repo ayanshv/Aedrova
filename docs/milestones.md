@@ -1,3 +1,27 @@
+## December 3 — build agent as an engineering environment
+
+Owner asked for Codex and Claude Code level engineering capability before the next beta
+installer, with no interface redesign. Built on `codex/agent-builds` (not yet in an installer):
+- An allowlisted network: package registries and docs.
+- Durable, resumable Codex sessions with an idle limit.
+- A project map in every prompt.
+- Workspace tools: team context search, GitHub reads and checkpoints.
+- Replies that list the checks Aedrova actually saw run.
+
+Owner decisions: an allowlist rather than open network; live tests on the owner's Codex
+sign-in; resume on reopen, with no background daemon.
+
+Live scenarios passed on this Mac, except npm-based checks, because this Mac has no Node.
+See `docs/engineering-agent.md` and `docs/engineering-agent-verification-2026-12-03.md`.
+
+Not verified:
+- Windows: it keeps the shell offline and keeps no sessions.
+- Included-AI builds with the new tool server.
+- Real GitHub issue reads.
+- Resume through the app's Work history.
+
+The installer is not rebuilt. That waits for the owner's go-ahead.
+
 ## December 2 — LLC formation preparation started
 
 Owner requested starting the LLC process. This reopens business-formation
