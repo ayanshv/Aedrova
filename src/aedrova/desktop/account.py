@@ -1208,7 +1208,7 @@ class AccountDialog(AppDialog):
 
             def invite():
                 if self.service is service:
-                    open_workspace_join_code(window, workspace)
+                    open_workspace_join_code(window, workspace, new_workspace=True)
 
             QTimer.singleShot(0, invite)
 

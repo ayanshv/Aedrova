@@ -300,6 +300,7 @@ class AgentStream(QScrollArea):
         self.setWidget(content)
         self.status_row = None
         self.status_controls = None
+        self.personal_steps = None  # (labels, flow) written for this request, once they arrive
         self.author_name = "Aedrova"
         self.character_config = None
         self.inline = False
@@ -316,8 +317,16 @@ class AgentStream(QScrollArea):
     def minimumSizeHint(self):  # noqa: N802
         return QSize(100, self.height() if self.inline else 70)
 
+    def personalize(self, labels, flow):
+        """Show the steps written for this request, now or as soon as the task list exists."""
+        self.personal_steps = (list(labels), flow)
+        checklist = getattr(self.status_row, "checklist", None)
+        if checklist is not None:
+            checklist.personalize(*self.personal_steps)
+
     def clear(self):
         self.retired_updates = []
+        self.personal_steps = None
         self.resolve_cards()
         self.scroll_timer.stop()
         if self.status_controls:
@@ -479,6 +488,11 @@ class AgentStream(QScrollArea):
         if last is not None and last.text() == text:
             return
         self.fold_decided_approvals()  # approvals decided before this update become one line
+        checklist = getattr(self.status_row, "checklist", None)
+        if checklist is not None:
+            # During the building itself, an update reports finished work: move to the next
+            # written step. Before the work starts, or on its last step, nothing moves.
+            checklist.advance_work()
         follows_an_update = bool(self.rows) and isinstance(self.rows[-1], UpdateRow)
         self.add_row(UpdateRow(text, first=not follows_an_update))
         if last is not None:
@@ -571,6 +585,8 @@ class AgentStream(QScrollArea):
             )
             self.status_row.column.addWidget(self.status_row.checklist)
             self.status_row.checklist.observe(text)
+            if self.personal_steps:
+                self.status_row.checklist.personalize(*self.personal_steps)
             self.add_row(self.status_row)
         else:
             self.status_row.summary = text

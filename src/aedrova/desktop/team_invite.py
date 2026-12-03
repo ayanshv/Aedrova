@@ -6,7 +6,8 @@ from aedrova.desktop.dialog_frame import actions, frame, heading, sheet
 from aedrova.desktop.dialogs import button, label
 
 
-def open_workspace_join_code(window, workspace):
+def open_workspace_join_code(window, workspace, *, new_workspace=False):
+    """Show the join code. For a workspace just made, the project card follows it."""
     connected = getattr(window, "connected", None)
     if not connected or not connected.active or str(window.workspace_id) != str(workspace):
         return False
@@ -25,6 +26,10 @@ def open_workspace_join_code(window, workspace):
     invite = TeamInviteDialog(window, workspace, connected)
     window.onboarding_team_invite = invite
     invite.finished.connect(lambda _: window.composer.editor.setFocus())
+    if new_workspace:
+        from aedrova.desktop.project_gate import require_project
+
+        invite.finished.connect(lambda _: require_project(window, workspace))
     invite.open()
     return True
 

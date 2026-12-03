@@ -22,6 +22,17 @@ def this_computers_motion_settings_stay_out(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def written_steps_stay_offline(monkeypatch):
+    """The checklist pass must never reach the real AI service from a test."""
+    from aedrova.agents import step_plan
+
+    def offline(*_args, **_kwargs):
+        raise ConnectionError("Tests do not reach included AI.")
+
+    monkeypatch.setattr(step_plan, "ManagedClient", offline)
+
+
+@pytest.fixture(autouse=True)
 def this_computers_installed_tools_stay_out(monkeypatch):
     """Builds in tests must not depend on, or wait for, what is installed on this machine."""
     from aedrova.agents import toolchain

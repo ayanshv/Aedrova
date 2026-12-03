@@ -266,3 +266,29 @@ def test_history_explains_current_failure_without_persisting_output(qtbot, tmp_p
     assert "Inspect saved files" in queue.dialog.details.toPlainText()
     window.account_dialog.session_closed.emit()
     assert not queue.dialog.details.toPlainText()
+
+
+def test_queue_takes_over_once_the_other_copy_quits(qtbot, tmp_path, monkeypatch):
+    window, _, _ = configured(qtbot, tmp_path, monkeypatch)
+    queue = execution_queue(window)
+    queue.timer.stop()
+    # Another copy held the lock when this one opened, then quit.
+    queue.lease.close()
+    queue.lease = None
+    monkeypatch.setattr(queue, "tick", lambda: None)
+    assert queue.submit("Build a calculator")
+    assert queue.lease
+    assert len(queue.ledger.rows("u", "w")) == 1
+
+
+def test_queue_held_elsewhere_says_why_in_chat(qtbot, tmp_path, monkeypatch):
+    window, _, _ = configured(qtbot, tmp_path, monkeypatch)
+    queue = execution_queue(window)
+    queue.timer.stop()
+    other = queue.lease
+    queue.lease = None
+    try:
+        assert not queue.submit("Build a calculator")
+        assert "another copy of Aedrova" in window.build_refusal
+    finally:
+        other.close()

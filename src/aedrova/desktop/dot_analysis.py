@@ -515,6 +515,12 @@ def start_analysis(window, task, *, bud=None, on_build=None):
         window.agent_feed.character_config = bud_avatar
         window.dot_query = job
         job.runner.cancelled = cancelled
+        from aedrova.desktop.step_plans import request_steps
+
+        # Steps named for this request replace the generic ones as soon as they are written.
+        request_steps(
+            window, task, "chat", cancelled, current=lambda: window.dot_query is job
+        )
         window.account_dialog.session_closed.connect(job.runner.cancel)
         window.activity_channel = channel
         origin = getattr(window, "agent_request_origin", None)
@@ -595,9 +601,15 @@ def start_analysis(window, task, *, bud=None, on_build=None):
                     # The build uses whatever is on screen, so it must still be this chat.
                     if (window.workspace_id, window.channel_id) == (workspace, channel):
                         window.agent_feed.clear()
+                        window.build_refusal = ""
                         if on_build(result.get("new_project", False)):
                             return
-                        text = "I could not start the build. Check the project and send it again."
+                        reason = getattr(window, "build_refusal", "")
+                        text = (
+                            f"I could not start the build: {reason}"
+                            if reason
+                            else "I could not start the build. Check the project and send it again."
+                        )
                     else:
                         text = "Send that again from this conversation and I will build it."
                     result = {"text": text, "error": True}

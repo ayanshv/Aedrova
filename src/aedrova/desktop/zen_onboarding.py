@@ -714,7 +714,9 @@ class ZenOnboarding(AppDialog):
             self.window.getting_started.open(goal=goal)
         from aedrova.desktop.team_invite import open_workspace_join_code
 
-        invited = first_run and open_workspace_join_code(self.window, self.setup.workspace)
+        invited = first_run and open_workspace_join_code(
+            self.window, self.setup.workspace, new_workspace=True
+        )
         if not invited:
             QTimer.singleShot(0, self.window.composer.editor.setFocus)
         if first_run:

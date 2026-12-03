@@ -1944,4 +1944,13 @@ def _start_background_build(window, task, *, teammate=None, bud=None, origin_cha
         dialog.background_run = False
         window.agent_activity(dialog.workspace, dialog.status.text())
         return False
+    from aedrova.desktop.step_plans import request_steps
+
+    # "Making changes" becomes the real work, named for this request, once it is written.
+    request_steps(
+        window,
+        task,
+        "build",
+        current=lambda: getattr(window, "build_dialog", None) is dialog and dialog.pending,
+    )
     return True

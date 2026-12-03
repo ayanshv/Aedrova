@@ -57,10 +57,18 @@ class ExecutionQueue(QObject):
         return str(user.id) if user else ""
 
     def submit(self, task, *, teammate=None, bud=None):
+        self.window.build_refusal = ""
         if not self.lease:
-            self.window.notify(
-                "Another Aedrova instance owns the build queue. Close it and reopen this app."
+            # The copy that held the queue when this one opened may have quit since.
+            self.lease = self.ledger.lock()
+            if self.lease:
+                self.ledger.recover()
+        if not self.lease:
+            self.window.build_refusal = (
+                "another copy of Aedrova is open and running builds. "
+                "Quit that copy, then send this again."
             )
+            self.window.notify("Another copy of Aedrova is open. Quit it to build here.")
             return False
         user = self.identity()
         saved = scope(binding(self.window))

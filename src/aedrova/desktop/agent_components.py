@@ -263,6 +263,7 @@ CHAT_STEPS = (
     ("context", "Gathering context"),
     ("respond", "Putting the reply together"),
 )
+CHAT_PHASE = {"access": 0, "context": 1 / 3, "respond": 2 / 3}  # how far a reply has come
 BUILD_STEPS = (
     ("copy", "Preparing a safe copy of your project"),
     ("plan", "Reading the project and planning"),
@@ -309,8 +310,70 @@ class StepChecklist(QWidget):
     def current(self):
         return next((s for s in self.steps if s["state"] == "running"), None)
 
+    # -- steps written for this request ------------------------------------
+    @staticmethod
+    def personal_index(key):
+        return int(key[1:]) if key[:1] == "p" and key[1:].isdigit() else None
+
+    def personal_keys(self):
+        return [s["key"] for s in self.steps if self.personal_index(s["key"]) is not None]
+
+    def personalize(self, labels, flow=None):
+        """Name the real work: the request's own steps replace the generic ones.
+
+        Chat replies swap the whole list; a build keeps its safety rows (the copy, planning
+        and checks) and replaces only "Making changes". Progress still comes from what the
+        agent actually reports, so a row is never ticked ahead of the work.
+        """
+        if not labels or self.personal_keys():
+            return
+        if not self.flow:
+            self.seed(flow or "chat")
+        made = [
+            {"key": f"p{i}", "label": label, "state": "pending", "commands": []}
+            for i, label in enumerate(labels)
+        ]
+        if self.flow == "chat":
+            running = self.current()
+            reached = CHAT_PHASE.get(running["key"], 0) if running else 0
+            commands = running["commands"] if running else []
+            extras = [s for s in self.steps if s["key"] not in dict(CHAT_STEPS)]
+            self.steps = made + extras
+            self.phase_to(reached)
+            if self.current() is not None:
+                self.current()["commands"] = commands
+        else:
+            build = self.find("build")
+            at = self.steps.index(build) if build else len(self.steps)
+            started = build is not None and build["state"] != "pending"
+            if build is not None:
+                self.steps.remove(build)
+            self.steps[at:at] = made
+            if started:
+                self.begin("p0")
+        self.rebuild()
+
+    def phase_to(self, fraction):
+        keys = self.personal_keys()
+        if keys:
+            self.begin(keys[min(len(keys) - 1, int(fraction * len(keys)))])
+
+    def advance_work(self):
+        """The agent said it finished something: move to its next step, never past the last."""
+        if self.flow != "build":
+            return False
+        step = self.current()
+        keys = self.personal_keys()
+        if step is None or step["key"] not in keys or step["key"] == keys[-1]:
+            return False
+        self.begin(keys[keys.index(step["key"]) + 1])
+        self.rebuild()
+        return True
+
     @staticmethod
     def rank(key):
+        if key[:1] == "p" and key[1:].isdigit():
+            return 2 + int(key[1:]) / 1000  # after planning, before checks
         for order in (CHAT_STEPS, BUILD_STEPS):
             for position, (name, _) in enumerate(order):
                 if name == key:
@@ -326,6 +389,17 @@ class StepChecklist(QWidget):
         return {"sources": "Checking sources", "work": "Working"}.get(key, key.capitalize())
 
     def start(self, key, label=None):
+        keys = self.personal_keys()
+        if keys and self.flow == "chat" and key in CHAT_PHASE:
+            self.phase_to(CHAT_PHASE[key])
+            return
+        if keys and self.flow == "build" and key == "build":
+            if not any(s["state"] != "pending" for s in self.steps if s["key"] in keys):
+                self.begin(keys[0])
+            return
+        self.begin(key, label)
+
+    def begin(self, key, label=None):
         step = self.find(key)
         if step is None:
             text = label or self.default_label(key)
@@ -359,7 +433,12 @@ class StepChecklist(QWidget):
             return
         position = self.steps.index(step)
         for other in list(self.steps[:position]):
-            if other["state"] == "pending" and not other["commands"] and self.flow == "chat":
+            if (
+                other["state"] == "pending"
+                and not other["commands"]
+                and self.flow == "chat"
+                and self.personal_index(other["key"]) is None
+            ):
                 self.steps.remove(other)  # skipped: it never applied to this request
             elif other["state"] in {"running", "pending"}:
                 self.close_commands(other)
@@ -406,7 +485,8 @@ class StepChecklist(QWidget):
                 step = self.find("plan" if self.flow == "build" else "context")
                 self.start(step["key"] if step else "work", "Working")
                 step = self.current()
-            if self.flow == "build" and TESTS.search(command) and step["key"] == "build":
+            working = step["key"] == "build" or self.personal_index(step["key"]) is not None
+            if self.flow == "build" and TESTS.search(command) and working:
                 self.start("checks")
                 step = self.current()
             step["commands"] = (step["commands"] + [{"text": command, "state": "running"}])[-4:]
