@@ -11,6 +11,7 @@ import importlib.util
 import json
 import re
 import socket
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +22,17 @@ class RunPlan:
     problem: str | None = None
     name: str = ""
     port: int | None = None
+
+
+def on_windows():
+    return sys.platform == "win32"
+
+
+def terminal_steps(folder, command):
+    """How to run one command in the project folder, in the words of this computer's shell."""
+    if on_windows():
+        return f'In PowerShell, run `cd "{folder}"`, then `{command}`'
+    return f'In Terminal, run `cd "{folder}" && {command}`'
 
 
 def free_port():
@@ -72,23 +84,25 @@ def plan_run(folder, found, *, port, importable=importable):
     ).lower():
         if not importable("streamlit"):
             return RunPlan(
-                problem=f"{name} needs Streamlit, which isn't installed. In Terminal, run "
-                f'`cd "{folder}" && pip install -r requirements.txt`, then ask me to open '
-                "it again.",
+                problem=f"{name} needs Streamlit, which isn't installed. "
+                + terminal_steps(folder, "pip install -r requirements.txt")
+                + ", then ask me to open it again.",
                 name=name,
             )
+        python = "python" if on_windows() else "python3"
         command = (
-            f"python3 -m streamlit run app.py --server.headless true "
+            f"{python} -m streamlit run app.py --server.headless true "
             f"--server.address 127.0.0.1 --server.port {port}"
         )
         return RunPlan(command=command, name=name, port=port)
     if (folder / "index.html").is_file():
-        if not found.get("python3"):
+        python = "python" if on_windows() else "python3"
+        if not found.get(python):
             return RunPlan(
                 problem=f"{name} is a web page, but Python 3 isn't installed to show it.", name=name
             )
         return RunPlan(
-            command=f"python3 -m http.server {port} --bind 127.0.0.1", name=name, port=port
+            command=f"{python} -m http.server {port} --bind 127.0.0.1", name=name, port=port
         )
     return RunPlan(
         problem=f"I couldn't tell how to start {name}. Tell me the command, for example "
@@ -107,10 +121,14 @@ def plan_node(folder, found, name):
         return RunPlan(problem=f"{name} has no dev or start script in package.json.", name=name)
     runner = next((tool for tool in ("bun", "pnpm", "yarn", "npm") if found.get(tool)), None)
     if runner is None or (runner == "npm" and not found.get("node")):
+        where = (
+            "this PC. Install it from nodejs.org"
+            if on_windows()
+            else "this Mac. Install it from nodejs.org (or run `brew install node` in Terminal)"
+        )
         return RunPlan(
-            problem=f"{name} needs Node.js, which isn't installed on this Mac. Install it from "
-            f"nodejs.org (or run `brew install node` in Terminal), then ask me to open {name} "
-            "again.",
+            problem=f"{name} needs Node.js, which isn't installed on {where}, then ask me to "
+            f"open {name} again.",
             name=name,
         )
     if not (folder / "node_modules").is_dir():
@@ -118,8 +136,9 @@ def plan_node(folder, found, name):
             runner, "npm install"
         )
         return RunPlan(
-            problem=f"{name}'s packages aren't installed yet, and I can't download them. In "
-            f'Terminal, run `cd "{folder}" && {install}`, then ask me to open {name} again.',
+            problem=f"{name}'s packages aren't installed yet, and I can't download them. "
+            + terminal_steps(folder, install)
+            + f", then ask me to open {name} again.",
             name=name,
         )
     command = f"{runner} run {script}" if runner != "yarn" else f"yarn {script}"

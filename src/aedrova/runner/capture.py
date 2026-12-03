@@ -1,7 +1,8 @@
-"""A picture of a window the agent's app opened. macOS only, and only that app's own windows.
+"""A picture of a window the agent's app opened, and only that app's own windows.
 
-Screen Recording is a permission macOS lets only the person grant. Without it the picture would
-show other windows or nothing, so capture is refused until it is on.
+On a Mac, Screen Recording is a permission macOS lets only the person grant. Without it the
+picture would show other windows or nothing, so capture is refused until it is on. Windows has
+no such permission; `win_capture` draws the window with PrintWindow.
 """
 
 import ctypes
@@ -31,6 +32,8 @@ def _core_graphics():
 
 
 def has_permission():
+    if sys.platform == "win32":
+        return True
     if sys.platform != "darwin":
         return False
     try:
@@ -49,6 +52,10 @@ def ask_permission():
 
 def windows_of(pids):
     """Visible, ordinary windows owned by these processes, largest first."""
+    if sys.platform == "win32":
+        from aedrova.runner import win_capture
+
+        return win_capture.windows_of(pids)
     try:
         result = subprocess.run(
             ["osascript", "-l", "JavaScript", "-e", WINDOW_LIST],
@@ -71,6 +78,10 @@ def capture(window_id, destination):
     """Save one window as a PNG, without its shadow. Returns the path."""
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        from aedrova.runner import win_capture
+
+        return win_capture.capture(window_id, destination)
     subprocess.run(
         ["screencapture", "-x", "-o", "-l", str(int(window_id)), str(destination)],
         check=True,

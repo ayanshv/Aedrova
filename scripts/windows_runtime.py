@@ -78,8 +78,8 @@ def data_arguments(folder):
     return arguments
 
 
-def check_browser_tools(command, timeout=60):
-    """The agent talks to the browser tool server over pipes, so a windowed build must too."""
+def check_tool_server(command, name, timeout=60):
+    """The agent talks to its tool servers over pipes, so a windowed build must too."""
     request = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -106,11 +106,11 @@ def check_browser_tools(command, timeout=60):
         process.stdin.close()
         process.stdout.close()
     try:
-        name = json.loads(reply)["result"]["serverInfo"]["name"]
+        answered = json.loads(reply)["result"]["serverInfo"]["name"]
     except (ValueError, KeyError, TypeError):
-        name = None
-    if name != "aedrova-browser":
-        raise RuntimeError("The packaged browser tool server did not answer.")
+        answered = None
+    if answered != name:
+        raise RuntimeError(f"The packaged tool server {name} did not answer.")
 
 
 def check_build(folder):
@@ -127,4 +127,6 @@ def check_build(folder):
     ).stdout.strip()
     if version != f"codex-cli {CODEX_VERSION}":
         raise RuntimeError(f"The packaged coding runtime reported an unexpected version: {version}")
-    check_browser_tools([str(Path(folder) / "Aedrova.exe"), "--browser-mcp"])
+    exe = str(Path(folder) / "Aedrova.exe")
+    check_tool_server([exe, "--browser-mcp"], "aedrova-browser")
+    check_tool_server([exe, "--run-mcp"], "aedrova-run")

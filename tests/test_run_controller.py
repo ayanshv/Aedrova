@@ -288,3 +288,25 @@ def test_process_tree_and_ports_parse_system_output(monkeypatch):
 
     monkeypatch.setattr(process.subprocess, "run", lambda *a, **k: Lsof())
     assert process.listening_ports({11, 12}) == [3000, 5173]
+
+
+def test_a_windows_sandbox_that_cannot_be_set_up_is_said_plainly(control, monkeypatch):
+    import sys
+
+    from aedrova.agents.windows_sandbox import SETUP_FAILED
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    controller = control()
+    original = FakeApp.start
+
+    def refused(self, command, private_paths):
+        original(self, command, private_paths)
+        self.up = False
+        self.output = "Error: windows sandbox setup failed: elevation was cancelled"
+
+    monkeypatch.setattr(FakeApp, "start", refused)
+    with pytest.raises(policy.Refusal) as refusal:
+        run(controller, "start", command="npm run dev")
+    assert str(refusal.value) == policy.WINDOWS_SETUP_FAILED
+    assert "administrator" in policy.WINDOWS_SETUP_FAILED
+    assert SETUP_FAILED != policy.WINDOWS_SETUP_FAILED  # this one is about the app, not a build

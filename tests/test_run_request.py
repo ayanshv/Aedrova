@@ -2,9 +2,17 @@
 
 import json
 
+import pytest
+
 from aedrova.agents import run_request as rr
 
 ALL = {"python3": "Python 3.9.6", "node": "v22.0.0", "npm": "10.0.0", "bun": None, "pnpm": None}
+
+
+@pytest.fixture(autouse=True)
+def on_a_mac(monkeypatch):
+    """The wording and commands below are the Mac's; Windows has its own tests at the end."""
+    monkeypatch.setattr(rr, "on_windows", lambda: False)
 
 
 def project(tmp_path, files):
@@ -120,3 +128,39 @@ def test_an_empty_project_folder_says_the_build_was_not_applied_yet(tmp_path):
 def test_a_folder_with_only_hidden_files_counts_as_empty(tmp_path):
     (tmp_path / ".DS_Store").write_text("x")
     assert "empty" in rr.plan_run(tmp_path, ALL, port=1).problem
+
+
+# -- Windows -------------------------------------------------------------------------------
+
+WINDOWS = {"python": "Python 3.12.0", "node": "v22.0.0", "npm": "10.0.0"}
+
+
+@pytest.fixture
+def on_windows(monkeypatch):
+    monkeypatch.setattr(rr, "on_windows", lambda: True)
+
+
+def test_on_windows_a_web_page_is_served_with_python_exe(tmp_path, on_windows):
+    folder = project(tmp_path, {"index.html": "<h1>hi</h1>"})
+    plan = rr.plan_run(folder, WINDOWS, port=4321)
+    assert plan.command == "python -m http.server 4321 --bind 127.0.0.1"
+
+
+def test_on_windows_a_streamlit_app_runs_with_python_exe(tmp_path, on_windows):
+    folder = project(
+        tmp_path, {"app.py": "import streamlit as st\n", "requirements.txt": "streamlit\n"}
+    )
+    plan = rr.plan_run(folder, WINDOWS, port=8501, importable=lambda _: True)
+    assert plan.command.startswith("python -m streamlit run app.py")
+
+
+def test_on_windows_missing_tools_are_explained_for_a_pc(tmp_path, on_windows):
+    folder = project(tmp_path, {"package.json": {"name": "forma", "scripts": {"dev": "vite"}}})
+    problem = rr.plan_run(folder, {"node": None, "npm": None}, port=1).problem
+    assert "this PC" in problem and "nodejs.org" in problem
+    assert "Mac" not in problem and "brew" not in problem
+    problem = rr.plan_run(folder, WINDOWS, port=1).problem
+    assert "PowerShell" in problem and "npm install" in problem and str(folder) in problem
+    assert "Terminal" not in problem and "&&" not in problem
+    page = project(tmp_path / "page", {"index.html": "<h1>hi</h1>"})
+    assert "Python" in rr.plan_run(page, {"python": None}, port=1).problem

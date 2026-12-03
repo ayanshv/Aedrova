@@ -191,3 +191,20 @@ def test_packaging_accepts_only_the_pinned_runtime_files(monkeypatch, tmp_path):
     (tmp_path / "bin/codex.exe").write_bytes(b"something else")
     with pytest.raises(ValueError, match="not the file from the Codex"):
         windows_runtime.locate()
+
+
+def test_the_finished_build_checks_both_tool_servers_answer(monkeypatch, tmp_path):
+    checked = []
+    monkeypatch.setattr(windows_runtime, "verify", lambda folder: None)
+
+    class Version:
+        stdout = f"codex-cli {windows_runtime.CODEX_VERSION}\n"
+
+    monkeypatch.setattr(windows_runtime.subprocess, "run", lambda *a, **k: Version())
+    monkeypatch.setattr(
+        windows_runtime,
+        "check_tool_server",
+        lambda command, name: checked.append((command[-1], name)),
+    )
+    windows_runtime.check_build(tmp_path)
+    assert checked == [("--browser-mcp", "aedrova-browser"), ("--run-mcp", "aedrova-run")]

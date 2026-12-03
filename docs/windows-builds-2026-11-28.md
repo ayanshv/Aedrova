@@ -48,3 +48,45 @@ error; they never run unsandboxed.
 
 Also unverified: tools installed under the user profile (for example a per-user Python or Node)
 may not be readable inside the sandbox, and very deep project paths may exceed Windows limits.
+
+## Running the app and polish rounds on Windows (2026-12-02)
+
+The agent's `app_start` and `app_screenshot` tools, "@Aedrova open <project>", and the
+look-and-fix polish rounds after a build now work on Windows as they do on a Mac. Before this
+they were switched off on Windows.
+
+- The app runs through the bundled runtime's `codex sandbox` in the same elevated Windows
+  sandbox that builds use (`-c windows.sandbox="elevated"`, permission profile `aedrova_run`).
+  It can write only inside the project and its scratch folder beside it. `.git`, `.env` files
+  and `.claude`, `.codex` and `.agents` stay out of reach, and the network is off.
+- The folder of the app's own program (for example where Node.js or Python is installed) is
+  made readable inside the sandbox. Nothing else outside the project is added.
+- The app and everything it starts are held in a Windows job object. Stop runs
+  `taskkill /T /F` on the tree, then closes the job, which ends whatever is left.
+- Processes come from the Windows process snapshot and ports from `netstat -ano`.
+- Pictures use PrintWindow, so they show only the app's own window. Windows has no Screen
+  Recording permission to turn on.
+- If the sandbox cannot be set up (the administrator prompt was refused), the agent and the
+  person are told so plainly and the app does not start. If the coding runtime is missing,
+  running the app is refused and the person is told to reinstall Aedrova.
+- The packaging script now also checks that `Aedrova.exe --run-mcp` answers.
+- CI job "Windows app sandbox (real)" installs Codex 0.155.1 on a GitHub Windows runner and
+  runs a real app through the sandbox and captures a real window. It does not block the
+  release while Windows is unverified on a real PC.
+
+Not yet known, and to check on a real PC:
+
+1. Ask the agent to build a small web app and run it. The page must open in the Aedrova
+   browser at `http://localhost:<port>`. This proves the sandboxed server can be reached on
+   localhost while the network is off. On a Mac, Codex's network-off sandbox also blocks
+   localhost, which is why the Mac uses its own profile; on Windows this is unverified.
+2. Ask the agent to build a small desktop window app (for example with Python's tkinter) and
+   take a screenshot. The picture must show only that window. The sandboxed app runs as a
+   separate Windows user, so its window may not be visible to Aedrova on some setups.
+3. Ask it to fetch a web page from inside the app. It must fail.
+4. Press Stop. Check Task Manager: no `node`, `python` or `codex` process from the app may
+   remain.
+5. Say "@Aedrova open <project>" for a project with an `index.html`. It must open in the
+   browser panel. Then say "stop <project>".
+6. Run a project whose start command is an npm script (`npm run dev`). npm is a `.cmd` file;
+   confirm the sandbox starts it.

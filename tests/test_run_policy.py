@@ -107,7 +107,9 @@ def test_allowance_decides_whether_to_ask(mode, expected):
     assert policy.decide(None) == "ask" and policy.decide("nonsense") == "ask"
 
 
-@pytest.mark.skipif(not policy.available(), reason="needs the macOS sandbox")
+@pytest.mark.skipif(
+    sys.platform != "darwin" or not policy.available(), reason="needs the macOS sandbox"
+)
 def test_a_real_app_runs_in_the_sandbox_and_cannot_leave_it(project, tmp_path):
     """Runs a real command through sandbox-exec: the profile must parse and must hold."""
     home = tmp_path / "home"
@@ -155,7 +157,9 @@ def test_a_real_app_runs_in_the_sandbox_and_cannot_leave_it(project, tmp_path):
     assert (project / "ok.txt").exists() and not leaked
 
 
-@pytest.mark.skipif(not policy.available(), reason="needs the macOS sandbox")
+@pytest.mark.skipif(
+    sys.platform != "darwin" or not policy.available(), reason="needs the macOS sandbox"
+)
 def test_stop_ends_the_app_and_its_children(project):
     (project / "app.py").write_text("import time\ntime.sleep(60)\n")
     app = AppProcess(project)

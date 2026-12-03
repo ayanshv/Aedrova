@@ -3,9 +3,12 @@
 The agent never gets a shell outside its own sandbox. It asks Aedrova to start one command in
 the project folder, and Aedrova starts it inside an operating system sandbox that keeps
 credentials unreadable, writes inside the project and temporary folders, and the network on this
-computer only. Where no such sandbox exists (Windows today), running the app is refused.
+computer only. On a Mac that sandbox is `sandbox-exec`. On Windows it is the same elevated
+Codex sandbox that builds run in, reached through the bundled runtime's `codex sandbox`. Where
+neither can be set up, running the app is refused.
 """
 
+import json
 import os
 import re
 import shlex
@@ -61,14 +64,42 @@ class Refusal(Exception):
     """Something the runner will not do in any access mode. The message is for the person."""
 
 
+WINDOWS_PROFILE = "aedrova_run"
+WINDOWS_SETUP_FAILED = (
+    "Windows could not start the sandbox your app runs in. The first time, Windows asks for "
+    "administrator approval to set it up. Ask again and choose Yes when Windows asks. If you "
+    "cannot approve it, ask whoever manages this computer. Your app was not started."
+)
+
+
+def windows_setup_failed(output):
+    """True when Codex's own output says the Windows sandbox could not be set up."""
+    return sys.platform == "win32" and "sandbox" in str(output or "").lower()
+
+
+def windows_runtime():
+    """The coding runtime whose sandbox runs the app on Windows, or None when it is missing."""
+    from aedrova.agents.runtime import executable
+
+    try:
+        return executable("codex")
+    except ValueError:
+        return None
+
+
 def available():
-    """True where the app can be run inside a sandbox. Windows has none yet."""
+    """True where the app can be run inside a sandbox."""
+    if sys.platform == "win32":
+        return windows_runtime() is not None
     return sys.platform == "darwin" and os.access(SANDBOX, os.X_OK)
 
 
 def unavailable_reason():
     if sys.platform == "win32":
-        return "Running your app from the agent is not available on Windows yet."
+        return (
+            "Running your app needs Aedrova's coding runtime, which is missing from this "
+            "installation. Reinstall Aedrova, then try again."
+        )
     return "Running your app from the agent needs the macOS sandbox, which is not available here."
 
 
@@ -105,6 +136,57 @@ def scrubbed_environment(base):
     env["CI"] = "1"  # dev servers that would open a browser or ask a question stay quiet
     env["BROWSER"] = "none"
     return env
+
+
+def windows_environment(base, *, scratch, codex_home):
+    """What a Windows app needs to start, with its temporary files kept in the scratch folder.
+
+    No tokens, keys or profile folders. CODEX_HOME is where the sandbox setup is recorded.
+    """
+    from aedrova.agents.windows_sandbox import SHELL_VARIABLES
+
+    host = {key.upper(): value for key, value in base.items()}
+    env = {key: host[key] for key in (*SHELL_VARIABLES, "PATH") if key in host}
+    env["TEMP"] = env["TMP"] = str(scratch)
+    env["CODEX_HOME"] = str(codex_home)
+    env["NO_COLOR"] = "1"
+    env["CI"] = "1"
+    env["BROWSER"] = "none"
+    return env
+
+
+def windows_command(codex, project, args, scratch, readable=()):
+    """`codex sandbox` in the elevated Windows sandbox: writes in the project and scratch folder
+    only, `.git` and secrets out of reach, and no network.
+
+    `readable` adds folders the app's own program needs, such as where Node.js is installed.
+    """
+    root = Path(project).resolve()
+    paths = {":minimal": "read", str(root): "write", str(Path(scratch).resolve()): "write"}
+    for folder in readable:
+        paths.setdefault(str(Path(folder).resolve()), "read")
+    paths[str(root / ".git")] = "read"
+    for private in (".claude", ".codex", ".agents"):
+        paths[str(root / private)] = "deny"
+    paths[str(root / "**/.env*")] = "deny"
+    table = "{" + ",".join(json.dumps(k) + "=" + json.dumps(v) for k, v in paths.items()) + "}"
+    from aedrova.agents.windows_sandbox import SANDBOX_ARGUMENTS
+
+    return [
+        str(codex),
+        "sandbox",
+        *SANDBOX_ARGUMENTS,
+        "-c",
+        f"permissions.{WINDOWS_PROFILE}.filesystem=" + table,
+        "-c",
+        f"permissions.{WINDOWS_PROFILE}.network.enabled=false",
+        "-P",
+        WINDOWS_PROFILE,
+        "-C",
+        str(root),
+        "--",
+        *args,
+    ]
 
 
 def _quote(path):

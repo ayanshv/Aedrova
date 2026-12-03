@@ -59,7 +59,11 @@ class RunController:
             raise policy.Refusal("The person did not allow running the app.")
         self.app.start(command, self.private_paths)
         self.emit("Running the app: " + command)
-        return self.wait_until_up() + "\n" + self.report()
+        state = self.wait_until_up()
+        if not self.app.running and policy.windows_setup_failed(self.app.logs(30)):
+            self.shutdown()
+            raise policy.Refusal(policy.WINDOWS_SETUP_FAILED)
+        return state + "\n" + self.report()
 
     def wait_until_up(self):
         deadline = time.monotonic() + policy.START_WAIT

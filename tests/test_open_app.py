@@ -1,12 +1,21 @@
 """'@Aedrova open forma' starts the connected project and shows it, without asking a model."""
 
+import sys
+
 import pytest
 from test_connected import setup
 
 from aedrova.desktop import open_app
 from aedrova.desktop.projects import save_binding
 
-TOOLS = {"python3": "Python 3.9.6", "node": None, "npm": None, "bun": None}
+TOOLS = {
+    "python3": "Python 3.9.6",
+    "python": "Python 3.12.0",  # Windows names it python.exe
+    "node": None,
+    "npm": None,
+    "bun": None,
+}
+PYTHON = "python" if sys.platform == "win32" else "python3"
 
 
 class FakeApp:
@@ -78,7 +87,7 @@ def test_open_forma_serves_a_web_page_and_shows_it(qtbot, tmp_path, opened):
         lambda: window.dot_query is None and bool(window.connected.agent_replies), timeout=5000
     )
     controller = FakeController.made[0]
-    assert controller.started == "python3 -m http.server 4321 --bind 127.0.0.1"
+    assert controller.started == f"{PYTHON} -m http.server 4321 --bind 127.0.0.1"
     assert opened == ["http://localhost:4321"]
     reply = last_reply(window)
     assert "forma" in reply.lower() and "http://localhost:4321" in reply
@@ -175,7 +184,7 @@ def test_every_command_the_planner_writes_passes_the_run_policy(tmp_path):
     from aedrova.agents import run_request
     from aedrova.runner import policy
 
-    found = {"python3": "3", "node": "1", "npm": "1", "bun": None, "pnpm": None}
+    found = {"python3": "3", "python": "3", "node": "1", "npm": "1", "bun": None, "pnpm": None}
     shapes = {
         "web": {"index.html": "x"},
         "node": {"package.json": '{"scripts": {"dev": "vite"}}', "node_modules/x": ""},
@@ -196,7 +205,7 @@ def test_a_real_page_really_starts_in_the_sandbox_and_stops(tmp_path):
 
     from aedrova.runner import policy
 
-    if not policy.available():
+    if sys.platform != "darwin" or not policy.available():
         pytest.skip("needs the macOS sandbox")
     (tmp_path / "index.html").write_text("<h1>Forma</h1>")
     outcome = open_app.start_work(tmp_path, None)
