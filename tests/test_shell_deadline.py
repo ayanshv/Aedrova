@@ -85,4 +85,6 @@ def test_agent_can_search_the_web_and_read_the_users_files_but_not_secrets(tmp_p
     assert json.dumps(str(project.resolve())) + '="write"' in table
     assert json.dumps(root + "/.ssh") + '="deny"' in table
     assert json.dumps(root + "/**/.env*") + '="deny"' in table
-    assert "permissions.aedrova.network.enabled=false" in args
+    # Owner decision 2026-12-03: registries and docs only, through Codex's domain proxy.
+    assert "features.network_proxy=true" in args
+    assert any('"pypi.org"="allow"' in a for a in args)
