@@ -1,6 +1,7 @@
 import pytest
 
 from aedrova.agents.replies import WEB_INSTRUCTION, reply_request, wants_web
+from aedrova.agents.runtime import BuildCancelled
 from aedrova.desktop.agent_components import StepChecklist
 
 
@@ -270,6 +271,6 @@ def test_a_cancelled_run_is_not_continued(monkeypatch, tmp_path):
         monkeypatch, tmp_path, [runtime.codex_failure("nothing recognised"), "never reached"]
     )
     runner.cancelled.set()
-    with pytest.raises(RuntimeError):
+    with pytest.raises(BuildCancelled):  # a stopped run reads as cancelled
         runner.codex(tmp_path, "build it", plan=False)
     assert len(prompts) == 1

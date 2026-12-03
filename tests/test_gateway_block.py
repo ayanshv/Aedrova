@@ -4,6 +4,7 @@ import pytest
 
 from aedrova.agents import runtime
 from aedrova.agents.ledger import RunLedger
+from aedrova.agents.runtime import BuildCancelled
 
 PAGE = (
     'unexpected status 403 Forbidden: <!DOCTYPE html>\n<html lang="en">\n <head>\n '
@@ -92,7 +93,7 @@ def test_a_cancelled_run_is_not_retried(monkeypatch, tmp_path):
 
     monkeypatch.setattr(value, "_run_codex", run)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(BuildCancelled):  # a stopped run reads as cancelled
         value.codex(tmp_path, "build", plan=False)
     assert len(attempts) == 1
 

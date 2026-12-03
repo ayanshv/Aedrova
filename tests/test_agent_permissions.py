@@ -187,7 +187,8 @@ def fake_server(
         """
 import sys,json
 assert 'app-server' in sys.argv
-assert 'features.network_proxy=true' in sys.argv and any('"pypi.org"="allow"' in a for a in sys.argv)
+assert 'features.network_proxy=true' in sys.argv
+assert any('"pypi.org"="allow"' in a for a in sys.argv)
 assert 'web_search="live"' in sys.argv
 assert 'shell_environment_policy.inherit="none"' in sys.argv
 assert any(x.startswith('permissions.aedrova.filesystem=') for x in sys.argv)
