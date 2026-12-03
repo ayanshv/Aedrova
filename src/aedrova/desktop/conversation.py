@@ -839,6 +839,12 @@ class WorkingPill(QPushButton):
         self.dots.move(self.PAD, (self.HEIGHT - self.dots.height()) // 2)
         self.hide()
 
+    def set_waiting(self, waiting):
+        """Waiting for the person is not working: the dots rest and the colour changes."""
+        self.setProperty("waiting", bool(waiting))
+        self.dots.set_resting(bool(waiting))
+        self.update()
+
     def fit(self, available):
         """Wide enough for the step, never wider than the list."""
         metrics = self.fontMetrics()
@@ -857,7 +863,7 @@ class WorkingPill(QPushButton):
         painter.setPen(QPen(QColor(t.border), 1))
         painter.drawRoundedRect(box, box.height() / 2, box.height() / 2)
         left = self.PAD + self.dots.width() + 8
-        painter.setPen(QColor(t.secondary))
+        painter.setPen(QColor(t.link if self.property("waiting") else t.secondary))
         painter.setFont(self.font())
         text = self.fontMetrics().elidedText(
             self.text(), Qt.TextElideMode.ElideRight, self.width() - left - self.ARROW - self.PAD
@@ -932,6 +938,7 @@ class MessageView(QListView):
         self.verticalScrollBar().valueChanged.connect(lambda *_: self.update_unread_jump())
         self.agent_working = False
         self.agent_hint = ""
+        self.jump_animation = None
         self.working_pill = WorkingPill(self)
         self.working_pill.clicked.connect(self.show_latest)
         self.verticalScrollBar().valueChanged.connect(lambda *_: self.update_working_pill())
@@ -1586,6 +1593,7 @@ class MessageView(QListView):
 
     def wheelEvent(self, event):  # noqa: N802
         self._scroll_target = None
+        self.stop_jump()  # the person is steering now
 
 
 
@@ -1679,6 +1687,7 @@ class MessageView(QListView):
             self.agent_message_id = "agent-" + str(uuid4())
             self.agent_anchor = self.source_messages[-1].id if self.source_messages else None
         self.show_messages(self.source_messages, force=True)
+        self.update_working_pill()
         # Rows added just now are not shown yet, so they were not counted. Ask once more
         # when they are, or the end of the message ends up beyond what can be scrolled.
         QTimer.singleShot(0, self, self.confirm_agent_height)
@@ -1895,23 +1904,58 @@ class MessageView(QListView):
     def update_working_pill(self):
         """Shown only while the agent works here and its end is scrolled out of view."""
         bar = self.verticalScrollBar()
-        away = bar.maximum() > 0 and bar.value() < bar.maximum() - 24
         pill = self.working_pill
-        if not (self.agent_working and self.agent_visible and away):
+        # It takes a real scroll to bring the pill up and a real return to take it away, so it
+        # never flickers while the person hovers near the end.
+        distance = bar.maximum() - bar.value()
+        away = bar.maximum() > 0 and distance >= (24 if pill.isVisible() else 80)
+        feed = getattr(self, "agent_feed", None)
+        waiting = feed.waiting_text() if feed is not None else ""
+        if not ((self.agent_working or waiting) and self.agent_visible and away):
             pill.hide()
             return
-        pill.setText(self.agent_hint or "Working…")
+        pill.set_waiting(bool(waiting))
+        pill.setText(waiting or self.agent_hint or "Working…")
         pill.fit(self.viewport().width())
         pill.move(
             (self.viewport().width() - pill.width()) // 2,
             self.viewport().height() - pill.height() - 14,
         )
+        arriving = not pill.isVisible()
         pill.show()
         pill.raise_()
+        if arriving:
+            motion.fade_in(pill, motion.FAST)  # it arrives; it never pops
+
+    def stop_jump(self):
+        if self.jump_animation is not None:
+            self.jump_animation.stop()
+            self.jump_animation.deleteLater()
+            self.jump_animation = None
 
     def show_latest(self):
+        """Glide to the live end, so you can see where you were. Reduced motion just jumps."""
         self._cancel_scroll()
-        self.scrollToBottom()
+        self.stop_jump()
+        bar = self.verticalScrollBar()
+        if motion.reduced() or bar.maximum() - bar.value() < 2:
+            self.scrollToBottom()
+            return
+        animation = QVariantAnimation(self)
+        animation.setDuration(240)
+        animation.setStartValue(bar.value())
+        animation.setEndValue(bar.maximum())
+        animation.setEasingCurve(motion.ease_out())
+        animation.valueChanged.connect(lambda value: bar.setValue(int(value)))
+
+        def landed():
+            self.jump_animation = None
+            animation.deleteLater()
+            self.scrollToBottom()  # the end may have moved while it glided
+
+        animation.finished.connect(landed)
+        self.jump_animation = animation
+        animation.start()
 
     def jump_to_unread(self):
         index = self.unread_index()

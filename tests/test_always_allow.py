@@ -154,3 +154,110 @@ def test_project_settings_list_what_was_remembered_and_can_revoke_it(qtbot, tmp_
     assert permissions.allowed_rules(window) == []
     assert dialog.revoke_allowed.isHidden()
     assert "Always allow" in dialog.allowed_summary.text()  # says how to add one
+
+
+def test_one_decided_approval_stays_a_single_quiet_line_not_a_summary_of_one(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    feed = window.agent_feed
+    feed.add_approval("Bash", {"command": "ls one"}).allow.click()
+    feed.add_approval("Bash", {"command": "ls two"})
+    assert not [row for row in feed.rows if isinstance(row, ApprovalLog)]  # nothing to fold yet
+    assert len(feed.cards()) == 2
+
+
+def test_approvals_split_by_an_update_do_not_leave_a_stray_summary_and_a_stray_line(
+    qtbot, tmp_path
+):
+    window, _ = setup(qtbot, tmp_path)
+    feed = window.agent_feed
+    feed.add_approval("Bash", {"command": "ls one"}).allow.click()
+    feed.add_approval("Bash", {"command": "ls two"}).allow.click()
+    feed.add_narration("The layout is done.")
+    feed.add_approval("Bash", {"command": "ls three"})
+    logs = [row for row in feed.rows if isinstance(row, ApprovalLog)]
+    decided = [row for row in feed.cards() if row.resolved]
+    assert len(logs) == 1 and logs[0].summary_text() == "Allowed 2"
+    assert decided == []  # every decided approval is inside the summary
+
+
+def test_a_lone_decided_approval_after_an_update_stays_one_line(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    feed = window.agent_feed
+    feed.add_approval("Bash", {"command": "ls one"}).allow.click()
+    feed.add_narration("Now the next step.")
+    feed.add_approval("Bash", {"command": "ls two"})
+    assert not [row for row in feed.rows if isinstance(row, ApprovalLog)]
+
+
+def test_an_approval_names_where_the_command_runs(qtbot):
+    from aedrova.desktop.agent_components import describe
+
+    assert describe("Bash", {"command": "ls"})[0] == "Run a command in your build copy"
+    assert describe("Bash", {"command": "ls"}, "your project")[0] == "Run a command in your project"
+    assert describe("Edit", {"paths": ["a"]}, "your project")[0] == "Change files in your project"
+
+
+def test_on_a_branch_the_card_says_which_branch_and_that_it_is_the_real_project(qtbot):
+    card = ApprovalCard("Bash", SEARCH, where="your project", branch="aedrova/onboarding")
+    qtbot.addWidget(card)
+    assert "your project" in card.heading.text()
+    assert "aedrova/onboarding" in card.header.text()
+    assert "build copy" not in card.heading.text()
+
+
+def test_always_allow_spells_out_what_it_would_remember(qtbot):
+    card = ApprovalCard("Bash", SEARCH, can_always=True, rule_text="Run rg")
+    qtbot.addWidget(card)
+    assert "Run rg" in card.scope_note.text() and "this project" in card.scope_note.text()
+    assert card.scope_note.isVisibleTo(card)
+    plain = ApprovalCard("Bash", SEARCH, can_always=False)
+    qtbot.addWidget(plain)
+    assert not plain.scope_note.isVisibleTo(plain)
+
+
+def test_after_always_allow_the_rule_is_shown_with_an_inline_undo(qtbot):
+    card = ApprovalCard("Bash", SEARCH, can_always=True, rule_text="Run rg")
+    qtbot.addWidget(card)
+    undone = []
+    card.undo_always.connect(lambda: undone.append(1))
+    card.always_button.click()
+    assert "Always allowed: Run rg" in card.outcome.text()
+    assert card.undo_button.isVisibleTo(card)
+    card.undo_button.click()
+    assert undone == [1]
+    assert "no longer" in card.outcome.text().lower()
+    assert not card.undo_button.isVisibleTo(card)
+
+
+def test_one_rule_can_be_forgotten_without_the_others(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    permissions.remember(window, {"kind": "edit"})
+    permissions.remember(window, {"kind": "command", "segments": [{"program": "rg", "sub": ""}]})
+    permissions.forget_rule(window, {"kind": "edit"})
+    assert permissions.allowed_rules(window) == [
+        {"kind": "command", "segments": [{"program": "rg", "sub": ""}]}
+    ]
+
+
+def test_a_build_says_project_or_copy_correctly_and_always_allow_can_be_undone(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    direct = build_dialog(qtbot, window, tmp_path)  # a real folder: no snapshot beside it
+    direct.job.branch_name = "aedrova/forma"
+    direct.permission(request("Bash", SEARCH))
+    card = window.agent_feed.cards()[0]
+    assert "your project" in card.heading.text() and "aedrova/forma" in card.header.text()
+    assert "Run rg" in card.scope_note.text()
+    card.always_button.click()
+    assert permissions.allowed_rules(window)
+    card.undo_button.click()
+    assert permissions.allowed_rules(window) == []
+    direct.pending, direct.job = False, None
+    window.agent_feed.clear()
+
+    copy_root = tmp_path / "copy"
+    (copy_root / "project").mkdir(parents=True)
+    (copy_root / "snapshot-info.json").write_text("{}")
+    copied = build_dialog(qtbot, window, copy_root / "project")
+    copied.permission(request("Bash", SEARCH))
+    assert "build copy" in window.agent_feed.cards()[0].heading.text()
+    copied.pending, copied.job = False, None

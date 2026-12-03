@@ -393,6 +393,7 @@ class BuildJob(QRunnable):
 
             if direct and not self.plan:
                 branch_run = branch.start(self.project, self.task)
+                self.branch_name = branch_run.branch
                 self.signals.progress.emit(f"Working on branch {branch_run.branch}")
                 run_tools = self.start_run_tools()
                 if run_tools:
@@ -1327,7 +1328,7 @@ class BuildDialog(AppDialog):
                 request["allow"] = True
                 return
             from aedrova.agents import allow_rules
-            from aedrova.desktop.agent_permissions import allowed_rules, remember
+            from aedrova.desktop.agent_permissions import allowed_rules, forget_rule, remember
 
             if (
                 selected in {"ask", "auto"}
@@ -1344,10 +1345,22 @@ class BuildDialog(AppDialog):
             rule = allow_rules.rule_for(request["tool"], request["data"])
             feed = self.window.agent_feed
             self.window.agent_activity(self.workspace, "Action needs your approval")
-            card = feed.add_approval(request["tool"], request["data"], can_always=rule is not None)
+            in_the_project = bool(project) and not (
+                Path(project).parent / "snapshot-info.json"
+            ).is_file()
+            described = allow_rules.describe_rules([rule]) if rule is not None else []
+            card = feed.add_approval(
+                request["tool"],
+                request["data"],
+                can_always=rule is not None,
+                where="your project" if in_the_project else "your build copy",
+                branch=getattr(job, "branch_name", "") if in_the_project else "",
+                rule_text=described[0] if described else "",
+            )
             self.permission_box = card
             deferred = True
             self.window.present_agent_card(self.workspace)
+            self.window.request_attention()
 
             def remember_rule():
                 current = self.window.current_user()
@@ -1362,6 +1375,9 @@ class BuildDialog(AppDialog):
                     remember(self.window, rule, self.workspace)
 
             card.always.connect(remember_rule)
+            card.undo_always.connect(
+                lambda: rule is not None and forget_rule(self.window, rule, self.workspace)
+            )
 
             def decide(approved):
                 try:
@@ -1431,6 +1447,7 @@ class BuildDialog(AppDialog):
             self.start_button.setText("Send answer")
             self.window.agent_activity(self.workspace, "Build paused · answer a question")
             self.prompt_card = self.window.agent_feed.add_prompt(self.clarification)
+            self.window.request_attention()
             self.prompt_card.submitted.connect(self.answer_from_card)
             self.window.present_agent_card(self.workspace)
             if not self.background_run:

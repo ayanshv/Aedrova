@@ -105,6 +105,16 @@ def remember(window, rule, workspace=None):
         window.settings.sync()
 
 
+def forget_rule(window, rule, workspace=None):
+    """Take back one remembered rule and leave the others."""
+    setting = allow_key(window, workspace)
+    if not setting:
+        return
+    remaining = [stored for stored in allowed_rules(window, workspace) if stored != rule]
+    window.settings.setValue(setting, json.dumps(remaining))
+    window.settings.sync()
+
+
 def revoke_rules(window, workspace=None):
     setting = allow_key(window, workspace)
     if setting:

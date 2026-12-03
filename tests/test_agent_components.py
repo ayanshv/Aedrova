@@ -411,3 +411,32 @@ def test_a_branch_card_that_grows_after_a_click_is_never_cut_off(qtbot, tmp_path
     card.detail.setText("A much longer line of detail that has to wrap over lines. " * 8)
     qtbot.wait(500)
     assert bottom_is_reachable(window, card, qtbot)
+
+
+def test_a_screenshots_strip_followed_by_a_branch_card_never_hides_the_card(qtbot, tmp_path):
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QImage
+
+    from aedrova.desktop.agent_components import BranchCard, ShotsStrip
+
+    window = conversation_with_reply(qtbot, tmp_path, "Built it. " * 20)
+    paths = []
+    for index in range(3):
+        image = QImage(640, 400, QImage.Format.Format_RGB32)
+        image.fill(0xFF2E9E6B)
+        path = tmp_path / f"shot{index}.png"
+        image.save(str(path))
+        paths.append(str(path))
+    feed = window.agent_feed
+    feed.reply_row.column.addWidget(ShotsStrip(paths))  # exactly how a finished build adds it
+    feed.changed.emit()
+    card = BranchCard(
+        {
+            "branch_run": SimpleNamespace(branch="aedrova/x", base_branch="main"),
+            "summary": (6, 412, 3),
+        }
+    )
+    feed.attach_card(card)
+    qtbot.wait(800)
+    assert bottom_is_reachable(window, card, qtbot)

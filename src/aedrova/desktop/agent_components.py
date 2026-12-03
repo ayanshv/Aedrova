@@ -21,7 +21,18 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtGui import (
+    QAccessible,
+    QAccessibleEvent,
+    QColor,
+    QFontDatabase,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPalette,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -648,6 +659,8 @@ class Card(QFrame):
         super().showEvent(event)
         if first:
             motion.rise_in(self)
+            if getattr(self, "resolved", True) is False:
+                announce(self)  # a question or approval is waiting for the person
 
     def __init__(self, summary):
         super().__init__()
@@ -674,16 +687,19 @@ class Card(QFrame):
         return widget
 
 
-def describe(tool, data):
-    """Plain-language title and detail for an action awaiting approval."""
+def describe(tool, data, where="your build copy"):
+    """Plain-language title and detail for an action awaiting approval.
+
+    `where` says honestly where it runs: a copy of the project, or the project itself on a branch.
+    """
     if tool == "RunApp":
         return "Run your app on this computer", str(data.get("command", ""))[:600]
     if tool == "Bash":
-        return "Run a command in your build copy", str(data.get("command", ""))[:600]
+        return f"Run a command in {where}", str(data.get("command", ""))[:600]
     paths = data.get("paths") or [data.get("file_path", "")]
     names = [str(p) for p in paths if p]
     return (
-        "Change files in your build copy" if tool in {"Edit", "Write"} else f"Use {tool}",
+        f"Change files in {where}" if tool in {"Edit", "Write"} else f"Use {tool}",
         "\n".join(names[:8]) if names else json.dumps(data, indent=2)[:600],
     )
 
@@ -696,6 +712,19 @@ def announce_layout(widget, event):
     """
     if event.type() == QEvent.Type.LayoutRequest:
         QTimer.singleShot(0, lambda: isValid(widget) and widget.changed.emit())
+
+
+ALLOW_KEYS, DENY_KEYS = "Ctrl+Alt+Y", "Ctrl+Alt+N"  # Command+Option on a Mac
+
+
+def native_keys(keys):
+    return QKeySequence(keys).toString(QKeySequence.SequenceFormat.NativeText)
+
+
+def announce(widget):
+    """Tell a running screen reader that something new needs attention. Silent otherwise."""
+    if QAccessible.isActive():
+        QAccessible.updateAccessibility(QAccessibleEvent(widget, QAccessible.Event.Alert))
 
 
 def one_line(detail, limit=90):
@@ -712,15 +741,19 @@ class ApprovalCard(Card):
 
     decided = Signal(bool)
     always = Signal()
+    undo_always = Signal()
 
-    def __init__(self, tool, data, *, can_always=False):
-        title, detail = describe(tool, data)
+    def __init__(
+        self, tool, data, *, can_always=False, where="your build copy", branch="", rule_text=""
+    ):
+        title, detail = describe(tool, data, where)
+        self.rule_text = rule_text
         super().__init__(title)
         self.resolved = False
         self.approved = None
         self.detail = detail
         self.setAccessibleName("Approval needed: " + title)
-        self.header = QLabel("Needs your approval")
+        self.header = QLabel("Needs your approval" + (f" · on branch {branch}" if branch else ""))
         self.header.setProperty("role", "muted")
         self.body.addWidget(self.header)
         self.heading = QLabel(title)
@@ -764,11 +797,36 @@ class ApprovalCard(Card):
         self.buttons.addStretch()
         self.always_button.setVisible(bool(can_always))
         self.body.addLayout(self.buttons)
+        self.key_hint = QLabel(
+            f"{native_keys(ALLOW_KEYS)} allow once · {native_keys(DENY_KEYS)} deny"
+        )
+        self.key_hint.setProperty("role", "muted")
+        self.allow.setToolTip(f"Allow once ({native_keys(ALLOW_KEYS)})")
+        self.deny.setToolTip(f"Deny ({native_keys(DENY_KEYS)})")
+        self.body.addWidget(self.key_hint)
+        self.scope_note = QLabel(
+            f"Always allow remembers: {rule_text}, in this project. "
+            "Revoke it any time in project settings."
+        )
+        self.scope_note.setProperty("role", "muted")
+        self.scope_note.setWordWrap(True)
+        self.scope_note.setVisible(bool(can_always and rule_text))
+        self.body.addWidget(self.scope_note)
+        outcome_row = QHBoxLayout()
+        outcome_row.setSpacing(8)
         self.outcome = QLabel("")
         self.outcome.setProperty("role", "muted")
         self.outcome.setWordWrap(True)
         self.outcome.hide()
-        self.body.addWidget(self.outcome)
+        self.undo_button = QPushButton("Undo")
+        self.undo_button.setFlat(True)
+        self.undo_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.undo_button.setAccessibleName("Undo always allow")
+        self.undo_button.hide()
+        self.undo_button.clicked.connect(self.take_back)
+        outcome_row.addWidget(self.outcome, 1)
+        outcome_row.addWidget(self.undo_button)
+        self.body.addLayout(outcome_row)
 
     def resolve(self, approved, *, always=False):
         if self.resolved:
@@ -780,16 +838,31 @@ class ApprovalCard(Card):
                 widget.hide()
         for widget in (self.allow, self.always_button, self.deny):
             widget.hide()
+        self.scope_note.hide()
+        self.key_hint.hide()
         verdict = (
-            "Always allowed" if approved and always else "Allowed once" if approved else "Denied"
+            f"Always allowed: {self.rule_text}"
+            if approved and always and self.rule_text
+            else "Always allowed"
+            if approved and always
+            else "Allowed once"
+            if approved
+            else "Denied"
         )
         self.outcome.setText(verdict + (" · " + one_line(self.detail) if self.detail else ""))
         self.outcome.show()
+        motion.fade_in(self.outcome, 140)  # the card settles into its one line instead of snapping
+        self.undo_button.setVisible(bool(approved and always))
         self.body.setContentsMargins(14, 6, 14, 6)
         self.updateGeometry()
         if always:
             self.always.emit()
         self.decided.emit(approved)
+
+    def take_back(self):
+        self.undo_button.hide()
+        self.outcome.setText(f"No longer always allowed: {self.rule_text or 'that action'}.")
+        self.undo_always.emit()
 
     def entry(self):
         """What the folded summary keeps of this decision."""
@@ -820,8 +893,17 @@ class UpdateRow(QWidget):
         self.label.setTextFormat(Qt.TextFormat.RichText)
         self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.label.setAccessibleName("Update from the agent")
+        self.label.setAccessibleDescription(text)  # what a screen reader reads out
         layout.addWidget(self.label)
         self.toggle = None
+
+    def showEvent(self, event):  # noqa: N802
+        first = not getattr(self, "shown_once", False)
+        self.shown_once = True
+        super().showEvent(event)
+        if first:
+            motion.rise_in(self, 160)  # arrives like a card: a small rise as it fades in
+            announce(self.label)
 
     def text(self):
         return self.plain
@@ -1006,7 +1088,7 @@ class StepSummary(QWidget):
 
     changed = Signal()
 
-    def __init__(self, steps, parent=None):
+    def __init__(self, steps, parent=None, updates=()):
         super().__init__(parent)
         done = [s for s in steps if s["state"] in {"done", "failed"}]
         failed = any(s["state"] == "failed" for s in done)
@@ -1020,7 +1102,11 @@ class StepSummary(QWidget):
         self.toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggle.setStyleSheet("border: none; background: transparent; padding: 2px 0;")
         plural = "s" if count != 1 else ""
-        self.title = f"{count} step{plural} {'with an issue' if failed else 'completed'}"
+        self.title = (
+            f"{count} step{plural} {'with an issue' if failed else 'completed'}"
+            if count
+            else "What the agent said"
+        )
         self.toggle.setAccessibleName("Agent steps · " + self.title)
         self.list = StepChecklist()
         self.list.steps = [dict(s, commands=[dict(c) for c in s["commands"]]) for s in done]
@@ -1032,6 +1118,15 @@ class StepSummary(QWidget):
         self.toggle.toggled.connect(self.expand)
         column.addWidget(self.toggle)
         column.addWidget(self.list)
+        self.said = QLabel("\n\n".join(updates))  # what the agent told the person as it went
+        self.said.setWordWrap(True)
+        self.said.setTextFormat(Qt.TextFormat.PlainText)
+        self.said.setProperty("role", "muted")
+        self.said.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.said.setAccessibleName("What the agent said while it worked")
+        self.has_story = bool(updates)
+        self.said.setVisible(False)
+        column.addWidget(self.said)
         self.expand(False)
 
     def expand(self, expanded):
@@ -1042,6 +1137,7 @@ class StepSummary(QWidget):
         self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.toggle.setText(self.title)
         self.list.setVisible(expanded)
+        self.said.setVisible(expanded and self.has_story)
         self.changed.emit()
 
 

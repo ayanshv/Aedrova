@@ -191,3 +191,77 @@ def test_update_text_is_shown_as_written_and_never_read_as_markup(qtbot, tmp_pat
     assert row.text() == "I changed <b>index.html</b> & styles."
     assert "&lt;b&gt;" in row.label.text()  # escaped for the rich-text label
     assert "line-height" in row.label.text()  # set in comfortable lines, not packed
+
+
+def test_updates_are_readable_in_dark_mode_and_the_older_ones_only_soften(qtbot, tmp_path):
+    from aedrova.desktop.theme import DARK, LIGHT
+
+    window, _ = setup(qtbot, tmp_path)
+    window.resize(900, 700)
+    window.show()
+    feed = window.agent_feed
+    feed.add_narration("First thing I did.")
+    feed.add_narration("Second thing I did.")
+    first, second = update_rows(feed)
+    for mode, theme in (("light", LIGHT), ("dark", DARK)):
+        window.set_theme(mode, persist=False)
+        for row in (first, second):
+            row.label.ensurePolished()
+            row.label.style().polish(row.label)
+        newest = second.label.palette().color(second.label.foregroundRole()).name().upper()
+        older = first.label.palette().color(first.label.foregroundRole()).name().upper()
+        assert newest == theme.text.upper(), (mode, newest)  # the newest is full strength
+        assert older == theme.secondary.upper(), (mode, older)  # the older one softens
+
+
+def finished_feed(qtbot, tmp_path, updates):
+    window, _ = setup(qtbot, tmp_path)
+    feed = window.agent_feed
+    feed.set_status("Aedrova", "Checking workspace access…")
+    feed.status_row.checklist.observe("Reading shared work…")
+    feed.status_row.checklist.observe("Making changes")
+    for line in updates:
+        feed.add_narration(line)
+    feed.finish_with_result("All done.")
+    return feed
+
+
+def test_the_story_the_agent_told_is_kept_with_the_finished_answer(qtbot, tmp_path):
+    feed = finished_feed(qtbot, tmp_path, ["I read the project first.", "Then I built the layout."])
+    summary = feed.reply_row.step_summary
+    assert "I read the project first." in summary.said.text()
+    assert "Then I built the layout." in summary.said.text()
+    assert not any(hasattr(row, "is_update") for row in feed.rows)  # nothing live is left over
+
+
+def test_the_story_stays_folded_until_asked_for(qtbot, tmp_path):
+    feed = finished_feed(qtbot, tmp_path, ["I read the project first."])
+    summary = feed.reply_row.step_summary
+    assert not summary.said.isVisibleTo(summary)
+    summary.toggle.setChecked(True)
+    assert summary.said.isVisibleTo(summary)
+
+
+def test_a_build_with_updates_but_one_step_still_keeps_its_story(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    feed = window.agent_feed
+    feed.set_status("Aedrova", "Making changes")
+    feed.add_narration("Only one thing happened.")
+    feed.finish_with_result("Done.")
+    assert "Only one thing happened." in feed.reply_row.step_summary.said.text()
+
+
+def test_a_run_with_no_updates_has_no_story_section(qtbot, tmp_path):
+    feed = finished_feed(qtbot, tmp_path, [])
+    summary = feed.reply_row.step_summary
+    assert summary.said.text() == "" and not summary.said.isVisibleTo(summary)
+
+
+def test_the_story_does_not_leak_into_the_next_run(qtbot, tmp_path):
+    feed = finished_feed(qtbot, tmp_path, ["An old update."])
+    feed.clear()
+    feed.set_status("Aedrova", "Checking workspace access…")
+    feed.status_row.checklist.observe("Making changes")
+    feed.finish_with_result("Next run done.")
+    summary = getattr(feed.reply_row, "step_summary", None)
+    assert summary is None or "An old update." not in summary.said.text()

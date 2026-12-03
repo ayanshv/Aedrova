@@ -505,6 +505,7 @@ class AedrovaWindow(QMainWindow):
         self.build_history.setText("Queue")
         self.workspace_tools_layout.addWidget(self.build_history)
         self.agent_feed = AgentStream()
+        self.install_approval_shortcuts()
         status_controls = QWidget()
         status_controls.setLayout(activity_row)
         self.agent_feed.install_status_controls(status_controls)
@@ -1566,6 +1567,59 @@ class AedrovaWindow(QMainWindow):
     def _system_theme_changed(self, scheme):
         if self.theme_mode == "system":
             self.set_theme("system", persist=False)
+
+    attention_reminder_ms = 60_000
+
+    def install_approval_shortcuts(self):
+        """Answer an approval from the keyboard without hunting for the card."""
+        from PySide6.QtGui import QKeySequence, QShortcut
+
+        from aedrova.desktop.agent_components import ALLOW_KEYS, DENY_KEYS
+
+        self.allow_shortcut = QShortcut(QKeySequence(ALLOW_KEYS), self, self.allow_pending)
+        self.deny_shortcut = QShortcut(QKeySequence(DENY_KEYS), self, self.deny_pending)
+
+    def pending_approval(self):
+        from aedrova.desktop.agent_components import ApprovalCard
+
+        return next(
+            (
+                card
+                for card in self.agent_feed.cards()
+                if isinstance(card, ApprovalCard) and not card.resolved
+            ),
+            None,
+        )
+
+    def allow_pending(self):
+        card = self.pending_approval()
+        if card is not None:
+            card.allow.click()
+
+    def deny_pending(self):
+        card = self.pending_approval()
+        if card is not None:
+            card.deny.click()
+
+    def request_attention(self):
+        """Call the dock icon when the agent needs the person and Aedrova is in the background.
+
+        It repeats once a minute until someone answers, so a build is never left waiting
+        silently behind another app.
+        """
+        from PySide6.QtWidgets import QApplication
+
+        if QApplication.applicationState() == Qt.ApplicationState.ApplicationActive:
+            return
+        QApplication.alert(self, 0)
+        if not self.agent_feed.waiting_on_person():
+            return
+        timer = getattr(self, "attention_timer", None)
+        if timer is None:
+            timer = self.attention_timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self.request_attention)
+        timer.start(self.attention_reminder_ms)
 
     def notify(self, text):
         self.notice.setText(text)

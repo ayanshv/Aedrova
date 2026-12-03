@@ -317,6 +317,7 @@ class AgentStream(QScrollArea):
         return QSize(100, self.height() if self.inline else 70)
 
     def clear(self):
+        self.retired_updates = []
         self.resolve_cards()
         self.scroll_timer.stop()
         if self.status_controls:
@@ -452,14 +453,15 @@ class AgentStream(QScrollArea):
         self.measured = (self.measured_state(width), height)  # as it is after laying out
         return height
 
-    def add_approval(self, tool, data, *, can_always=False):
+    def add_approval(self, tool, data, *, can_always=False, **where):
         """An inline Allow once / Always allow / Deny card. The caller waits for `decided`.
 
         Earlier decided approvals fold into one summary row first, so only the question that
         is waiting takes up room and the agent's own progress stays in view.
         """
         self.fold_decided_approvals()
-        card = ApprovalCard(tool, data, can_always=can_always)
+        card = ApprovalCard(tool, data, can_always=can_always, **where)
+        card.decided.connect(lambda *_: self.changed.emit())  # the list and the pill follow
         self.add_row(card)
         return card
 
@@ -476,6 +478,7 @@ class AgentStream(QScrollArea):
         last = next((row for row in reversed(self.rows) if isinstance(row, UpdateRow)), None)
         if last is not None and last.text() == text:
             return
+        self.fold_decided_approvals()  # approvals decided before this update become one line
         follows_an_update = bool(self.rows) and isinstance(self.rows[-1], UpdateRow)
         self.add_row(UpdateRow(text, first=not follows_an_update))
         if last is not None:
@@ -492,9 +495,11 @@ class AgentStream(QScrollArea):
             else:
                 break
         decided = [row for row in reversed(trailing) if isinstance(row, ApprovalCard)]
-        if not decided:
-            return
         log = next((row for row in trailing if isinstance(row, ApprovalLog)), None)
+        # One decided approval is already a single quiet line; a summary of one is heavier
+        # than the line it replaces. Fold only when there is something to gather.
+        if not decided or (log is None and len(decided) < 2):
+            return
         for card in decided:
             self.remove_row(card)
         if log is None:
@@ -503,9 +508,22 @@ class AgentStream(QScrollArea):
         for card in decided:
             log.absorb(card)
 
+    def waiting_on_person(self):
+        return any(not card.resolved for card in self.cards())
+
+    def waiting_text(self):
+        """What the agent is waiting for, or nothing when it is simply working."""
+        for card in self.cards():
+            if not card.resolved:
+                if isinstance(card, ApprovalCard):
+                    return "Needs your approval"
+                return "Needs your answer"
+        return ""
+
     def add_prompt(self, question):
         """The agent's clarifying question as buttons and a text box."""
         card = PromptCard(question)
+        card.submitted.connect(lambda *_: self.changed.emit())
         self.add_row(card)
         card.focus_first()
         return card
@@ -562,11 +580,18 @@ class AgentStream(QScrollArea):
         """The task list is the single record of progress; no repeated sentences."""
         return False
 
+    def collect_updates(self):
+        """Keep what the agent said so far, so the finished answer can fold it away."""
+        said = [row.text() for row in self.rows if isinstance(row, UpdateRow)]
+        if said:
+            self.retired_updates = said
+
     def retire_status(self):
         """Fold the live status row into the answer so nothing jumps when it arrives."""
         steps = []
+        self.collect_updates()
         for update in [row for row in self.rows if isinstance(row, UpdateRow)]:
-            self.remove_row(update)  # the finished answer says it all
+            self.remove_row(update)  # the answer takes over; the story is kept in its summary
         row = self.status_row
         if row is None:
             return steps
@@ -586,15 +611,18 @@ class AgentStream(QScrollArea):
 
     def attach_summary(self, steps):
         reply = getattr(self, "reply_row", None)
-        if reply is None or len(steps) < 2 or getattr(reply, "step_summary", None):
+        said = getattr(self, "retired_updates", [])
+        if reply is None or (len(steps) < 2 and not said) or getattr(reply, "step_summary", None):
             return
-        summary = StepSummary(steps)
+        summary = StepSummary(steps, updates=said)
+        self.retired_updates = []
         summary.changed.connect(self.changed)
         reply.step_summary = summary
         reply.column.insertWidget(1, summary)
 
     def finish_with_result(self, text, *, file_summary=None):
         self.resolve_cards()
+        self.collect_updates()  # before the live rows are cleared away
         content = self.widget()
         content.setUpdatesEnabled(False)  # one clean repaint, never a half-built answer
         try:
