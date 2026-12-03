@@ -167,7 +167,7 @@ class ContextJob(QRunnable):
 WORKSPACE_TOOLS_BRIEF = (
     "\nAedrova's workspace tools are available: project_map, workspace_search and "
     "workspace_read (the team's chat, meetings, decisions and product memory for this run), "
-    "connected_resources, read_resource and github (the project's issues and pull requests). "
+    "connected_resources and github (the project's issues and pull requests). "
     "Use them to find requirements and decisions before you change code, instead of asking "
     "the person for something the workspace already says."
 )

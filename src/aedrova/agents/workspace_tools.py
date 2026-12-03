@@ -2,10 +2,10 @@
 
 The tool server process only holds a random session token. Every request comes back here over
 loopback, where it is limited to this run: the workspace evidence already authorized for it,
-the project folder, the project's own GitHub repository (read-only), the connected resources of
-the Bud or teammate doing the work, and checkpoints on the agent branch. Secrets never leave
-the app: connector and GitHub tokens are used here, and output that contains a credential is
-withheld.
+the project folder, the project's own GitHub repository (read-only) and checkpoints on the
+agent branch. Resources a teammate connected arrive inside the workspace evidence. Secrets
+never leave the app: the GitHub sign-in is used here, and output that contains a credential
+is withheld.
 """
 
 import json
@@ -23,7 +23,6 @@ ACTIONS = {
     "search",
     "read",
     "resources",
-    "read_resource",
     "github",
     "checkpoint",
     "checkpoints",
@@ -81,8 +80,6 @@ class WorkspaceController:
         *,
         cache_dir,
         branch_run=None,
-        connections=(),
-        read_connection=None,
         github_api=github_get,
         emit=lambda _text: None,
     ):
@@ -90,8 +87,6 @@ class WorkspaceController:
         self.context = context
         self.cache_dir = Path(cache_dir)
         self.branch_run = branch_run
-        self.connections = list(connections)  # the Bud or teammate's own connected resources
-        self.read_connection = read_connection
         self.github_api = github_api
         self.emit = emit
         self.index = None
@@ -183,25 +178,14 @@ class WorkspaceController:
             if repo
             else "- GitHub: this project has no GitHub remote.",
         ]
-        for row in self.connections:
-            lines.append(f"- {row['tool'].capitalize()}: {row['resource']} (read_resource).")
-        connected = {row["tool"].capitalize() for row in self.connections}
-        missing = [name for name in NOT_CONNECTED if name not in connected]
-        if missing:
-            lines.append(
-                "- " + ", ".join(missing) + ": not connected for this run. Say so if the task "
-                "needs them; never guess their contents."
-            )
+        lines.append(
+            "- " + ", ".join(NOT_CONNECTED) + ": not connected for this run, except what a "
+            "teammate's connection put in the workspace evidence. Say so if the task needs "
+            "them; never guess their contents."
+        )
         if self.branch_run:
             lines.append("- Checkpoints on " + self.branch_run.branch + ": checkpoint, restore.")
         return "\n".join(lines)
-
-    def do_read_resource(self, tool=""):
-        row = next((r for r in self.connections if r["tool"] == str(tool).lower()), None)
-        if row is None or self.read_connection is None:
-            return f"{str(tool) or 'That tool'} is not connected for this run."
-        self.emit(f"Reading the connected {row['tool'].capitalize()} resource")
-        return json.dumps({"notice": NOTICE, **self.read_connection(row)}, ensure_ascii=False)
 
     def do_github(self, kind="issues", number=None, state="open"):
         if kind not in GITHUB_KINDS:

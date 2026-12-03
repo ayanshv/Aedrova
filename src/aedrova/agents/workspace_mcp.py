@@ -76,12 +76,6 @@ def connected_resources() -> str:
 
 
 @mcp.tool()
-def read_resource(tool: str) -> str:
-    """Read the connected resource of one tool (github, figma or notion) for this run."""
-    return result("read_resource", tool=tool)
-
-
-@mcp.tool()
 def github(kind: str = "issues", number: int | None = None, state: str = "open") -> str:
     """Read the project's GitHub repository. kind is issues, issue, pulls, pull, pull_files,
     pull_reviews or commits; number is needed for a single issue or pull request."""
