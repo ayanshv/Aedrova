@@ -264,8 +264,10 @@ def human_time(raw, now=None, *, clock_only=False):
         return "Yesterday " + clock
     if 1 < days < 7:
         return moment.strftime("%a ") + clock
-    pattern = "%b %-d, " if moment.year == now.year else "%b %-d %Y, "
-    return moment.strftime(pattern) + clock
+    date = f"{moment.strftime('%b')} {moment.day}"
+    if moment.year != now.year:
+        date += f" {moment.year}"
+    return date + ", " + clock
 
 
 def agent_words(body):
@@ -1577,7 +1579,7 @@ class MessageView(QListView):
         super().scrollTo(index, self._scroll_hint)
         if (
             self._scroll_hint == QListView.ScrollHint.PositionAtBottom
-            and self.visualRect(index).height() > self.viewport().height()
+            and index.row() == self.model().rowCount() - 1
         ):
             self.verticalScrollBar().setValue(self.verticalScrollBar().maximum())
 
