@@ -175,7 +175,7 @@ class AppProcess:
         self.lines.clear()
         self.command = command
         if sys.platform == "win32":
-            self.process = self.start_windows(args)
+            self.process = self.start_windows(args, private_paths)
         else:
             profile = policy.sandbox_profile(self.project, self.home, private_paths)
             self.process = subprocess.Popen(
@@ -193,7 +193,7 @@ class AppProcess:
         self.started = time.monotonic()
         threading.Thread(target=self.read_output, daemon=True).start()
 
-    def start_windows(self, args):
+    def start_windows(self, args, private_paths=()):
         """Start the app in Codex's elevated Windows sandbox, inside a job Aedrova owns."""
         from aedrova.agents import windows_sandbox
 
@@ -209,7 +209,15 @@ class AppProcess:
         program = shutil.which(args[0], path=env.get("PATH"))
         readable = [Path(program).resolve().parent] if program else []
         process = subprocess.Popen(
-            policy.windows_command(codex, self.project, args, scratch, readable),
+            policy.windows_command(
+                codex,
+                self.project,
+                args,
+                scratch,
+                readable,
+                home=self.home,
+                private_paths=private_paths,
+            ),
             cwd=self.project,
             env=env,
             stdin=subprocess.DEVNULL,

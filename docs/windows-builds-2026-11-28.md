@@ -58,17 +58,22 @@ they were switched off on Windows.
 - The app runs through the bundled runtime's `codex sandbox` in the same elevated Windows
   sandbox that builds use (`-c windows.sandbox="elevated"`, permission profile `aedrova_run`).
   It can write only inside the project and a scratch folder under
-  `%LOCALAPPDATA%\Aedrova\app-runs`. `.git`, `.env` files
-  and `.claude`, `.codex` and `.agents` stay out of reach, and the network is off.
-- The folder of the app's own program (for example where Node.js or Python is installed) is
-  made readable inside the sandbox. Nothing else outside the project is added.
+  `%LOCALAPPDATA%\Aedrova\app-runs`, and the network is off.
+- Reading: Codex 0.155.1's elevated sandbox refuses to start unless it may read the whole disk
+  (seen on a GitHub Windows runner: "elevated Windows sandbox requires effective `:root` read
+  access"). So reading is narrowed by denying, not allowing: the credential folders Aedrova
+  keeps private in the home folder, `.env` files, and `.claude`, `.codex` and `.agents` in the
+  project. `.git` is read-only. Whether those denials hold is checked by the CI job below.
+- The same refusal applies to Windows builds, whose profile still allows reading the project
+  only. Builds on Windows are expected to fail with that message until their profile changes.
 - The app and everything it starts are held in a Windows job object. Stop runs
   `taskkill /T /F` on the tree, then closes the job, which ends whatever is left.
 - Processes come from the Windows process snapshot and ports from `netstat -ano`.
 - Pictures use PrintWindow, so they show only the app's own window. Windows has no Screen
   Recording permission to turn on.
 - If the sandbox cannot be set up (the administrator prompt was refused), the agent and the
-  person are told so plainly and the app does not start. If the coding runtime is missing,
+  person are told so plainly and the app does not start. Any other sandbox refusal is shown in
+  Codex's own words, never as a missing approval. If the coding runtime is missing,
   running the app is refused and the person is told to reinstall Aedrova.
 - The packaging script now also checks that `Aedrova.exe --run-mcp` answers.
 - CI job "Windows app sandbox (real)" installs Codex 0.155.1 on a GitHub Windows runner and

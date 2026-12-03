@@ -72,9 +72,26 @@ WINDOWS_SETUP_FAILED = (
 )
 
 
-def windows_setup_failed(output):
-    """True when Codex's own output says the Windows sandbox could not be set up."""
-    return sys.platform == "win32" and "sandbox" in str(output or "").lower()
+def windows_sandbox_refusal(output):
+    """What to tell the person when Codex's Windows sandbox did not start the app, or None.
+
+    A failed first-time setup needs the administrator's Yes. Anything else is said as Codex
+    said it, so a wrong profile is never presented as a missing approval.
+    """
+    if sys.platform != "win32":
+        return None
+    lines = [line.strip() for line in str(output or "").splitlines() if line.strip()]
+    failure = next((line for line in lines if "sandbox" in line.lower()), None)
+    if failure is None:
+        return None
+    lowered = failure.lower()
+    if "setup" in lowered or "elevation" in lowered or "cancel" in lowered:
+        return WINDOWS_SETUP_FAILED
+    return (
+        "Windows could not start the sandbox your app runs in. Codex said: "
+        + failure[:300].rstrip(".")
+        + ". Your app was not started."
+    )
 
 
 def windows_runtime():
@@ -155,16 +172,22 @@ def windows_environment(base, *, scratch, codex_home):
     return env
 
 
-def windows_command(codex, project, args, scratch, readable=()):
+def windows_command(codex, project, args, scratch, readable=(), *, home=None, private_paths=()):
     """`codex sandbox` in the elevated Windows sandbox: writes in the project and scratch folder
-    only, `.git` and secrets out of reach, and no network.
+    only, `.git` read-only, secrets out of reach, and no network.
 
-    `readable` adds folders the app's own program needs, such as where Node.js is installed.
+    Codex's elevated Windows sandbox refuses to start unless it may read the whole disk, so
+    reading is narrowed by denying credential folders in the home folder, not by allowing.
+    `readable` names folders the app's own program needs, such as where Node.js is installed.
     """
     root = Path(project).resolve()
-    paths = {":minimal": "read", str(root): "write", str(Path(scratch).resolve()): "write"}
+    paths = {":root": "read", str(root): "write", str(Path(scratch).resolve()): "write"}
     for folder in readable:
         paths.setdefault(str(Path(folder).resolve()), "read")
+    if home is not None:
+        for name in private_paths:
+            if not name.startswith("*"):  # file patterns are covered by the project rules below
+                paths[str(Path(home) / name)] = "deny"
     paths[str(root / ".git")] = "read"
     for private in (".claude", ".codex", ".agents"):
         paths[str(root / private)] = "deny"

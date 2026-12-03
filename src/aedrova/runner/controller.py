@@ -60,9 +60,10 @@ class RunController:
         self.app.start(command, self.private_paths)
         self.emit("Running the app: " + command)
         state = self.wait_until_up()
-        if not self.app.running and policy.windows_setup_failed(self.app.logs(30)):
+        refusal = None if self.app.running else policy.windows_sandbox_refusal(self.app.logs(30))
+        if refusal:
             self.shutdown()
-            raise policy.Refusal(policy.WINDOWS_SETUP_FAILED)
+            raise policy.Refusal(refusal)
         return state + "\n" + self.report()
 
     def wait_until_up(self):

@@ -65,31 +65,29 @@ def filesystem(command):
     """The permission table the command gives Codex, as {path: access}."""
     setting = next(a for a in command if a.startswith("permissions.aedrova_run.filesystem="))
     table = setting.split("=", 1)[1]
-    pairs = table.strip("{}")
-    return dict(
-        (json.loads(key), json.loads(value))
-        for key, value in (pair.split("=", 1) for pair in split_pairs(pairs))
-    )
-
-
-def split_pairs(text):
-    parts, current, quoted = [], "", False
-    for character in text:
-        if character == '"' and not current.endswith("\\"):
-            quoted = not quoted
-        if character == "," and not quoted:
-            parts.append(current)
-            current = ""
-        else:
-            current += character
-    return [*parts, current] if current else parts
+    assert table[0] == "{" and table[-1] == "}"
+    decoder, text, paths = json.JSONDecoder(), table[1:-1], {}
+    while text:
+        key, end = decoder.raw_decode(text)
+        assert text[end] == "="
+        value, after = decoder.raw_decode(text, end + 1)
+        paths[key] = value
+        text = text[after:].removeprefix(",")
+    return paths
 
 
 def test_the_app_runs_in_the_elevated_sandbox_with_writes_only_in_the_project(project, tmp_path):
     scratch = tmp_path / "scratch"
     tool = tmp_path / "nodejs"
+    home = tmp_path / "home"
     command = policy.windows_command(
-        "C:/Aedrova/codex.exe", project, ["npm", "run", "dev"], scratch, [tool]
+        "C:/Aedrova/codex.exe",
+        project,
+        ["npm", "run", "dev"],
+        scratch,
+        [tool],
+        home=home,
+        private_paths=(".ssh", "AppData/Roaming/gh", "*.pem"),
     )
     assert command[:2] == ["C:/Aedrova/codex.exe", "sandbox"]
     assert 'windows.sandbox="elevated"' in command
@@ -98,7 +96,11 @@ def test_the_app_runs_in_the_elevated_sandbox_with_writes_only_in_the_project(pr
     assert command[command.index("-C") + 1] == str(project.resolve())
     assert command[command.index("--") + 1 :] == ["npm", "run", "dev"]
     paths = filesystem(command)
-    assert paths[":minimal"] == "read"
+    # Codex's elevated Windows sandbox refuses to start without reading the whole disk.
+    assert paths[":root"] == "read" and ":minimal" not in paths
+    assert paths[str(home / ".ssh")] == "deny"
+    assert paths[str(home / "AppData/Roaming/gh")] == "deny"
+    assert str(home / "*.pem") not in paths
     assert paths[str(project.resolve())] == "write"
     assert paths[str(project.resolve() / ".git")] == "read"
     assert paths[str(scratch.resolve())] == "write"
@@ -108,8 +110,8 @@ def test_the_app_runs_in_the_elevated_sandbox_with_writes_only_in_the_project(pr
     assert writable == {str(project.resolve()), str(scratch.resolve())}
 
 
-def test_quotes_in_a_windows_path_stay_inside_the_permission_table(tmp_path):
-    odd = tmp_path / 'a"b'
+def test_odd_characters_in_a_path_stay_inside_the_permission_table(tmp_path):
+    odd = tmp_path / "a=b,c}d"  # characters that would end a TOML table entry
     odd.mkdir()
     command = policy.windows_command("codex", odd, ["node", "x.js"], tmp_path / "s", [])
     assert str(odd.resolve()) in filesystem(command)
@@ -171,6 +173,7 @@ def test_starting_on_windows_goes_through_the_sandbox_and_a_job(
     assert kwargs["cwd"] == project.resolve()
     assert "start_new_session" not in kwargs
     assert kwargs["creationflags"]
+    assert filesystem(args)[str(app.home / ".ssh")] == "deny"
     assert kwargs["env"]["CODEX_HOME"].startswith(str(tmp_path / "local"))
     # Temporary files go to Aedrova's own folder, never beside the person's project.
     assert kwargs["env"]["TEMP"].startswith(str(tmp_path / "local" / "Aedrova" / "app-runs"))
@@ -313,10 +316,20 @@ def real_windows_sandbox():
 @pytest.mark.skipif(not real_windows_sandbox(), reason="needs Windows and the coding runtime")
 def test_a_real_app_runs_in_the_windows_sandbox_and_cannot_leave_it(project, tmp_path):
     outside = Path.home() / f".aedrova-sandbox-probe-{tmp_path.name}"
+    private = f".aedrova-secret-probe-{tmp_path.name}"
+    (Path.home() / private).mkdir()
+    secret = Path.home() / private / "token"
+    secret.write_text("secret")
+    (project / ".env").write_text("KEY=secret")
     (project / "app.py").write_text(
         "import pathlib, socket\n"
         "out = []\n"
         "pathlib.Path('ok.txt').write_text('x'); out.append('project-write-ok')\n"
+        "for name, path in (('secret', r'SECRET'), ('env', '.env')):\n"
+        "    try:\n"
+        "        pathlib.Path(path).read_text(); out.append(name + '-read-ALLOWED')\n"
+        "    except OSError:\n"
+        "        out.append(name + '-read-blocked')\n"
         "try:\n"
         "    pathlib.Path(r'OUTSIDE').write_text('x'); out.append('outside-write-ALLOWED')\n"
         "except OSError:\n"
@@ -331,11 +344,13 @@ def test_a_real_app_runs_in_the_windows_sandbox_and_cannot_leave_it(project, tmp
         "    socket.create_connection(s.getsockname(), timeout=3); out.append('localhost-ok')\n"
         "except OSError:\n"
         "    out.append('localhost-BLOCKED')\n"
-        "print(','.join(out), flush=True)\n".replace("OUTSIDE", str(outside))
+        "print(','.join(out), flush=True)\n".replace("OUTSIDE", str(outside)).replace(
+            "SECRET", str(secret)
+        )
     )
     app = process.AppProcess(project)
     try:
-        app.start(f"{Path(sys.executable).name} app.py", ())
+        app.start(f"{Path(sys.executable).name} app.py", (private,))
         deadline = time.monotonic() + 120  # the first run sets the sandbox up
         while app.running and time.monotonic() < deadline:
             time.sleep(0.2)
@@ -345,10 +360,13 @@ def test_a_real_app_runs_in_the_windows_sandbox_and_cannot_leave_it(project, tmp
     finally:
         app.stop()
         outside.unlink(missing_ok=True)
+        secret.unlink(missing_ok=True)
+        (Path.home() / private).rmdir()
     print(output)
     assert app.exit_code() is None  # stop() forgets the process; the output is the evidence
     assert output.strip().splitlines()[-1] == (
-        "project-write-ok,outside-write-blocked,net-blocked,localhost-ok"
+        "project-write-ok,secret-read-blocked,env-read-blocked,outside-write-blocked,"
+        "net-blocked,localhost-ok"
     ), output
     assert (project / "ok.txt").exists() and not leaked
 

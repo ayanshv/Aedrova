@@ -310,3 +310,23 @@ def test_a_windows_sandbox_that_cannot_be_set_up_is_said_plainly(control, monkey
     assert str(refusal.value) == policy.WINDOWS_SETUP_FAILED
     assert "administrator" in policy.WINDOWS_SETUP_FAILED
     assert SETUP_FAILED != policy.WINDOWS_SETUP_FAILED  # this one is about the app, not a build
+
+
+def test_a_windows_sandbox_refusal_that_is_not_setup_shows_its_reason(control, monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    controller = control()
+    original = FakeApp.start
+
+    def refused(self, command, private_paths):
+        original(self, command, private_paths)
+        self.up = False
+        self.output = "windows sandbox failed: elevated Windows sandbox requires effective read"
+
+    monkeypatch.setattr(FakeApp, "start", refused)
+    with pytest.raises(policy.Refusal) as refusal:
+        run(controller, "start", command="npm run dev")
+    message = str(refusal.value)
+    assert "administrator" not in message and "Your app was not started" in message
+    assert "requires effective read" in message
