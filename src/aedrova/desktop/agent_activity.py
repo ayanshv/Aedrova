@@ -2,7 +2,7 @@
 
 import re
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QLabel, QPushButton
 
@@ -112,6 +112,12 @@ class WorkNotes(QLabel):
 
 
 class AgentActivity(QPushButton):
+    changed = Signal()
+
+    def setText(self, text):  # noqa: N802
+        super().setText(text)
+        self.changed.emit()
+
     def __init__(self):
         super().__init__()
         self.setAccessibleName("Agent activity · open details")
@@ -130,6 +136,7 @@ class AgentActivity(QPushButton):
     def configure(self, theme, reduced_motion, active):
         self.theme, self.reduced_motion, self.active = theme, reduced_motion, active
         self.update()
+        self.changed.emit()
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)

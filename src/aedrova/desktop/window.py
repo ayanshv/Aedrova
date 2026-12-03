@@ -480,6 +480,11 @@ class AedrovaWindow(QMainWindow):
         self.build_activity.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.build_activity.hide()
         self.build_activity.clicked.connect(self.open_agent_activity)
+        self.build_activity.changed.connect(
+            lambda: self.messages.set_working(
+                self.build_activity.active, self.build_activity.text()
+            )
+        )
         activity_row = QHBoxLayout()
         activity_row.setContentsMargins(0, 0, 0, 0)
         activity_row.addWidget(self.build_activity, 1)

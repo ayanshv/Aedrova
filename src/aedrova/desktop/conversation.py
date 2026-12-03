@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
+    QPushButton,
     QSizePolicy,
     QStyle,
     QStyledItemDelegate,
@@ -813,6 +814,65 @@ class UnreadJump(QToolButton):
         painter.drawLine(QPointF(cx + 5, cy - 1), QPointF(cx, cy - 6))
 
 
+class WorkingPill(QPushButton):
+    """A small, quiet cue that the agent is still working, shown when its feed is off screen.
+
+    It is the same four dots as the live feed and the latest step, nothing more. Clicking it
+    returns to the live end of the conversation.
+    """
+
+    HEIGHT = 32
+    PAD = 12
+    ARROW = 22
+
+    def __init__(self, view):
+        super().__init__(view.viewport())
+        from aedrova.desktop.agent_components import FourDots
+
+        self.view = view
+        self.setObjectName("WorkingPill")
+        self.setFixedHeight(self.HEIGHT)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName("The agent is still working. Show the latest.")
+        self.dots = FourDots(self, spacing=7, radius=2.2)
+        self.dots.move(self.PAD, (self.HEIGHT - self.dots.height()) // 2)
+        self.hide()
+
+    def fit(self, available):
+        """Wide enough for the step, never wider than the list."""
+        metrics = self.fontMetrics()
+        room = max(120, available - 24)
+        left = self.PAD + self.dots.width() + 8
+        wanted = left + metrics.horizontalAdvance(self.text()) + self.ARROW + self.PAD + 8
+        width = min(room, wanted)
+        self.setFixedWidth(max(width, left + self.ARROW + self.PAD + 40))
+
+    def paintEvent(self, event):  # noqa: N802
+        t = self.view.delegate.theme
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        painter.setBrush(QColor(t.surface))
+        painter.setPen(QPen(QColor(t.border), 1))
+        painter.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        left = self.PAD + self.dots.width() + 8
+        painter.setPen(QColor(t.secondary))
+        painter.setFont(self.font())
+        text = self.fontMetrics().elidedText(
+            self.text(), Qt.TextElideMode.ElideRight, self.width() - left - self.ARROW - self.PAD
+        )
+        painter.drawText(
+            QRectF(left, 0, self.width() - left, self.height()),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            text,
+        )
+        painter.setPen(QPen(QColor(t.muted), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        cx, cy = self.width() - self.PAD - 4, self.height() / 2
+        painter.drawLine(QPointF(cx - 4, cy - 2), QPointF(cx, cy + 2))
+        painter.drawLine(QPointF(cx + 4, cy - 2), QPointF(cx, cy + 2))
+
+
 class MessageView(QListView):
     thread_requested = Signal(str)
     reaction_requested = Signal(str, str, bool)
@@ -870,6 +930,12 @@ class MessageView(QListView):
         self.unread_jump = UnreadJump(self)
         self.unread_jump.clicked.connect(self.jump_to_unread)
         self.verticalScrollBar().valueChanged.connect(lambda *_: self.update_unread_jump())
+        self.agent_working = False
+        self.agent_hint = ""
+        self.working_pill = WorkingPill(self)
+        self.working_pill.clicked.connect(self.show_latest)
+        self.verticalScrollBar().valueChanged.connect(lambda *_: self.update_working_pill())
+        self.verticalScrollBar().rangeChanged.connect(lambda *_: self.update_working_pill())
         self.clicked.connect(self._clicked_message)
         self.reaction_bar = QFrame(self.viewport())
         self.reaction_bar.setObjectName("ReactionBar")
@@ -1600,6 +1666,7 @@ class MessageView(QListView):
     def set_agent_visible(self, visible):
         self.agent_visible = visible
         self.show_messages(self.source_messages)
+        self.update_working_pill()
 
     def refresh_agent(self):
         if not self.agent_feed.toPlainText():
@@ -1819,6 +1886,33 @@ class MessageView(QListView):
             self.unread_jump.move(self.viewport().width() - self.unread_jump.width() - 16, 12)
             self.unread_jump.raise_()
 
+    def set_working(self, working, text=""):
+        """Whether the agent is working, and its latest step, for the cue below."""
+        self.agent_working = bool(working)
+        self.agent_hint = text or ""
+        self.update_working_pill()
+
+    def update_working_pill(self):
+        """Shown only while the agent works here and its end is scrolled out of view."""
+        bar = self.verticalScrollBar()
+        away = bar.maximum() > 0 and bar.value() < bar.maximum() - 24
+        pill = self.working_pill
+        if not (self.agent_working and self.agent_visible and away):
+            pill.hide()
+            return
+        pill.setText(self.agent_hint or "Working…")
+        pill.fit(self.viewport().width())
+        pill.move(
+            (self.viewport().width() - pill.width()) // 2,
+            self.viewport().height() - pill.height() - 14,
+        )
+        pill.show()
+        pill.raise_()
+
+    def show_latest(self):
+        self._cancel_scroll()
+        self.scrollToBottom()
+
     def jump_to_unread(self):
         index = self.unread_index()
         if index is not None:
@@ -1829,6 +1923,7 @@ class MessageView(QListView):
         super().resizeEvent(event)
         self.scheduleDelayedItemsLayout()
         self.update_unread_jump()
+        self.update_working_pill()
 
     def updateGeometries(self):  # noqa: N802
         super().updateGeometries()

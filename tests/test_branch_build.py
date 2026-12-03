@@ -346,3 +346,25 @@ def test_a_first_build_that_changed_nothing_is_not_polished(qtbot, tmp_path, mon
     qtbot.waitUntil(lambda: bool(prompts), timeout=10000)
     qtbot.wait(500)
     assert len(prompts) == 1
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_both_phases_are_told_what_is_installed_on_this_computer(qtbot, tmp_path, monkeypatch):
+    window, _root = configured(qtbot, tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "aedrova.agents.toolchain.this_computer", lambda: "\nThis computer's tools. MARKER\n"
+    )
+    prompts = []
+
+    def run(self, provider, project, prompt, *, plan):
+        prompts.append((plan, prompt))
+        if plan:
+            return "Add hello.py. Sources: none needed"
+        (project / "hello.py").write_text("x = 1\n")
+        return "Built."
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    assert [plan for plan, _ in prompts][:2] == [True, False]
+    assert all("This computer's tools. MARKER" in prompt for _, prompt in prompts)

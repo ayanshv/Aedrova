@@ -19,3 +19,11 @@ def this_computers_motion_settings_stay_out(monkeypatch):
     monkeypatch.setattr(motion, "system_reduces_motion", lambda: False, raising=False)
     if hasattr(motion, "INPUT"):
         motion.INPUT.keyboard = False
+
+
+@pytest.fixture(autouse=True)
+def this_computers_installed_tools_stay_out(monkeypatch):
+    """Builds in tests must not depend on, or wait for, what is installed on this machine."""
+    from aedrova.agents import toolchain
+
+    monkeypatch.setattr(toolchain, "this_computer", lambda: "")

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from aedrova.agents import branch
+from aedrova.agents import branch, toolchain
 from aedrova.agents.checkout import changes, git, prepare
 from aedrova.agents.context import authorize, gather
 from aedrova.agents.craft import POLISH_ROUNDS, fingerprint, polish_prompt
@@ -321,6 +321,7 @@ class BuildJob(QRunnable):
             prompt = instructions(
                 self.task, context_file, plan=self.plan, approved_plan=self.approved
             )
+            prompt += toolchain.this_computer()  # build with what can run here
             from aedrova.agents.checkout import original_folder
 
             folder = original_folder(self.project) if not direct else None
