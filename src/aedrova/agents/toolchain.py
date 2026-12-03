@@ -12,7 +12,9 @@ import subprocess
 import time
 from pathlib import Path
 
-TOOLS = ("python3", "node", "npm", "pnpm", "yarn", "bun", "git", "cargo", "go", "swift")
+# Windows installs Python as python.exe; elsewhere the command is python3.
+PYTHON = "python" if os.name == "nt" else "python3"
+TOOLS = (PYTHON, "node", "npm", "pnpm", "yarn", "bun", "git", "cargo", "go", "swift")
 CACHE_SECONDS = 300
 _cache = {"at": 0.0, "value": None}
 
@@ -56,16 +58,26 @@ def version_of(path):
     return line[0][:60] if done.returncode == 0 and line else "installed"
 
 
-def detect(dirs=None, tools=TOOLS):
+def candidates(name, windows):
+    """The file names a tool can have: Windows adds .exe, .cmd and the like."""
+    if not windows:
+        return [name]
+    extensions = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").lower().split(";")
+    return [name + extension for extension in extensions if extension]
+
+
+def detect(dirs=None, tools=TOOLS, *, windows=None):
     """{tool: version, or None when it is not installed}."""
+    windows = os.name == "nt" if windows is None else windows
     folders = list(dirs) if dirs is not None else search_dirs()
     found = {}
     for name in tools:
         path = next(
             (
-                folder / name
+                folder / file
                 for folder in folders
-                if (folder / name).is_file() and os.access(folder / name, os.X_OK)
+                for file in candidates(name, windows)
+                if (folder / file).is_file() and (windows or os.access(folder / file, os.X_OK))
             ),
             None,
         )

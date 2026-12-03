@@ -118,7 +118,10 @@ def run(runner, project, prompt, *, plan, command, env):
                                             if selected == "full"
                                             else "untrusted",
                                             "approvalsReviewer": "user",
-                                            "baseInstructions": (
+                                            # Added to Codex's own agent prompt. Replacing
+                                            # it (baseInstructions) made builds announce a
+                                            # plan and stop without running anything.
+                                            "developerInstructions": (
                                                 "You are Aedrova. "
                                                 "Follow the supplied build instructions. "
                                                 "Do not access secrets, publish "
@@ -237,14 +240,16 @@ def run(runner, project, prompt, *, plan, command, env):
                                     final = item.get("text", "")
                                     runner.say(final)
                                 elif kind == "commandExecution":
+                                    # Silent and declined commands report null output.
+                                    output = item.get("aggregatedOutput") or ""
                                     runner.observe_command(
                                         item.get("command", ""),
-                                        item.get("aggregatedOutput", ""),
+                                        output,
                                         item.get("exitCode"),
                                     )
                                     runner.emit(
                                         f"$ {item.get('command', '')}\n"
-                                        f"{item.get('aggregatedOutput', '')[-20000:]}\n"
+                                        f"{output[-20000:]}\n"
                                         f"Exit code: {item.get('exitCode')}"
                                     )
                                 elif kind == "fileChange":

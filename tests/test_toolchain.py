@@ -55,3 +55,16 @@ def test_the_real_detection_runs_quickly_and_returns_every_tool():
     found = toolchain.detect()
     assert set(found) == set(toolchain.TOOLS)
     assert all(value is None or isinstance(value, str) for value in found.values())
+
+
+def test_on_windows_tools_are_found_by_their_exe_or_cmd_names(tmp_path):
+    (tmp_path / "node.exe").write_text("")
+    (tmp_path / "npm.cmd").write_text("")
+    found = toolchain.detect([tmp_path], tools=("node", "npm", "git"), windows=True)
+    assert found["node"] is not None and found["npm"] is not None
+    assert found["git"] is None
+
+
+def test_off_windows_an_exe_name_does_not_count(tmp_path):
+    (tmp_path / "node.exe").write_text("")
+    assert toolchain.detect([tmp_path], tools=("node",), windows=False)["node"] is None

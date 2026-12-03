@@ -12,7 +12,7 @@ import random
 from functools import lru_cache
 
 import numpy
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QGuiApplication,
@@ -182,7 +182,24 @@ class AuraBackdrop(Backdrop):
         # Turning Reduce motion or Reduce transparency off repaints, which restarts the drift.
         if not self.timer.isActive() and self.may_drift():
             self.timer.start()
-        painter = QPainter(self)
+        self.paint(QPainter(self))
+
+    def paint_under(self, painter, widget):
+        """Paint on `widget` exactly what shows behind it, so it can cover content unseen."""
+        painter.save()
+        painter.translate(-widget.mapTo(self, QPoint(0, 0)))
+        self.paint(painter)
+        painter.restore()
+        panels = []
+        parent = widget.parentWidget()
+        while parent is not None and parent is not self:
+            if isinstance(parent, ClearFrame) and parent.veil and not self.reduced_transparency:
+                panels.append(parent)
+            parent = parent.parentWidget()
+        for panel in reversed(panels):
+            painter.fillRect(widget.rect(), panel.tone())
+
+    def paint(self, painter):
         if self.reduced_transparency:
             painter.fillRect(self.rect(), QColor(self.theme.canvas))
             return
@@ -211,14 +228,17 @@ class ClearFrame(GlassFrame):
         super().__init__(layer=layer, radius=0)
         self.veil = veil
 
+    def tone(self):
+        tone = QColor(self.theme.sidebar if self.layer == "sidebar" else self.theme.bg)
+        tone.setAlphaF(self.veil)
+        return tone
+
     def paintEvent(self, event):  # noqa: N802
         if self.reduced_transparency:
             super().paintEvent(event)
             return
         painter = QPainter(self)
         if self.veil:
-            tone = QColor(self.theme.sidebar if self.layer == "sidebar" else self.theme.bg)
-            tone.setAlphaF(self.veil)
-            painter.fillRect(self.rect(), tone)
+            painter.fillRect(self.rect(), self.tone())
         painter.setPen(QPen(QColor(self.theme.border), 1))
         painter.drawLine(0, 0, 0, self.height())

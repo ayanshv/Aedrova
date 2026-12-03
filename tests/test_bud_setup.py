@@ -239,7 +239,7 @@ def test_back_navigation_preserves_configuration_and_reduced_motion(editor):
     dialog.back.click()
     assert dialog.name.text() == "Scout"
     assert dialog.role.text() == "Research"
-    assert dialog.opacity.opacity() == 1
+    assert dialog.pages.graphicsEffect() is None  # no step is left half-faded
     dialog.name.clear()
     dialog.next.click()
     assert dialog.pages.currentIndex() == 2
@@ -666,7 +666,9 @@ def test_saved_bud_config_is_usable_before_any_network_request(qtbot, tmp_path):
     assert dialog.name.text() == "Orbit" and dialog.name.isEnabled()
     assert dialog.list.isEnabled() and dialog.next.isEnabled()
     dialog.name.setText("My draft")
-    dialog.next.click()
+    assert dialog.tabs.isVisible() and dialog.next.text() == "Save changes"
+    assert not dialog.next.isEnabled()  # saving waits for the connection check
+    dialog.tabs.setCurrentIndex(2)
     assert dialog.pages.currentIndex() == 3
     assert dialog.name.text() == "My draft"
     assert not dialog.save.isEnabled()
@@ -774,3 +776,46 @@ def test_managing_a_chosen_bud_still_opens_that_bud(editor, qtbot):
     assert window.dots_dialog.selected_id == "bud-1"
     assert window.dots_dialog.name.text() == "Orbit"
     window.dots_dialog.close()
+
+
+def test_existing_bud_opens_a_direct_edit_view_not_the_wizard(editor, qtbot):
+    first, rows, saved, window = editor
+    first.close()
+    existing_bud(rows, window)
+    open_dots(window, "bud-1")
+    dialog = window.dots_dialog
+    qtbot.addWidget(dialog)
+    assert dialog.editing and dialog.tabs.isVisible()
+    assert not dialog.back.isVisible() and not dialog.dots.isVisible()
+    assert not dialog.list.isVisible()  # one Bud: nothing to choose between
+    assert dialog.next.text() == "Done"
+    dialog.tabs.setCurrentIndex(3)
+    assert dialog.pages.currentIndex() == 4
+    dialog.name.setText("Orbit Two")
+    assert dialog.next.text() == "Save changes"
+    dialog.next.click()
+    assert saved[-1]["p_name"] == "Orbit Two"
+    assert dialog.pages.currentIndex() == 4 and dialog.editing  # stays where it was
+    assert dialog.next.text() == "Done"
+
+
+def test_new_bud_keeps_guided_steps_after_its_first_save(editor, qtbot):
+    dialog, rows, saved, window = editor
+    dialog.new_dot()
+    assert dialog.wizard and not dialog.tabs.isVisible()
+    dialog.show_step(2)
+    dialog.save_dot(next_step=6)
+    assert dialog.pages.currentIndex() == 6
+    assert not dialog.tabs.isVisible() and dialog.dots.isVisible()
+
+
+def test_capacity_note_only_shows_when_it_matters(editor):
+    dialog, *_ = editor
+    dialog.capacity = {"used": 2, "limit": 15, "remaining": 13, "plan": "team"}
+    dialog.show_step(0)
+    assert dialog.capacity_note.isVisible()
+    dialog.show_step(3)
+    assert not dialog.capacity_note.isVisible()
+    dialog.capacity = {"used": 15, "limit": 15, "remaining": 0, "plan": "team"}
+    dialog.update_controls()
+    assert dialog.capacity_note.isVisible()

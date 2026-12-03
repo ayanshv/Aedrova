@@ -1,7 +1,7 @@
 # Aedrova beta: install guide
 
-This is the private beta. It runs on Mac (macOS 14 or newer, Apple silicon). Windows is not
-included yet.
+This is the private beta. It runs on Mac (macOS 14 or newer, Apple silicon). A Windows preview
+is also available; see the known issues for its limits.
 
 ## Before you start
 

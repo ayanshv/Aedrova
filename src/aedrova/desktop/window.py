@@ -845,7 +845,7 @@ class AedrovaWindow(QMainWindow):
             self.connection_badge.setVisible(False)  # status shows only when something is wrong
             self.conversation_date.setText("Shared conversation")
             self.members_label.setText("Your team")
-            self.composer.setEnabled(bool(self.channel_id))
+            self.connected.hold_conversation(self.connected.waiting_for_messages())
         self.getting_started.refresh()
         if hasattr(self, "account_dialog"):
             from aedrova.desktop.meeting_activity import update_meeting_ui
@@ -1254,6 +1254,11 @@ class AedrovaWindow(QMainWindow):
         request = candidate if bud else task
         explicit_build = text.split(maxsplit=1)[0].casefold() == "/build"
         from aedrova.agents.intent import only_makes_a_folder, requested_project
+        from aedrova.desktop.open_result import open_result
+
+        if not bud and not explicit_build:
+            if open_result(self, text, composer, nickname, candidate):
+                return True
 
         named = requested_project(candidate)
         if named and only_makes_a_folder(candidate):
@@ -1386,6 +1391,8 @@ class AedrovaWindow(QMainWindow):
 
     def send_message(self, text):
         if self.connected and self.connected.active:
+            if self.connected.waiting_for_messages():
+                return
             if self.start_agent_request(text, composer=self.composer):
                 return
             self.connected.send(text)

@@ -47,6 +47,12 @@ def setup(qtbot, tmp_path):
     window.account_dialog.loaded(snapshot())
     window.account_dialog.open_dashboard()
     window.connected.timer.stop()
+    # As a person would: the composer stays locked until the first messages arrive.
+    qtbot.waitUntil(
+        lambda: not window.composer.locked
+        and not window.account_dialog.busy
+        and not window.connected.queue
+    )
     return window, service
 
 
@@ -284,6 +290,8 @@ def test_failed_automatic_activation_stays_inactive_without_retry_loop(
 
 def test_failed_send_keeps_draft_and_reuses_message_id(qtbot, tmp_path):
     window, service = setup(qtbot, tmp_path)
+    qtbot.waitUntil(lambda: not window.composer.locked)  # nothing sends before the chat loads
+    qtbot.waitUntil(lambda: not window.account_dialog.busy and not window.connected.queue)
     calls = []
 
     def fail(name, params):
@@ -326,6 +334,8 @@ def test_thread_tree_and_empty_guest_channel():
 
 def test_successful_send_persists_and_clears_only_sent_draft(qtbot, tmp_path):
     window, service = setup(qtbot, tmp_path)
+    qtbot.waitUntil(lambda: not window.composer.locked)  # nothing sends before the chat loads
+    qtbot.waitUntil(lambda: not window.account_dialog.busy and not window.connected.queue)
     calls = []
 
     def save(name, params):

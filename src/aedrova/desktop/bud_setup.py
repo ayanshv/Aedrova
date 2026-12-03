@@ -1,12 +1,11 @@
 """Reference-led Bud configuration: a quiet native setup panel, one decision at a time."""
 
-from PySide6.QtCore import QPropertyAnimation, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QIcon, QPainter
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QFrame,
-    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QLineEdit,
@@ -15,12 +14,12 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QTabBar,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from aedrova.desktop import motion
 from aedrova.desktop.ai_teammates import Character
 from aedrova.desktop.bud_art import LABELS, LOOKS, blinking_sprite, paint_bud, sprite
 from aedrova.desktop.controls import ChoiceBox
@@ -86,18 +85,62 @@ class BudLineup(QWidget):
             )
 
 
+class StepDots(QWidget):
+    """Seven quiet progress marks: the current one is a longer pill."""
+
+    def __init__(self, parent=None, *, count=7):
+        super().__init__(parent)
+        self.count, self.step = count, 0
+        self.setFixedSize(count * 14 + 9, 14)
+        self.setAccessibleName("Setup progress")
+
+    def set_step(self, step):
+        self.step = step
+        self.setAccessibleDescription(f"Step {step + 1} of {self.count}")
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        from aedrova.desktop.theme import link_color
+
+        dark = self.palette().window().color().lightness() < 128
+        active, rest = QColor(link_color(dark)), self.palette().mid().color()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        widths = [18 if i == self.step else 6 for i in range(self.count)]
+        x = (self.width() - sum(widths) - 6 * (self.count - 1)) / 2
+        for i, width in enumerate(widths):
+            painter.setBrush(active if i == self.step else rest)
+            painter.drawRoundedRect(QRectF(x, 3, width, 6), 3, 3)
+            x += width + 6
+
+
 def build_setup(d, window):
+    from aedrova.desktop.brand import BrandLockup
+    from aedrova.desktop.icons import assign
+    from aedrova.desktop.onboarding_art import AuroraSurface
+    from aedrova.desktop.zen_theme import resolve_theme
+
     d.setWindowTitle("Aedrova · Configure your Buds")
     d.setObjectName("BudSetup")
-    d.setMinimumSize(640, 680)
-    d.resize(840, 820)
-    outer = QVBoxLayout(d)
-    outer.setContentsMargins(32, 24, 32, 24)
+    d.setMinimumSize(760, 560)
+    d.resize(900, 640)
+    d.theme = resolve_theme(window.theme_mode)
+    root = QVBoxLayout(d)
+    root.setContentsMargins(0, 0, 0, 0)
+    d.surface = AuroraSurface()
+    root.addWidget(d.surface)
+    outer = QVBoxLayout(d.surface)
+    outer.setContentsMargins(40, 28, 40, 24)
     outer.setSpacing(14)
     toolbar = QHBoxLayout()
-    toolbar.addWidget(label("Aedrova / Buds", "muted"))
+    toolbar.setSpacing(14)
+    toolbar.addWidget(BrandLockup(24, 15))
     toolbar.addStretch()
+    d.dots = StepDots(d.surface)
+    toolbar.addWidget(d.dots)
     d.new = button("New Bud")
+    d.new.setObjectName("BudBack")
     d.new.clicked.connect(d.new_dot)
     toolbar.addWidget(d.new)
     outer.addLayout(toolbar)
@@ -105,35 +148,41 @@ def build_setup(d, window):
     d.list.setProperty("accountList", True)
     d.list.setAccessibleName("Your workspace Buds")
     d.list.setMaximumHeight(60)
-    d.list.currentRowChanged.connect(d.select)
+    d.list.hide()
+    d.list.currentRowChanged.connect(d.pick)
     outer.addWidget(d.list)
     panel = QFrame(d)
     panel.setObjectName("BudSetupPanel")
     d.setup_panel = panel
-    panel.setMinimumWidth(540)
-    panel.setMaximumWidth(640)
+    panel.setMinimumWidth(500)
+    panel.setMaximumWidth(560)
     outer.addWidget(panel, 1, Qt.AlignmentFlag.AlignHCenter)
     column = QVBoxLayout(panel)
-    column.setContentsMargins(36, 24, 36, 28)
+    column.setContentsMargins(0, 8, 0, 0)
     column.setSpacing(12)
-    navigation = QHBoxLayout()
-    navigation.setSpacing(12)
     d.back = button("Back")
-    from aedrova.desktop.icons import assign
-
+    d.back.setObjectName("BudBack")
     assign(d.back, "back")
     d.back.clicked.connect(lambda: d.show_step(max(0, d.pages.currentIndex() - 1)))
-    navigation.addWidget(d.back)
-    navigation.addStretch()
     d.progress = label("1 / 7", "muted")
-    navigation.addWidget(d.progress)
+    d.progress.hide()
     d.exit_button = button("Finish later")
+    d.exit_button.setObjectName("BudBack")
     d.exit_button.clicked.connect(d.finish_later)
-    navigation.addWidget(d.exit_button)
-    column.addLayout(navigation)
-    d.capacity_note = label("Bud capacity is checked when you save.", "muted")
+    d.capacity_note = label("", "muted")
     d.capacity_note.setAccessibleName("Workspace Bud capacity")
+    d.capacity_note.hide()
     column.addWidget(d.capacity_note)
+    d.tabs = QTabBar(panel)
+    d.tabs.setObjectName("BudTabs")
+    d.tabs.setExpanding(False)
+    d.tabs.setDrawBase(False)
+    d.tabs.setAccessibleName("Bud settings")
+    for title in ("Look", "Name and color", "Purpose", "Working style", "Tools"):
+        d.tabs.addTab(title)
+    d.tabs.currentChanged.connect(lambda i: d.editing and d.show_step(i + 1))
+    d.tabs.hide()
+    column.addWidget(d.tabs, alignment=Qt.AlignmentFlag.AlignLeft)
     d.pages = QStackedWidget(panel)
     column.addWidget(d.pages, 1)
     d.character = Character(parent=panel, reduced_motion=window.reduced_motion)
@@ -167,14 +216,14 @@ def build_setup(d, window):
         return layout
 
     welcome = page(
-        "Set up your Buds",
-        "Your team, plus Agents.\nA few thoughtful choices. A teammate that feels yours.",
+        "Create a Bud",
+        "A teammate that knows your tools.\nA few choices, and it feels like yours.",
         centered=True,
     )
-    welcome.addSpacing(12)
+    welcome.addStretch(1)
     welcome.addWidget(BudLineup(panel, reduced_motion=window.reduced_motion))
     welcome.addWidget(d.summary)
-    welcome.addStretch(2)
+    welcome.addStretch(1)
 
     looks = page("Pick your Bud’s look", "Same useful teammate. A personality you can recognize.")
     preview = QVBoxLayout()
@@ -272,9 +321,6 @@ def build_setup(d, window):
     identity.addStretch(2)
 
     purpose = page("Give it a purpose", "What would make this Bud useful to your team?")
-    role_preview = QVBoxLayout()
-    purpose.addLayout(role_preview)
-    d.character_layouts[3] = role_preview
     d.job_role = ChoiceBox(panel)
     d.job_role.setAccessibleName("Bud specialty")
     for key, (title, _, _) in ROLES.items():
@@ -357,30 +403,34 @@ def build_setup(d, window):
     ready.addWidget(d.open_brief, alignment=Qt.AlignmentFlag.AlignHCenter)
     ready.addStretch(2)
     column.addWidget(d.status)
-    d.dots = label("", "muted")
-    d.dots.setObjectName("BudStepDots")
-    d.dots.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    column.addWidget(d.dots)
-    d.next = button("Let’s set up your Bud", role="primary")
-    d.next.setObjectName("BudContinue")
-    d.next.setMinimumWidth(260)
-    d.next.clicked.connect(d.continue_setup)
-    column.addWidget(d.next, alignment=Qt.AlignmentFlag.AlignHCenter)
+    actions = QHBoxLayout()
+    actions.setSpacing(10)
+    actions.addWidget(d.back)
     d.remove = button("Remove Bud")
+    d.remove.setObjectName("BudBack")
     d.remove.clicked.connect(d.remove_dot)
-    outer.addWidget(d.remove, alignment=Qt.AlignmentFlag.AlignHCenter)
+    actions.addWidget(d.remove)
+    actions.addStretch()
+    actions.addWidget(d.exit_button)
+    d.next = button("Get started", role="primary")
+    d.next.setObjectName("BudContinue")
+    d.next.setMinimumWidth(120)
+    d.next.setMinimumHeight(38)
+    d.next.setDefault(True)
+    d.next.clicked.connect(d.continue_setup)
+    actions.addWidget(d.next)
+    column.addLayout(actions)
     d.job_role.currentIndexChanged.connect(d.role_changed)
     for field in (d.name, d.role):
         field.textChanged.connect(d.preview)
+    d.instructions.textChanged.connect(d.update_controls)
+    for slider in d.personality_sliders.values():
+        slider.valueChanged.connect(d.update_controls)
+    d.personality_voice.textChanged.connect(d.update_controls)
     for control in (d.color, d.shape, d.appearance):
         control.currentIndexChanged.connect(d.preview)
 
 
-    d.opacity = QGraphicsOpacityEffect(d.character)
-    d.character.setGraphicsEffect(d.opacity)
-    d.transition = QPropertyAnimation(d.opacity, b"opacity", d)
-    d.transition.setDuration(180)
-    d.transition.setEasingCurve(motion.ease_out())
     d.after_refresh = None
     d.show_step(0)
 
@@ -389,3 +439,37 @@ def choose_look(dialog, look):
     """A visual specialty selection also selects its actual role and tool recommendations."""
     dialog.appearance.setCurrentIndex(dialog.appearance.findData(look))
     dialog.job_role.setCurrentIndex(dialog.job_role.findData(look))
+
+
+def slide_out(d, forward):
+    """The step you leave glides away and fades while the next one arrives (zen onboarding)."""
+    from PySide6.QtCore import QParallelAnimationGroup, QPoint, QPropertyAnimation
+    from PySide6.QtWidgets import QGraphicsOpacityEffect, QLabel
+
+    from aedrova.desktop import motion
+
+    if motion.reduced() or not d.isVisible():
+        return
+    area = d.pages
+    ghost = QLabel(area)
+    ghost.setPixmap(area.grab())
+    ghost.setGeometry(area.rect())
+    ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    effect = QGraphicsOpacityEffect(ghost)
+    ghost.setGraphicsEffect(effect)
+    ghost.show()
+    ghost.raise_()
+    group = QParallelAnimationGroup(ghost)
+    fade = QPropertyAnimation(effect, b"opacity", ghost)
+    fade.setStartValue(1.0)
+    fade.setEndValue(0.0)
+    slide = QPropertyAnimation(ghost, b"pos", ghost)
+    slide.setStartValue(QPoint(0, 0))
+    slide.setEndValue(QPoint(-36 if forward else 36, 0))
+    for part in (fade, slide):
+        part.setDuration(140)  # leaving is quicker than arriving
+        part.setEasingCurve(motion.EASE)
+        group.addAnimation(part)
+    group.finished.connect(ghost.deleteLater)
+    group.start()
+    d.ghost = ghost

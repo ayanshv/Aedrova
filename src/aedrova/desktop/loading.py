@@ -3,7 +3,7 @@
 import time
 
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
-from PySide6.QtGui import QLinearGradient, QPainter, QPalette
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPalette
 from PySide6.QtWidgets import QWidget
 
 
@@ -25,6 +25,17 @@ class Skeleton(QWidget):
         if event.type() == QEvent.Type.Resize:
             self.setGeometry(target.rect())
         return super().eventFilter(target, event)
+
+    def backdrop(self):
+        """The workspace canvas behind this loader, or None inside a dialog."""
+        parent = self.parentWidget()
+        while parent is not None:
+            if hasattr(parent, "paint_under"):
+                return parent
+            if parent.isWindow():
+                return None
+            parent = parent.parentWidget()
+        return None
 
     def reduced_motion(self):
         parent = self.parentWidget()
@@ -58,11 +69,21 @@ class Skeleton(QWidget):
                 colors = palette(theme)
                 break
             parent = parent.parentWidget()
-        painter.fillRect(self.rect(), colors.color(QPalette.ColorRole.Base))
+        backdrop = self.backdrop()
+        if backdrop is None:
+            painter.fillRect(self.rect(), colors.color(QPalette.ColorRole.Base))
+        else:
+            backdrop.paint_under(painter, self)
         painter.setPen(Qt.PenStyle.NoPen)
         base = colors.color(QPalette.ColorRole.AlternateBase)
         highlight = colors.color(QPalette.ColorRole.Midlight)
         highlight.setAlpha(75)
+        if backdrop is not None:
+            # A veil of the text colour: visible on the canvas, and the colour shows through.
+            base = QColor(colors.color(QPalette.ColorRole.Text))
+            base.setAlpha(20)
+            highlight = QColor(base)
+            highlight.setAlpha(9)
         brush = base
         if not self.reduced_motion():
             offset = (time.monotonic() % 2.4) / 2.4 * (self.width() + 240) - 240

@@ -87,8 +87,12 @@ def test_older_history_and_thread_pages_are_merged(qtbot, tmp_path):
         return [] if kwargs.get("after") else [newest]
 
     service.message_page = page
+    window.connected.cache.clear()  # setup already loaded the default page
     window.connected.refresh()
-    qtbot.waitUntil(lambda: bool(window.channel.messages) and not window.account_dialog.busy)
+    qtbot.waitUntil(
+        lambda: window.connected.cache.get("c", {}).get("m", {}).get("sequence") == 200
+        and not window.account_dialog.busy
+    )
     window.connected.load_older()
     qtbot.waitUntil(
         lambda: "older" in window.connected.cache.get("c", {}) and not window.account_dialog.busy

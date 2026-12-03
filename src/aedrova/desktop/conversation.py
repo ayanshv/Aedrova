@@ -40,6 +40,7 @@ from PySide6.QtGui import (
     QTextOption,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QFrame,
     QHBoxLayout,
@@ -2422,15 +2423,49 @@ class Composer(QFrame):
         self.editor.setTextCursor(cursor)
         self.editor.setFocus()
 
+    locked = False
+
+    def set_locked(self, locked):
+        """Nothing can be typed or sent, while focus stays put.
+
+        Disabling the composer instead hands focus to the search field, which opens its popup.
+        """
+        if locked == self.locked:
+            return
+        self.locked = locked
+        self.editor.setReadOnly(locked)
+        if locked:
+            self._placeholder = self.editor.placeholderText()
+            self.editor.setPlaceholderText("Loading conversation…")
+            self._held = [
+                control
+                for control in [*self.findChildren(QAbstractButton), self.permissions]
+                if control is not self.send and control.isEnabledTo(self)
+            ]
+            for control in self._held:
+                control.setEnabled(False)
+            self.suggestion.hide()
+            self.mention_list.hide()
+        else:
+            if self.editor.placeholderText() == "Loading conversation…":
+                self.editor.setPlaceholderText(self._placeholder)
+            for control in self._held:
+                control.setEnabled(True)
+        self._changed()
+
     def _changed(self):
         self.update_suggestion()
         text = self.editor.toPlainText().strip()
         self.send.setEnabled(
-            (bool(text) or bool(getattr(self, "attachment_drafts", []))) and len(text) <= 10_000
+            not self.locked
+            and (bool(text) or bool(getattr(self, "attachment_drafts", [])))
+            and len(text) <= 10_000
         )
         self.message_limit.setVisible(len(text) > 10_000)
 
     def _submit(self):
+        if self.locked:
+            return
         for card, publish in list(getattr(self, "attachment_drafts", [])):
             publish()
             card.deleteLater()

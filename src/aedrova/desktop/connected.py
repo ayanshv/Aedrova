@@ -166,6 +166,7 @@ class ConnectedDashboard(QObject):
         self.cache = {}
         self.files = {}
         self.history_done = set()
+        self.opened_channels = set()
         self.pages_ready = False
         self.retry_at = 0
         self.failures = 0
@@ -206,6 +207,28 @@ class ConnectedDashboard(QObject):
 
     def reset_notice(self):
         self.window._reset_notice()
+
+    def waiting_for_messages(self):
+        """True until the open conversation's messages have arrived for the first time.
+
+        A reload after an error keeps the composer open, so a failed message can be retried.
+        """
+        channel = self.window.channel_id
+        return bool(
+            self.active
+            and channel
+            and channel not in self.cache
+            and channel not in self.opened_channels
+        )
+
+    def hold_conversation(self, waiting):
+        """Show the loader and lock the composer together, so nothing is typed or sent early."""
+        from aedrova.desktop.loading import set_loading
+
+        w = self.window
+        w.composer.setEnabled(bool(w.channel_id))
+        w.composer.set_locked(waiting)
+        set_loading(self, w.message_stack, waiting, "feed")
 
     def stop_realtime(self):
         from aedrova.desktop.loading import set_loading
@@ -293,6 +316,7 @@ class ConnectedDashboard(QObject):
         self.cache.clear()
         self.files.clear()
         self.history_done.clear()
+        self.opened_channels.clear()
         self.read_marked.clear()
         self.window.store.drafts.clear()
         self.window.composer.clear()
@@ -415,12 +439,11 @@ class ConnectedDashboard(QObject):
         if not self.active:
             return
         w = self.window
-        from aedrova.desktop.loading import set_loading
 
         if w.channel_id in self.cache:
             self.render_local_messages()
-        elif w.channel_id:
-            set_loading(self, w.message_stack, True, "feed")
+        if w.channel_id:
+            self.hold_conversation(self.waiting_for_messages())
         # A sync for the previous channel may still be running; stop it so this one starts now.
         self.sync_interrupt.set()
         self.refresh()
@@ -461,7 +484,10 @@ class ConnectedDashboard(QObject):
         from aedrova.desktop.loading import set_loading
 
         if channel_id and channel_id not in self.cache:
-            set_loading(self, w.message_stack, True, "feed")
+            if self.waiting_for_messages():
+                self.hold_conversation(True)
+            else:
+                set_loading(self, w.message_stack, True, "feed")
         reload_metadata = self.last_view is None
         self.sync_interrupt.clear()
 
@@ -528,6 +554,8 @@ class ConnectedDashboard(QObject):
 
         def loaded(result):
             set_loading(self, w.message_stack, False)
+            if not self.waiting_for_messages():
+                self.hold_conversation(False)
             if not self.active:
                 return
             if result is None:
@@ -553,6 +581,7 @@ class ConnectedDashboard(QObject):
             self.files = {m: f for m, f in self.files.items() if f["channel_id"] in allowed}
             if channel_id in allowed:
                 self.cache.setdefault(channel_id, {}).update({r["id"]: r for r in incoming})
+                self.opened_channels.add(channel_id)
                 self.files.update({f["message_id"]: f for f in files})
                 for item in interactions:
                     message_id = item["id"]
@@ -754,7 +783,7 @@ class ConnectedDashboard(QObject):
                 if parent:
                     preview_messages.extend(parent.replies)
             w.collaboration.previews.load(preview_messages)
-        w.composer.setEnabled(bool(w.channel_id))
+        self.hold_conversation(self.waiting_for_messages())
         if not w.notice_timer.isActive():
             self.reset_notice()
 

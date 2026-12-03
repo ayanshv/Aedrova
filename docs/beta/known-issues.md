@@ -1,7 +1,10 @@
 # Aedrova beta: known issues and limits
 
 ## Platform
-- Mac only, macOS 14 or newer, Apple silicon. No Windows or Linux build yet.
+- Mac: macOS 14 or newer, Apple silicon.
+- Windows: a preview build for Windows 10 or 11 (64-bit). It isn't signed yet, so Windows shows
+  "Windows protected your PC". Choose **More info**, then **Run anyway**. Builds need Git for Windows,
+  and the first build asks for administrator approval. No Linux build.
 - Updates are manual: download the new build from the site and replace the app.
 
 ## Sign-in and access
@@ -18,7 +21,13 @@
 - Hosted audio and video calls are not part of this beta.
 
 ## Agent and builds
-- Builds work in a safe copy. Apply the result with **Review changes**.
+- In a project that is a Git repository with no uncommitted changes, the agent works on its own
+  branch (`aedrova/...`) in your real folder, and the card under its reply lets you commit, push or
+  undo. Otherwise it works in a safe copy, and you apply the result with **Review changes**.
+- On a Mac the agent can run your app and take screenshots. The first screenshot of an app window
+  asks for Screen Recording: open System Settings, Privacy & Security, Screen Recording, turn on
+  Aedrova, then reopen it. Web pages need no permission. Running apps is not on Windows yet.
+- When the agent needs your approval and Aedrova is in the background, its Dock icon bounces.
 - A build can take several minutes, and a plan that cannot cite sources is asked once to try again.
 - A document you ask for, such as a PRD, arrives with **Preview** and **Download PDF**. If it
   arrives as ordinary text, ask the agent to create it as a document.

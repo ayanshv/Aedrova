@@ -121,7 +121,7 @@ def test_queue_serializes_and_preserves_iteration_and_usage(qtbot, tmp_path, mon
         self.usage = {"input_tokens": 11, "output_tokens": 3}
         if plan:
             return "Implement. [message:requirement]"
-        (project / "hello.py").write_text("ok = True")
+        (project / "hello.py").write_text(f"run = {len(calls)}")
         return "Done"
 
     monkeypatch.setattr(LocalRunner, "run", run)

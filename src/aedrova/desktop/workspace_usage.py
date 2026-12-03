@@ -225,8 +225,8 @@ class WorkspaceUsage(QWidget):
         data = self.data
         if not isinstance(data, dict) or self.popover is not None and self.popover.isVisible():
             return
-        weekly = self.window_left(data.get("weekly_budget"), data.get("weekly_spent"))
-        five = self.window_left(data.get("five_hour_budget"), data.get("five_hour_spent"))
+        weekly = self.window_left(data.get("weekly_budget"), self.used(data, "weekly"))
+        five = self.window_left(data.get("five_hour_budget"), self.used(data, "five_hour"))
         notes = ""
         if five == 0:
             notes = "AI is paused until the 5-hour window frees up. Chat still works."
@@ -248,6 +248,13 @@ class WorkspaceUsage(QWidget):
         self.bar.setVisible(used is not None)
         self.bar.setValue(used or 0)
         self.setToolTip(detail)
+
+    @staticmethod
+    def used(data, window):
+        """Finished usage. `spent` also holds the worst case of requests still running, which
+        made the number drop and rebound. Older services only send `spent`."""
+        settled = data.get(window + "_settled")
+        return settled if type(settled) is int else data.get(window + "_spent")
 
     @staticmethod
     def window_left(budget, spent):
@@ -274,15 +281,20 @@ class WorkspaceUsage(QWidget):
         if data.get("status") != "active":
             self.set_state("Inactive", detail="Included AI is inactive for this workspace.")
             return
-        weekly = self.window_left(data.get("weekly_budget"), data.get("weekly_spent"))
-        five = self.window_left(data.get("five_hour_budget"), data.get("five_hour_spent"))
+        weekly = self.window_left(data.get("weekly_budget"), self.used(data, "weekly"))
+        five = self.window_left(data.get("five_hour_budget"), self.used(data, "five_hour"))
         if weekly is not None:
             self.data = data
             # The main line is always the five-hour window; a full week still stops work.
             shown = five if five is not None else weekly
             text = "<1% left" if 0 < shown < 1 else f"{shown}% left"
             full = [name for name, value in (("5-hour", five), ("weekly", weekly)) if value == 0]
-            if data.get("available") == 0 or full:
+            # Nothing available only because of holds is not a reached limit.
+            held = any(
+                data.get(name + "_spent") != self.used(data, name)
+                for name in ("five_hour", "weekly")
+            )
+            if full or (data.get("available") == 0 and not held):
                 text = "Limit reached"
             if weekly == 0:
                 self.caption.setText("This week")

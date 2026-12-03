@@ -90,6 +90,9 @@ class DotDialog(AppDialog):
         self.pending = False
         self.capacity = None
         self.required = required
+        self.wizard = False  # creating a Bud walks the guided steps; an existing one edits directly
+        self.editing = False
+        self.programmatic = 0
         from aedrova.desktop.bud_setup import build_setup
 
         build_setup(self, window)
@@ -123,14 +126,16 @@ class DotDialog(AppDialog):
             ]
         )
         self.list.blockSignals(True)
+        self.programmatic += 1
         for row in self.rows:
             if self.provider.findData(row["provider"]) < 0:
                 self.provider.addItem(row["provider"].title(), row["provider"])
             self.list.addItem(row["name"])
         index = next((i for i, row in enumerate(self.rows) if row["id"] == self.selected_id), 0)
         self.list.setCurrentRow(index if self.rows else -1)
-        self.list.setVisible(bool(self.rows))
+        self.list.setVisible(len(self.rows) > 1)
         self.list.blockSignals(False)
+        self.programmatic -= 1
         if self.rows:
             self.select(index)
             self.status.setText("Saved configuration · refreshing connection availability…")
@@ -364,6 +369,7 @@ class DotDialog(AppDialog):
             if not keep_draft:
                 self.role_changed()
             self.list.blockSignals(keep_draft)
+            self.programmatic += 1
             self.list.clear()
             for row in self.rows:
                 self.list.addItem(row["name"] + "  ·  " + row["status"])
@@ -373,7 +379,7 @@ class DotDialog(AppDialog):
             if self.rows:
                 show = not blank and (not keep_draft or previous_row)
                 self.list.setCurrentRow(index if show else -1)
-                self.list.setVisible(True)
+                self.list.setVisible(len(self.rows) > 1)
             else:
                 self.list.setVisible(False)
 
@@ -384,6 +390,7 @@ class DotDialog(AppDialog):
                 ):
                     self.new_dot()
             self.list.blockSignals(False)
+            self.programmatic -= 1
             if keep_draft:
                 self.show_step(selected_step)
                 self.status.setText("Your draft is kept. Saving will verify the latest Bud access.")
@@ -425,11 +432,18 @@ class DotDialog(AppDialog):
         ]
         return not mine or any(m["role"] in {"owner", "admin"} for m in mine)
 
+    def pick(self, index):
+        """A person chose a Bud from the list: edit it directly, not through the guided steps."""
+        if not self.programmatic:
+            self.wizard = False
+        self.select(index)
+
     def select(self, index):
         row = self.current()
         if not row:
             return
         self.creating = False
+        self.editing = not self.wizard
         self.selected_id = row["id"]
         self.provider.setCurrentIndex(self.provider.findData(row["provider"]))
         self.name.setText(row["name"])
@@ -564,7 +578,10 @@ class DotDialog(AppDialog):
         if self.capacity and self.capacity["remaining"] <= 0:
             self.status.setText(BUD_LIMIT)
             return
+        self.wizard, self.editing = True, False
+        self.programmatic += 1
         self.list.setCurrentRow(-1)
+        self.programmatic -= 1
         self.selected_id = None
         self.name.setText(self.free_name())
         self.appearance.setCurrentIndex(0)
@@ -631,6 +648,7 @@ class DotDialog(AppDialog):
                 + ";}"
             )
             tile.setEnabled(self.admin())
+        self.update_controls()
 
     def custom_color(self):
         from PySide6.QtGui import QColor
@@ -646,7 +664,8 @@ class DotDialog(AppDialog):
             self.color.setCurrentIndex(self.color.findData(value))
 
     def show_step(self, step):
-        changed = self.pages.currentIndex() != step
+        previous = self.pages.currentIndex()
+        changed = previous != step
         self.setup_panel.setMinimumWidth(500)
         self.setup_panel.setMaximumWidth(1120 if step == 5 else 560)
         if step == 5:
@@ -662,12 +681,25 @@ class DotDialog(AppDialog):
                 self.embedded_connectors.sync_target()
         else:
             self.setMinimumWidth(600)
+        from aedrova.desktop.bud_setup import slide_out
+
+        editing_now = self.editing and 1 <= step <= 5
+        if changed and not editing_now:
+            slide_out(self, step >= previous)
         self.pages.setCurrentIndex(step)
         size = {1: 128, 2: 144, 3: 100, 6: 210}.get(step, 100)
         self.character.setFixedSize(size, size)
+        editing = self.editing and 1 <= step <= 5
         self.progress.setText(f"{step + 1} / 7")
-        self.dots.setText("  ".join("●" if i == step else "·" for i in range(7)))
-        self.back.setVisible(step > 0)
+        self.dots.set_step(step)
+        self.progress.setVisible(not editing)
+        self.dots.setVisible(not editing)
+        self.tabs.setVisible(editing)
+        if editing:
+            self.tabs.blockSignals(True)
+            self.tabs.setCurrentIndex(step - 1)
+            self.tabs.blockSignals(False)
+        self.back.setVisible(step > 0 and not editing)
         layout = self.character_layouts.get(step)
         if layout is not None:
             layout.addWidget(self.character, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -675,7 +707,7 @@ class DotDialog(AppDialog):
         self.next.setText(
             "Start chatting"
             if step == 6
-            else "Let’s set up your Bud"
+            else "Get started"
             if step == 0
             else "Continue"
         )
@@ -684,13 +716,8 @@ class DotDialog(AppDialog):
         self.exit_button.setText("Close" if self.current() else "Finish later")
         self.next.setAccessibleName(self.next.text())
         self.update_controls()
-        if changed and not self.window.reduced_motion:
-            self.transition.stop()
-            self.transition.setStartValue(0.45)
-            self.transition.setEndValue(1.0)
-            self.transition.start()
-        else:
-            self.opacity.setOpacity(1.0)
+        self.surface.set_active(True)
+        self.surface.set_stage(step)
 
     def update_controls(self):
         if not hasattr(self, "next"):
@@ -703,6 +730,12 @@ class DotDialog(AppDialog):
                 f"{plan} · shared by your team"
             )
         self.capacity_note.setAccessibleName("Workspace Bud capacity: " + self.capacity_note.text())
+        # Capacity only matters when a new Bud is about to be made, or when none are left.
+        self.capacity_note.setVisible(
+            bool(capacity)
+            and not self.editing
+            and (self.pages.currentIndex() == 0 or capacity["remaining"] <= 0)
+        )
         gallery = getattr(self, "embedded_connectors", None)
         busy = (
             self.pending
@@ -720,13 +753,19 @@ class DotDialog(AppDialog):
         self.next.setEnabled(
             not busy or (local_step and getattr(self, "_read_only_loading", False))
         )
+        if self.editing and 1 <= self.pages.currentIndex() <= 5 and row_dirty(self):
+            self.next.setEnabled(not busy)  # saving waits for the connection check to finish
         self.new.setEnabled(
             self.admin()
             and (not busy or getattr(self, "_read_only_loading", False))
             and (not capacity or capacity["remaining"] > 0)
         )
         self.save.setEnabled(self.admin() and not busy)
-        if self.pages.currentIndex() == 5:
+        if self.editing and 1 <= self.pages.currentIndex() <= 5:
+            dirty = self.has_changes() and bool(self.current())
+            self.next.setText("Save changes" if dirty else "Done")
+            self.next.setAccessibleName(self.next.text())
+        elif self.pages.currentIndex() == 5:
             connected = bool(self.current() and self.current().get("status") == "Connected")
             self.next.setText("Continue" if connected else "Skip tools for now")
             self.next.setAccessibleName(self.next.text())
@@ -761,6 +800,12 @@ class DotDialog(AppDialog):
 
     def continue_setup(self):
         step = self.pages.currentIndex()
+        if self.editing and 1 <= step <= 5:
+            if self.current() and self.has_changes():
+                self.save_dot(next_step=step)
+            else:
+                self.accept()
+            return
         if step < 5:
             if step == 2 and not self.name.text().strip():
                 self.status.setText("Give your Bud a name first.")
@@ -975,6 +1020,10 @@ class DotDialog(AppDialog):
                 ),
                 lambda _value: self.refresh(),
             )
+
+
+def row_dirty(dialog):
+    return bool(dialog.current()) and dialog.has_changes()
 
 
 def open_dots(window, selected=None, *, new=False):
