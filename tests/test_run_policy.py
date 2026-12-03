@@ -62,7 +62,8 @@ def test_anything_but_one_plain_command_is_refused(project, command):
 
 
 def test_a_path_inside_the_project_is_fine(project):
-    inside = str(project / "src" / "main.py")
+    # Forward slashes: Windows accepts them, and backslashes do not survive command splitting.
+    inside = (project / "src" / "main.py").as_posix()
     assert policy.check_command(f"python3 {inside}", project)
 
 
