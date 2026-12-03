@@ -11,6 +11,7 @@ is withheld.
 import json
 import re
 import subprocess
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -91,6 +92,7 @@ class WorkspaceController:
         self.github_api = github_api
         self.emit = emit
         self.index = None
+        self.lock = threading.Lock()  # one index and one checkpoint action at a time
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="aedrova-workspace")
 
     def submit(self, action, args):
@@ -98,9 +100,10 @@ class WorkspaceController:
 
     def shutdown(self):
         self.pool.shutdown(wait=False, cancel_futures=True)
-        if self.index is not None:
-            self.index.close()
-            self.index = None
+        with self.lock:
+            if self.index is not None:
+                self.index.close()
+                self.index = None
 
     def handle(self, action, args):
         if action not in ACTIONS:
@@ -127,9 +130,13 @@ class WorkspaceController:
             raise ValueError("Say what to search for.")
         limit = max(1, min(int(limit), 20))
         self.emit("Searching the workspace for " + json.dumps(query[:80], ensure_ascii=False))
-        found = self._index().search(query, limit=limit) if self.context else []
-        terms = set(re.findall(r"[^\W_]+", query.lower()))
-        found = [s for s in found if terms & set(re.findall(r"[^\W_]+", s.body.lower()))]
+        with self.lock:
+            found = self._index().search(query, limit=limit) if self.context else []
+        reference = query.strip().strip("[]")
+        if not any(reference in {s.citation, s.message_id} for s in found):
+            # Full-text ranking also returns weak matches; keep those that share a word.
+            terms = set(re.findall(r"[^\W_]+", query.lower()))
+            found = [s for s in found if terms & set(re.findall(r"[^\W_]+", s.body.lower()))]
         if not found:
             return (
                 "Nothing in the workspace evidence matched. Try other words, or ask the person "
@@ -152,12 +159,15 @@ class WorkspaceController:
             ensure_ascii=False,
         )
 
+    def _count(self):
+        with self.lock:
+            return len(self._index().sources) if self.context else 0
+
     def do_read(self, citation=""):
         reference = str(citation).strip().strip("[]")
-        match = next(
-            (s for s in (self._index().sources if self.context else []) if s.citation == reference),
-            None,
-        )
+        with self.lock:
+            sources = list(self._index().sources) if self.context else []
+        match = next((s for s in sources if s.citation == reference), None)
         if match is None:
             return "No source with that citation is in this run's workspace evidence."
         return json.dumps(
@@ -171,7 +181,7 @@ class WorkspaceController:
         repo = repository_slug(self.project)
         lines = [
             "Resources this run can use:",
-            f"- Workspace evidence: {len(self._index().sources) if self.context else 0} "
+            f"- Workspace evidence: {self._count()} "
             "permission-checked sources (chat, threads, meetings, product memory, files). "
             "Use search and read.",
             "- Project map: project_map.",
@@ -223,7 +233,8 @@ class WorkspaceController:
         return self.branch_run
 
     def do_checkpoint(self, label="Checkpoint"):
-        saved = checkpoints.create(self._run(), label)
+        with self.lock:
+            saved = checkpoints.create(self._run(), label)
         self.emit(f"Saved checkpoint {saved['id']}: {saved['label']}")
         return f"Saved checkpoint {saved['id']} ({saved['label']}), {len(saved['files'])} files."
 
@@ -234,7 +245,8 @@ class WorkspaceController:
         return "\n".join(f"{r['id']}: {r['label']}" for r in rows)
 
     def do_restore(self, checkpoint=""):
-        result = checkpoints.restore(self._run(), checkpoint)
+        with self.lock:
+            result = checkpoints.restore(self._run(), checkpoint)
         self.emit(f"Went back to checkpoint {result['restored']}: {result['label']}")
         removed = ", ".join(result["removed"][:20]) or "none"
         return f"Restored checkpoint {result['restored']}. Files removed since then: {removed}."

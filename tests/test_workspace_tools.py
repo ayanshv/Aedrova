@@ -161,3 +161,28 @@ def test_the_bridge_refuses_a_wrong_token_and_unknown_actions(project, tmp_path)
         assert reply["ok"] and "Project map" in reply["result"]
     finally:
         bridge.stop()
+
+
+def test_searches_from_both_workers_and_shutdown_from_another_thread_work(project, tmp_path):
+    import threading
+
+    tools = controller(project, tmp_path)
+    futures = [tools.submit("search", {"query": "login"}) for _ in range(12)]
+    assert all("message:m1" in f.result(timeout=10) for f in futures)
+    errors = []
+
+    def stop():
+        try:
+            tools.shutdown()
+        except Exception as error:  # noqa: BLE001 - the test reports any failure
+            errors.append(error)
+
+    thread = threading.Thread(target=stop)
+    thread.start()
+    thread.join(5)
+    assert errors == []
+
+
+def test_searching_by_citation_returns_that_source(project, tmp_path):
+    result = call(controller(project, tmp_path), "search", query="message:m2")
+    assert "yearly plan" in result

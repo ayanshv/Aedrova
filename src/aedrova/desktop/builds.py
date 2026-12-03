@@ -645,8 +645,11 @@ class BuildJob(QRunnable):
                 run_tools[1].stop()
                 self.runner.run_tools = None
             if workspace_tools:
-                workspace_tools[0].shutdown()
-                workspace_tools[1].stop()
+                try:
+                    workspace_tools[0].shutdown()
+                    workspace_tools[1].stop()
+                except Exception:  # noqa: BLE001 - cleanup must never keep the run from finishing
+                    pass
                 self.runner.workspace_tools = None
             if self.runner.run_dir:
                 shutil.rmtree(self.runner.run_dir, ignore_errors=True)

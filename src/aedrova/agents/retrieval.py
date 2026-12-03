@@ -33,7 +33,8 @@ class Source:
 
 class ContextIndex:
     def __init__(self, context):
-        self.connection = sqlite3.connect(":memory:")
+        # Callers that share an index across threads hold their own lock around it.
+        self.connection = sqlite3.connect(":memory:", check_same_thread=False)
         self.connection.execute(
             "CREATE VIRTUAL TABLE evidence USING fts5(body, channel, tokenize='porter unicode61')"
         )
