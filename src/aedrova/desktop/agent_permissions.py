@@ -166,9 +166,10 @@ def change(window, value):
             sync(window)
             return
 
-    dialog = getattr(window, "build_dialog", None)
-    if dialog and dialog.workspace == window.workspace_id and dialog.pending:
-        dialog.invalidate()
     window.settings.setValue(setting, value)
     window.settings.sync()
     sync(window)
+    dialog = getattr(window, "build_dialog", None)
+    if dialog and dialog.workspace == window.workspace_id and dialog.pending:
+        # The work keeps going under the new access; it never starts over.
+        dialog.access_changed(value)

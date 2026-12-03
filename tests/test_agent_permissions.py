@@ -104,14 +104,78 @@ def test_actual_build_gate(qtbot, tmp_path, monkeypatch, selected, answer, expec
     dialog.job = None
 
 
-def test_permission_change_cancels_old_run(qtbot, tmp_path):
+def test_permission_change_keeps_the_run_and_applies_at_once(qtbot, tmp_path):
     window, _ = setup(qtbot, tmp_path)
-    invalidated = []
-    window.build_dialog = SimpleNamespace(
-        workspace="w", pending=True, invalidate=lambda: invalidated.append(True)
-    )
+    dialog = BuildDialog(window)
+    qtbot.addWidget(dialog)
+    dialog.pending = True
+    dialog.project = tmp_path
+    runner = LocalRunner(lambda _: None)
+    runner.permission_mode = "ask"
+    dialog.job = SimpleNamespace(runner=runner, permission_mode="ask")
+    window.build_dialog = dialog
     change(window, "auto")
-    assert invalidated == [True]
+    assert not dialog.invalidated and not runner.cancelled.is_set()
+    assert dialog.job.permission_mode == runner.permission_mode == "auto"
+    request = {"tool": "Write", "data": {"file_path": "a.py"}, "event": threading.Event()}
+    dialog.permission(request)
+    assert request["allow"] is True and not window.agent_feed.cards()
+    dialog.pending = False
+    dialog.job = None
+    del window.build_dialog
+
+
+def test_a_waiting_approval_follows_a_wider_access(qtbot, tmp_path, monkeypatch):
+    from aedrova.desktop import agent_permissions
+
+    window, _ = setup(qtbot, tmp_path)
+    window.settings.setValue("agent-permissions/u/w", "ask")
+    dialog = BuildDialog(window)
+    qtbot.addWidget(dialog)
+    dialog.pending = True
+    dialog.project = tmp_path
+    dialog.job = SimpleNamespace(runner=LocalRunner(lambda _: None), permission_mode="ask")
+    window.build_dialog = dialog
+    request = {
+        "tool": "Bash",
+        "data": {"command": "npm install"},
+        "event": threading.Event(),
+        "allow": False,
+    }
+    dialog.permission(request)
+    assert not request["event"].is_set()
+    monkeypatch.setattr(
+        agent_permissions.FullAccessDialog, "exec", lambda self: QDialog.DialogCode.Accepted
+    )
+    change(window, "full")
+    assert request["event"].is_set() and request["allow"] is True
+    dialog.pending = False
+    dialog.job = None
+    del window.build_dialog
+
+
+def test_an_approval_given_after_an_access_change_still_counts(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    window.settings.setValue("agent-permissions/u/w", "ask")
+    dialog = BuildDialog(window)
+    qtbot.addWidget(dialog)
+    dialog.pending = True
+    dialog.project = tmp_path
+    dialog.job = SimpleNamespace(runner=LocalRunner(lambda _: None), permission_mode="ask")
+    window.build_dialog = dialog
+    request = {
+        "tool": "Bash",
+        "data": {"command": "rm -rf build"},
+        "event": threading.Event(),
+        "allow": False,
+    }
+    dialog.permission(request)
+    change(window, "auto")  # auto still asks for this one, so the card stays
+    assert not request["event"].is_set()
+    window.agent_feed.cards()[0].allow.click()
+    assert request["allow"] is True
+    dialog.pending = False
+    dialog.job = None
     del window.build_dialog
 
 
@@ -206,28 +270,6 @@ def test_auto_requests_human_for_unreviewed_command(qtbot, tmp_path, monkeypatch
     cards = window.agent_feed.cards()
     assert len(cards) == 1 and not request["event"].is_set()
     cards[0].deny.click()
-    assert not request["allow"] and request["event"].is_set()
-    dialog.job = None
-    dialog.pending = False
-
-
-def test_changed_permission_during_prompt_cannot_approve(qtbot, tmp_path, monkeypatch):
-    window, _ = setup(qtbot, tmp_path)
-    dialog = BuildDialog(window)
-    qtbot.addWidget(dialog)
-    dialog.pending = True
-    dialog.project = tmp_path
-    dialog.job = SimpleNamespace(runner=LocalRunner(lambda _: None), permission_mode="ask")
-
-    request = {
-        "tool": "Write",
-        "data": {"file_path": "x.py"},
-        "event": threading.Event(),
-        "allow": False,
-    }
-    dialog.permission(request)
-    window.settings.setValue("agent-permissions/u/w", "auto")
-    window.agent_feed.cards()[0].allow.click()
     assert not request["allow"] and request["event"].is_set()
     dialog.job = None
     dialog.pending = False
@@ -368,7 +410,8 @@ def test_full_confirmation_and_permission_label_fit_the_theme(qtbot, tmp_path, t
 
 
 @pytest.mark.parametrize(
-    ("mode", "policy"), [("ask", "untrusted"), ("auto", "untrusted"), ("full", "never")]
+    # Full Access answers every request itself, so a change of access mid-build applies at once.
+    ("mode", "policy"), [("ask", "untrusted"), ("auto", "untrusted"), ("full", "untrusted")]
 )
 def test_each_permission_mode_sets_the_agents_real_approval_policy(
     tmp_path, monkeypatch, mode, policy

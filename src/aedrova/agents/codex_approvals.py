@@ -8,8 +8,6 @@ import sys
 import time
 from pathlib import Path
 
-from aedrova.agents.permissions import normalize
-
 
 def run(runner, project, prompt, *, plan, command, env):
     from aedrova.agents.runtime import (
@@ -24,7 +22,6 @@ def run(runner, project, prompt, *, plan, command, env):
     for index, arg in enumerate(command[:-1]):
         if arg == "-c" and not command[index + 1].startswith("approval_policy="):
             configs.extend(["-c", command[index + 1]])
-    selected = normalize(runner.permission_mode)
     with codex_home("aedrova-approval-runtime-") as home:
         if not runner.managed:
 
@@ -114,9 +111,10 @@ def run(runner, project, prompt, *, plan, command, env):
                                         "params": {
                                             "cwd": str(project),
                                             "ephemeral": True,
-                                            "approvalPolicy": "never"
-                                            if selected == "full"
-                                            else "untrusted",
+                                            # Every mode asks Aedrova, which answers from the
+                                            # access chosen right now. Full Access answers yes
+                                            # itself, and a change mid-build applies at once.
+                                            "approvalPolicy": "untrusted",
                                             "approvalsReviewer": "user",
                                             # Added to Codex's own agent prompt. Replacing
                                             # it (baseInstructions) made builds announce a

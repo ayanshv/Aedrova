@@ -1318,8 +1318,6 @@ class BuildDialog(AppDialog):
             from aedrova.desktop.agent_permissions import mode
 
             selected = mode(self.window, self.workspace)
-            if selected != getattr(self.job, "permission_mode", "ask"):
-                return
             if self.background_run and not self.background_authorized():
                 return
             project = getattr(job, "project", None) or self.project
@@ -1361,6 +1359,7 @@ class BuildDialog(AppDialog):
                 rule_text=described[0] if described else "",
             )
             self.permission_box = card
+            self.permission_request = request
             deferred = True
             self.window.present_agent_card(self.workspace)
             self.window.request_attention()
@@ -1394,7 +1393,6 @@ class BuildDialog(AppDialog):
                         and current
                         and str(current.id) == self.user
                         and self.window.workspace_id == self.workspace
-                        and mode(self.window, self.workspace) == selected
                         and (not self.background_run or self.background_authorized())
                     )
                 finally:
@@ -1682,6 +1680,30 @@ class BuildDialog(AppDialog):
             checked,
         ):
             self.memory_check_pending = False
+
+    def access_changed(self, value):
+        """The person changed the agent's access mid-build: carry on under the new access.
+
+        Later requests are answered from it straight away, and a request waiting on a card is
+        let through when the new access would have allowed it without asking.
+        """
+        job = self.job
+        if job is None:
+            return
+        job.permission_mode = value
+        job.runner.permission_mode = value
+        card, request = self.permission_box, getattr(self, "permission_request", None)
+        if card is None or card.resolved or request is None:
+            return
+        from aedrova.agents.permissions import automatic
+
+        project = getattr(job, "project", None) or self.project
+        if value == "full" or (
+            value == "auto"
+            and project
+            and automatic(request["tool"], request["data"], project)
+        ):
+            card.resolve(True)
 
     def verify_access(self, snapshot):
         from aedrova.desktop.agent_permissions import mode
