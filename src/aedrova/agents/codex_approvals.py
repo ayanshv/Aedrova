@@ -6,14 +6,33 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
+
+
+@contextmanager
+def session_home(runner):
+    """The Codex home for this run: kept on disk for a durable session, otherwise temporary."""
+    from aedrova.agents.runtime import codex_home
+
+    if runner.session_home is None:
+        with codex_home("aedrova-approval-runtime-") as home:
+            yield home
+        return
+    home = Path(runner.session_home)
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    home.chmod(0o700)
+    try:
+        yield str(home)
+    finally:
+        # The sign-in copy is made fresh for every attempt and never left behind on disk.
+        (home / "auth.json").unlink(missing_ok=True)
 
 
 def run(runner, project, prompt, *, plan, command, env):
     from aedrova.agents.runtime import (
         NO_WINDOW,
         BuildCancelled,
-        codex_home,
         pipe_events,
         stop_process,
     )
@@ -22,9 +41,8 @@ def run(runner, project, prompt, *, plan, command, env):
     for index, arg in enumerate(command[:-1]):
         if arg == "-c" and not command[index + 1].startswith("approval_policy="):
             configs.extend(["-c", command[index + 1]])
-    with codex_home("aedrova-approval-runtime-") as home:
+    with session_home(runner) as home:
         if not runner.managed:
-
             source = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "auth.json"
             if source.is_file():
                 destination = Path(home) / "auth.json"
@@ -47,6 +65,7 @@ def run(runner, project, prompt, *, plan, command, env):
         )
         runner.process = process
         started = time.monotonic()
+        last = started
         pending, diagnostics = b"", b""
         thread, turn, final = None, None, ""
         item_details = {}
@@ -81,8 +100,11 @@ def run(runner, project, prompt, *, plan, command, env):
                         raise BuildCancelled()
                     if time.monotonic() - started > runner.timeout:
                         raise TimeoutError("Build exceeded its configured time limit.")
+                    if time.monotonic() - last > runner.idle_timeout:
+                        raise TimeoutError(runner.idle_message())
                     if stream is None:
                         continue
+                    last = time.monotonic()
                     if stream is process.stderr:
                         diagnostics = (diagnostics + data)[-16384:]
                         continue
@@ -104,13 +126,20 @@ def run(runner, project, prompt, *, plan, command, env):
                             if phase == "initialize":
                                 send({"method": "initialized", "params": {}})
                                 requests[2] = "thread"
+                                resume = runner.resume_thread
                                 send(
                                     {
                                         "id": 2,
-                                        "method": "thread/start",
+                                        "method": "thread/resume" if resume else "thread/start",
                                         "params": {
+                                            **({"threadId": resume} if resume else {}),
                                             "cwd": str(project),
-                                            "ephemeral": True,
+                                            # A durable session is kept on disk for resuming.
+                                            **(
+                                                {}
+                                                if resume
+                                                else {"ephemeral": runner.session_home is None}
+                                            ),
                                             # Every mode asks Aedrova, which answers from the
                                             # access chosen right now. Full Access answers yes
                                             # itself, and a change mid-build applies at once.
@@ -130,6 +159,7 @@ def run(runner, project, prompt, *, plan, command, env):
                                 )
                             elif phase == "thread":
                                 thread = event["result"]["thread"]["id"]
+                                runner.started_thread(thread)
                                 requests[next_id] = "turn"
                                 send(
                                     {
@@ -147,7 +177,6 @@ def run(runner, project, prompt, *, plan, command, env):
                             continue
                         method, params = event["method"], event.get("params") or {}
                         if "id" in event:
-
                             same_scope = (
                                 bool(thread and turn)
                                 and params.get("threadId") == thread

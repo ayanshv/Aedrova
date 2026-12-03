@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -163,6 +164,26 @@ class ContextJob(QRunnable):
         deliver(self.signals.finished, {"generation": self.generation, "result": result})
 
 
+def resumed_branch(session):
+    """The agent branch a saved session worked on, if it is still the one checked out."""
+    folder = Path(session.get("project", "")).expanduser()
+    name = session.get("branch", "")
+    if not session.get("thread") or not Path(session.get("home", "")).is_dir():
+        raise ValueError("This run's saved session is gone, so it cannot resume. Send it again.")
+    try:
+        current = git(folder, "symbolic-ref", "--short", "HEAD").strip()
+    except (ValueError, OSError):
+        current = ""
+    if not name.startswith(branch.PREFIX) or current != name:
+        raise ValueError(
+            f"The agent's branch {name} is not checked out in this folder any more, so its "
+            "session cannot resume. Switch back to it, or send the request again."
+        )
+    return branch.BranchRun(
+        folder.resolve(), name, session.get("base_branch", ""), session.get("base_commit", "")
+    )
+
+
 class BuildJob(QRunnable):
     def __init__(
         self, context, repository, task, provider, plan, project=None, approved="", baseline=""
@@ -180,6 +201,7 @@ class BuildJob(QRunnable):
         self.run_id = None
         self.shots_dir = None  # set by the dialog: where this run's pictures are kept
         self.run_ports = None  # shared with the browser panel: ports of the app being run
+        self.resume = None  # a saved session to carry on instead of starting fresh
         self.runner = LocalRunner(self.signals.progress.emit, self.permission)
 
     def start_run_tools(self):
@@ -234,6 +256,25 @@ class BuildJob(QRunnable):
             result, before = again, after
         return result
 
+    def keep_session(self, branch_run):
+        """Keep the agent's conversation on disk so this run can resume if it is stopped."""
+        if sys.platform == "win32" or not (self.ledger and self.run_id):
+            return  # Windows keeps its sandbox state in Codex's own home between runs
+        if self.bud or self.teammate:
+            return
+        home = self.ledger.directory / "sessions" / self.run_id
+        record = {
+            "home": str(home),
+            "project": str(branch_run.folder),
+            "branch": branch_run.branch,
+            "base_branch": branch_run.base_branch,
+            "base_commit": branch_run.base_commit,
+        }
+        self.runner.session_home = home
+        self.runner.on_session = lambda thread: self.ledger.set_session(
+            self.run_id, {**record, "thread": thread}
+        )
+
     def permission(self, tool, data):
         request = {"tool": tool, "data": data, "event": threading.Event(), "allow": False}
         self.signals.permission.emit(request)
@@ -285,6 +326,12 @@ class BuildJob(QRunnable):
                 ]
                 self.context = replace(self.context, text="\n".join(retained) + "\n" + external)
             fallback_reason = None
+            if self.resume:
+                branch_run = resumed_branch(self.resume)
+                self.project = branch_run.folder
+                self.runner.resume_thread = self.resume["thread"]
+                self.runner.session_home = Path(self.resume["home"])
+                self.runner.thread_id = self.resume["thread"]
             if self.project is None:
                 fallback_reason = branch.preflight(self.repository)
                 if fallback_reason is None:
@@ -312,9 +359,13 @@ class BuildJob(QRunnable):
                     project=self.project,
                     baseline=git(self.project, "rev-parse", "HEAD").strip(),
                 )
-            if not self.plan and (
-                git(self.project, "rev-parse", "HEAD").strip() != self.baseline
-                or git(self.project, "status", "--porcelain").strip()
+            if (
+                not self.plan
+                and not self.resume
+                and (
+                    git(self.project, "rev-parse", "HEAD").strip() != self.baseline
+                    or git(self.project, "status", "--porcelain").strip()
+                )
             ):
                 raise ValueError("The build checkout changed after planning. Create a fresh plan.")
             from aedrova.security.credentials import credential_rules
@@ -393,8 +444,10 @@ class BuildJob(QRunnable):
                 )
             from aedrova.agents.routing import CodingAdapter
 
-            if direct and not self.plan:
+            if direct and not self.plan and not self.resume:
                 branch_run = branch.start(self.project, self.task)
+                self.keep_session(branch_run)
+            if direct and not self.plan:
                 self.branch_name = branch_run.branch
                 self.signals.progress.emit(f"Working on branch {branch_run.branch}")
                 run_tools = self.start_run_tools()
@@ -409,6 +462,15 @@ class BuildJob(QRunnable):
                         "so plainly and carry on. Never claim you looked at the app if you did "
                         "not."
                     )
+            if self.resume:
+                from aedrova.agents.runtime import CONTINUE_TURN
+
+                # The saved conversation already holds the instructions and everything done.
+                prompt = (
+                    "Aedrova was closed or stopped before you finished this task. "
+                    + CONTINUE_TURN
+                    + f" The workspace evidence for this run is now at {context_file}."
+                )
             polishing = bool(run_tools and branch_run and not self.bud and not self.teammate)
             untouched = fingerprint(self.project) if polishing else None
             result = CodingAdapter(self.provider, self.runner).execute(
@@ -429,8 +491,7 @@ class BuildJob(QRunnable):
                 self.signals.progress.emit("Continuing with your earlier answer…")
                 result = CodingAdapter(self.provider, self.runner).execute(
                     self.project,
-                    prompt
-                    + "\nYou have already asked the person. Do not ask again: decide, state "
+                    prompt + "\nYou have already asked the person. Do not ask again: decide, state "
                     "your assumptions and return the plan.",
                     plan=True,
                 )
@@ -541,6 +602,12 @@ class BuildJob(QRunnable):
                         "check workspace usage before retrying."
                     )
                 self.runner.managed = None
+        home = self.runner.session_home
+        if home is not None and outcome.get("ok") and not self.plan:
+            # A finished run has nothing to resume. Its conversation is not kept.
+            shutil.rmtree(home, ignore_errors=True)
+            if self.ledger and self.run_id:
+                self.ledger.set_session(self.run_id, {})
         if self.ledger and self.run_id:
             decision = getattr(self, "routing_decision", None)
             if decision:
@@ -1089,6 +1156,7 @@ class BuildDialog(AppDialog):
             self.folder_button.hide()
             self.review_button.hide()
             self.approved_plan = ""
+            self.resume_session = None
         self.report_tabs.setCurrentWidget(self.output)
         service = self.account.service
 
@@ -1146,9 +1214,10 @@ class BuildDialog(AppDialog):
             if self.background_run and not self.background_authorized():
                 self.stop_before_run("Project permissions changed. Send a new request after setup.")
                 return
-
+            resuming = getattr(self, "resume_session", None)
             if (
                 not plan
+                and not resuming
                 and self.background_run
                 and (
                     self.context.channel_ids <= context.channel_ids
@@ -1156,8 +1225,13 @@ class BuildDialog(AppDialog):
                 )
             ):
                 context = self.context
-            if not plan and (
-                context.text != self.context.text or context.channel_ids != self.context.channel_ids
+            if (
+                not plan
+                and not resuming
+                and (
+                    context.text != self.context.text
+                    or context.channel_ids != self.context.channel_ids
+                )
             ):
                 self.approved_plan = ""
                 self.stop_before_run(
@@ -1211,6 +1285,7 @@ class BuildDialog(AppDialog):
                     self.job.run_ports = controller.local_ports
             self.job.teammate = getattr(self, "teammate", None)
             self.job.bud = getattr(self, "bud", None)
+            self.job.resume = resuming
             self.job.managed_client = result.get("managed")
             self.job.dot_client = result.get("dot_client")
             if self.execution_queue and self.run_id:
@@ -1348,9 +1423,9 @@ class BuildDialog(AppDialog):
             rule = allow_rules.rule_for(request["tool"], request["data"])
             feed = self.window.agent_feed
             self.window.agent_activity(self.workspace, "Action needs your approval")
-            in_the_project = bool(project) and not (
-                Path(project).parent / "snapshot-info.json"
-            ).is_file()
+            in_the_project = (
+                bool(project) and not (Path(project).parent / "snapshot-info.json").is_file()
+            )
             described = allow_rules.describe_rules([rule]) if rule is not None else []
             card = feed.add_approval(
                 request["tool"],
@@ -1701,9 +1776,7 @@ class BuildDialog(AppDialog):
 
         project = getattr(job, "project", None) or self.project
         if value == "full" or (
-            value == "auto"
-            and project
-            and automatic(request["tool"], request["data"], project)
+            value == "auto" and project and automatic(request["tool"], request["data"], project)
         ):
             card.resolve(True)
 
@@ -1890,7 +1963,9 @@ def start_background_build(window, task, *, bud=None):
     )
 
 
-def _start_background_build(window, task, *, teammate=None, bud=None, origin_channel=None):
+def _start_background_build(
+    window, task, *, teammate=None, bud=None, origin_channel=None, resume=None
+):
     """A chat mention never opens a dialog or starts a second overlapping run."""
     from aedrova.desktop.projects import binding
 
@@ -1963,7 +2038,15 @@ def _start_background_build(window, task, *, teammate=None, bud=None, origin_cha
         "Keep chatting; progress and Stop are available in chat. Results stay private."
     )
     dialog.hide()
-    dialog.start(True)
+    dialog.resume_session = resume
+    if resume:
+        # A saved session carries on building: its plan is already in the conversation.
+        dialog.approved_plan = "Resume the saved session."
+        dialog.successful_build = False
+        dialog.project = None
+        dialog.start(False)
+    else:
+        dialog.start(True)
     if not dialog.pending:
         dialog.background_run = False
         window.agent_activity(dialog.workspace, dialog.status.text())

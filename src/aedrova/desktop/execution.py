@@ -184,6 +184,8 @@ class ExecutionQueue(QObject):
             options = {"origin_channel": origin_channel} if origin_channel else {}
             if bud:
                 options["bud"] = bud
+            if row.get("resume"):
+                options["resume"] = json.loads(row["resume"])
             started = _start_background_build(self.window, row["task"], **options)
         except Exception:
             self.ledger.update(row["id"], "failed")
@@ -375,9 +377,15 @@ class RunHistory(AppDialog):
         if row["state"] == "paused":
             self.queue.ledger.update(row["id"], "queued")
         else:
+            # A stopped build with a saved session carries on where it was, not from scratch.
+            session = self.queue.ledger.session(row["id"]) if row["state"] != "cancelled" else {}
             try:
                 self.queue.ledger.enqueue(
-                    self.user, self.workspace, row["task"], json.loads(row["settings"])
+                    self.user,
+                    self.workspace,
+                    row["task"],
+                    json.loads(row["settings"]),
+                    resume=session if session.get("thread") else None,
                 )
             except ValueError as exc:
                 self.queue.window.notify(str(exc))

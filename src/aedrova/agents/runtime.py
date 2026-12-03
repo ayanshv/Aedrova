@@ -51,9 +51,7 @@ def readable_error(error, fallback):
 
 def network_command(command):
     """Early rejection for direct network clients; OS isolation remains the boundary."""
-    if re.search(
-        r"(?:^|[;&|(\s])(?:/[\w/.-]+/)?(?:" + NETWORK_CLIENTS + r")(?:\s|$)", command
-    ):
+    if re.search(r"(?:^|[;&|(\s])(?:/[\w/.-]+/)?(?:" + NETWORK_CLIENTS + r")(?:\s|$)", command):
         return True
     # Windows spells these with .exe or as PowerShell commands, often inside quotes.
     windows = (
@@ -286,6 +284,7 @@ def clarification_question(result):
         question = json.loads(payload)
     except ValueError:
         question = None
+
     def valid_text(value, limit):
         return isinstance(value, str) and 1 <= len(value.strip()) <= limit
 
@@ -432,6 +431,20 @@ class Incomplete(RuntimeError):
     """Codex stopped without finishing and gave no reason we recognise. Often a one-off."""
 
 
+class Dropped(RuntimeError):
+    """The provider connection ended mid-run. The session can usually carry on."""
+
+
+MAX_CONTINUES = 3  # early stops continued per run, each only while the last attempt progressed
+DEFAULT_TIMEOUT = 3 * 3600  # the whole run; a stuck provider is caught by the idle limit
+IDLE_TIMEOUT = 15 * 60  # no event at all from the provider for this long ends the attempt
+CONTINUE_TURN = (
+    "You stopped before finishing. Your earlier work in this session is still in the folder. "
+    "Check where you got to with git status and git diff, keep what is correct, and finish "
+    "the task, including its checks. Then write your report."
+)
+
+
 CONTINUE = (
     "\nA previous attempt in this folder stopped before finishing. Some files may already be "
     "changed. Read the current state, keep what is correct, and finish the job."
@@ -522,7 +535,7 @@ def codex_failure(message):
             "tls",
         )
     ):
-        return RuntimeError(
+        return Dropped(
             "Codex lost its provider connection after reconnecting. Check your network "
             "and provider availability, then retry. Partial build files are preserved."
         )
@@ -582,7 +595,6 @@ def pipe_events(process):
                     break
         except OSError:
             if not stopped.is_set():
-
                 while not stopped.is_set():
                     try:
                         chunks.put((stream, b""), timeout=0.1)
@@ -666,7 +678,7 @@ def service_reason(message, token=""):
 
 
 class LocalRunner:
-    def __init__(self, emit, approve=lambda _tool, _data: False, timeout=1800):
+    def __init__(self, emit, approve=lambda _tool, _data: False, timeout=DEFAULT_TIMEOUT):
         self.web_search = True
         self.emit, self.approve, self.timeout = emit, approve, timeout
         self.cancelled = threading.Event()
@@ -681,6 +693,14 @@ class LocalRunner:
         self.browser = None  # how to reach the in-app browser's tool server, when it is on
         self.run_tools = None  # the same for running the app and looking at it, when it is on
         self.relay_url = None  # the local relay that lets included AI carry tool servers
+        self.workspace_tools = None  # the project, workspace and checkpoint tool server
+        self.idle_timeout = IDLE_TIMEOUT
+        # A durable session: Codex keeps the conversation in this home so a run can be resumed
+        # after a quit, a crash or a time limit. None keeps the old throwaway, ephemeral session.
+        self.session_home = None
+        self.thread_id = None
+        self.resume_thread = None
+        self.on_session = lambda _thread: None
 
     def cancel(self):
         self.cancelled.set()
@@ -692,7 +712,6 @@ class LocalRunner:
 
     def observe_command(self, command, output, exit_code):
         from aedrova.delivery.evidence import MAX_COMMANDS, command_result, project_fingerprint
-
 
         if len(self.command_results) <= MAX_COMMANDS:
             record = command_result(command, output, exit_code)
@@ -729,14 +748,45 @@ class LocalRunner:
                 web=web,
             )
 
-
         return self.run(provider, project, prompt, plan=True)
 
+    def progress_marker(self):
+        from aedrova.delivery.evidence import project_fingerprint
+
+        try:
+            fingerprint = project_fingerprint(self.evidence_project)
+        except (OSError, ValueError, AttributeError):
+            fingerprint = None
+        return len(self.command_results), fingerprint
+
+    def made_progress(self, before):
+        """True when the last attempt ran a command or changed a file."""
+        return self.progress_marker() != before
+
     def codex(self, project, prompt, *, plan):
+        continues = 0
+        while True:
+            marker = self.progress_marker()
+            try:
+                return self._codex_once(project, prompt, plan=plan)
+            except (Incomplete, Dropped) as exc:
+                if (
+                    self.cancelled.is_set()
+                    or not self.thread_id
+                    or continues >= MAX_CONTINUES
+                    or not self.made_progress(marker)
+                ):
+                    raise exc
+                continues += 1
+                # The same conversation carries on, with everything it has already done.
+                self.emit("The agent stopped early. Continuing the same session…")
+                self.resume_thread, prompt = self.thread_id, CONTINUE_TURN
+
+    def _codex_once(self, project, prompt, *, plan):
         try:
             return self._run_codex(project, prompt, plan=plan)
         except RuntimeError as exc:
-            if isinstance(exc, Incomplete) and not self.cancelled.is_set():
+            if isinstance(exc, Incomplete) and not self.cancelled.is_set() and not self.thread_id:
                 # Once, never a loop. The folder keeps any edits the first attempt made.
                 self.emit("Codex stopped early. Continuing where it left off…")
                 return self._run_codex(project, prompt + CONTINUE, plan=plan)
@@ -892,7 +942,6 @@ class LocalRunner:
             if sys.platform == "win32":
                 from aedrova.agents.windows_job import WindowsJob
 
-
                 job = WindowsJob(process)
                 self.job = job
             if self.cancelled.is_set():
@@ -904,14 +953,18 @@ class LocalRunner:
             last_error = ""
             tool_count = 0
             events = pipe_events(process)
+            last = time.monotonic()
             try:
                 for stream, data in events:
                     if self.cancelled.is_set():
                         raise BuildCancelled()
                     if time.monotonic() - started > self.timeout:
                         raise TimeoutError("Build exceeded its configured time limit.")
+                    if time.monotonic() - last > self.idle_timeout:
+                        raise TimeoutError(self.idle_message())
                     if stream is None:
                         continue
+                    last = time.monotonic()
                     if stream is process.stderr:
                         diagnostics = (diagnostics + data)[-16384:]
                         continue
@@ -959,8 +1012,6 @@ class LocalRunner:
                             completed = True
                             self.usage = event.get("usage") or {}
                         elif kind == "error":
-
-
                             last_error = str(event.get("message") or event.get("error") or "")
                             self.emit("Codex is recovering; waiting for its final status…")
                         elif kind == "turn.failed":
@@ -984,6 +1035,19 @@ class LocalRunner:
             process.stderr.close()
             self.process = None
             self.job = None
+
+    def idle_message(self):
+        minutes = max(1, round(self.idle_timeout / 60))
+        return (
+            f"The agent showed no activity for {minutes} minute{'s' if minutes != 1 else ''}, "
+            "so Aedrova stopped it. Its work so far is kept"
+            + (", and Retry in Work history resumes the same session." if self.thread_id else ".")
+        )
+
+    def started_thread(self, thread):
+        self.thread_id = thread
+        if self.session_home is not None:
+            self.on_session(thread)
 
     def say(self, text):
         """Pass the agent's own words on as a short update, never the whole report."""
@@ -1132,8 +1196,6 @@ class LocalRunner:
                     "ANTHROPIC_AUTH_TOKEN": "",
                     "DISABLE_NONESSENTIAL_TRAFFIC": "1",
                     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-
-
                     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
                     "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1",
                 }
@@ -1146,8 +1208,6 @@ class LocalRunner:
             tools=["Read", "Glob", "Grep"]
             if plan
             else ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
-
-
             permission_mode="dontAsk",
             can_use_tool=permission,
             hooks={
