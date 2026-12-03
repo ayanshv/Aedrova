@@ -57,7 +57,8 @@ they were switched off on Windows.
 
 - The app runs through the bundled runtime's `codex sandbox` in the same elevated Windows
   sandbox that builds use (`-c windows.sandbox="elevated"`, permission profile `aedrova_run`).
-  It can write only inside the project and its scratch folder beside it. `.git`, `.env` files
+  It can write only inside the project and a scratch folder under
+  `%LOCALAPPDATA%\Aedrova\app-runs`. `.git`, `.env` files
   and `.claude`, `.codex` and `.agents` stay out of reach, and the network is off.
 - The folder of the app's own program (for example where Node.js or Python is installed) is
   made readable inside the sandbox. Nothing else outside the project is added.

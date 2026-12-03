@@ -200,7 +200,7 @@ class AppProcess:
         codex = policy.windows_runtime()
         if codex is None:
             raise policy.Refusal(policy.unavailable_reason())
-        scratch = windows_sandbox.scratch_folder(self.project)
+        scratch = windows_sandbox.app_scratch_folder(self.project)
         scratch.mkdir(parents=True, exist_ok=True)
         env = policy.windows_environment(
             os.environ, scratch=scratch, codex_home=windows_sandbox.state_folder()

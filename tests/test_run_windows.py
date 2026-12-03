@@ -172,6 +172,9 @@ def test_starting_on_windows_goes_through_the_sandbox_and_a_job(
     assert "start_new_session" not in kwargs
     assert kwargs["creationflags"]
     assert kwargs["env"]["CODEX_HOME"].startswith(str(tmp_path / "local"))
+    # Temporary files go to Aedrova's own folder, never beside the person's project.
+    assert kwargs["env"]["TEMP"].startswith(str(tmp_path / "local" / "Aedrova" / "app-runs"))
+    assert sorted(p.name for p in project.parent.iterdir()) == ["app", "local"]
     assert len(jobs) == 1
 
 

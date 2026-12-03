@@ -67,6 +67,16 @@ def scratch_folder(project, run_dir=None):
     return root.parent / (root.name + "-tmp")
 
 
+def app_scratch_folder(project):
+    """Temporary files for the person's app while the agent runs it, kept in Aedrova's own
+    folder so nothing appears beside their real project."""
+    import hashlib
+
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    key = hashlib.sha256(str(Path(project).resolve()).encode("utf-8")).hexdigest()[:16]
+    return Path(base) / "Aedrova" / "app-runs" / key
+
+
 def state_folder():
     """A lasting Codex home. The sandbox setup is recorded there, so a temporary one would
     ask for administrator approval on every build."""
