@@ -13,6 +13,7 @@ from PySide6.QtCore import (
     QPersistentModelIndex,
     QPoint,
     QPointF,
+    QRect,
     QRectF,
     QSize,
     Qt,
@@ -1650,9 +1651,12 @@ class MessageView(QListView):
         if identifier in self.send_animations:
             return
         still = getattr(self.window(), "reduced_motion", False) or motion.reduced()
+        departure = None if still else motion.take_departure()
         animation = QVariantAnimation(self)
-        animation.rise = 0 if still else motion.SEND_RISE
-        animation.setDuration(motion.FAST if still else motion.SEND)
+        animation.rise = 0 if still or departure else motion.SEND_RISE
+        animation.setDuration(
+            motion.FAST if still else motion.LAND if departure else motion.SEND
+        )
         animation.setStartValue(0.0)
         animation.setEndValue(1.0)
         animation.setEasingCurve(motion.ease_out())
@@ -1665,7 +1669,45 @@ class MessageView(QListView):
             self.viewport().update()
 
         animation.finished.connect(finished)
-        animation.start()
+        if departure is None:
+            animation.start()
+            return
+        # The row waits, unseen, while the words travel to it; then it takes over.
+        QTimer.singleShot(0, self, lambda: self.land(identifier, departure, animation))
+
+    def land(self, identifier, departure, animation):
+        """Fly the sent words from the composer to where this message's text begins."""
+        if self.send_animations.get(identifier) is not animation:
+            return
+        self.scrollToBottom()
+        landing = self.landing_point(identifier)
+        if landing is None:
+            animation.start()  # nowhere visible to land: it simply fades in
+            return
+        last = [landing]
+
+        def target():
+            # Asked on every frame: the list scrolls, and is rebuilt, while the words travel.
+            found = self.landing_point(identifier)
+            if found is not None:
+                last[0] = found
+            return last[0]
+
+        motion.fly(self.window(), departure, target, animation.start)
+
+    def landing_point(self, identifier):
+        """Screen position of a message's first letter, if it is on screen."""
+        model = self.model()
+        for row in range(model.rowCount() - 1, max(-1, model.rowCount() - 60), -1):
+            index = model.index(row, 0)
+            if getattr(index.data(MESSAGE_ROLE), "id", None) != identifier:
+                continue
+            rect = self.visualRect(index)
+            if rect.isEmpty() or not self.viewport().rect().intersects(rect):
+                return None
+            offset = self.delegate.body_offset(index)
+            return self.viewport().mapToGlobal(QPoint(rect.x() + 74, rect.y() + offset))
+        return None
 
     def set_theme(self, theme: Theme):
         self.delegate.theme = theme
@@ -2497,10 +2539,18 @@ class Composer(QFrame):
             if hasattr(self, "dictation"):
                 self.dictation.cancel()
             self.submission = (text, self.editor.document().revision())
-            lifting = motion.lift_off(self.editor.viewport())  # the words leave the field
-            if lifting is not None:
-                motion.hint_after(self.editor, lifting)
+            # The words travel to the conversation, passing under the composer's label.
+            if motion.depart(self.editor, self.label_area) is not None:
+                motion.hint_after(self.editor)
             self.submitted.emit(text)
+
+    def label_area(self):
+        """Screen area of the composer above its text, which sent words pass under."""
+        cursor = self.editor.textCursor()
+        cursor.setPosition(0)
+        top = self.mapToGlobal(QPoint(0, 0))
+        text = self.editor.viewport().mapToGlobal(self.editor.cursorRect(cursor).topLeft())
+        return QRect(top.x(), top.y(), self.width(), max(0, text.y() - top.y()))
 
     def submission_text(self):
         text = self.editor.toPlainText().strip()

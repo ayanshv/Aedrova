@@ -18,7 +18,7 @@ from PySide6.QtCore import (
     Qt,
     QVariantAnimation,
 )
-from PySide6.QtWidgets import QApplication, QGraphicsEffect, QGraphicsOpacityEffect
+from PySide6.QtWidgets import QApplication, QGraphicsEffect, QGraphicsOpacityEffect, QWidget
 
 from aedrova.desktop.appfilters import registry
 
@@ -32,8 +32,11 @@ RISE = 6  # points a new message travels into place
 SEND = 240  # a message you send: up from the composer into the conversation
 SEND_RISE = 16  # how far it travels; far enough to read as "sent", short enough to stay quick
 SEND_FADE = 0.55  # it is fully visible after this share of the motion, so it reads at once
-LIFT = 160  # the text leaving the composer
-LIFT_RISE = 10
+FLIGHT = 320  # sent words travelling from the composer to their place in the conversation
+FLIGHT_OVERSHOOT = 0.8  # a light settle as they arrive, never a bounce
+LAND = 90  # the message taking over from the travelling words
+HINT_BACK = 120  # the composer's hint returns once the words have left it
+DEPARTURE_TTL = 0.8  # seconds a departure waits for its message to appear
 CARD_RISE = 8  # and a card that wants an answer
 CARD = 220
 GLIDE = 200  # something already on screen moving to a new place
@@ -209,48 +212,156 @@ def rise_in(widget, duration=CARD):
     return animation
 
 
-def lift_off(widget):
-    """The words leave the field they were typed in: up and out, while the field is free.
+class Departure:
+    """What left the composer: the words as a picture, and where their first letter was."""
 
-    A picture of the text travels on an overlay, so the field itself clears at once and
-    typing the next message is never held up. Reduced motion skips it.
+    def __init__(self, pixmap, text_at, origin, cover=None):
+        import time
+
+        # Asked while the words travel: the screen area they pass under (the composer's label).
+        self.cover = cover
+        self.pixmap = pixmap
+        self.text_at = text_at  # the first letter's position inside the picture
+        self.origin = origin  # and on screen
+        self.at = time.monotonic()
+
+
+_departure = None
+
+
+def depart(editor, cover=None):
+    """Remember the words the person just sent, as they look in the composer.
+
+    The picture has a transparent background, so only the words travel. Reduced motion
+    records nothing, and the message simply fades in.
     """
-    parent = widget.parentWidget() if widget is not None else None
-    if parent is None or reduced() or not widget.isVisible():
+    global _departure
+    _departure = None
+    if editor is None or reduced() or not editor.isVisible():
         return None
-    from PySide6.QtWidgets import QLabel
+    text = editor.toPlainText()
+    if not text.strip():
+        return None
+    from PySide6.QtGui import QPainter, QPalette, QPixmap, QTextDocument
 
-    ghost = QLabel(parent)
-    ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-    ghost.setPixmap(widget.grab())
-    start = widget.mapTo(parent, QPoint(0, 0))
-    ghost.setGeometry(start.x(), start.y(), widget.width(), widget.height())
-    fade = QGraphicsOpacityEffect(ghost)
-    ghost.setGraphicsEffect(fade)
-    ghost.show()
-    ghost.raise_()
-    animation = QVariantAnimation(ghost)
-    animation.setDuration(LIFT)
-    animation.setStartValue(0.0)
-    animation.setEndValue(1.0)
-    animation.setEasingCurve(ease_out())
+    viewport = editor.viewport()
+    cursor = editor.textCursor()
+    cursor.setPosition(0)
+    first = editor.cursorRect(cursor)
+    document = QTextDocument()
+    document.setDefaultFont(editor.font())
+    document.setDocumentMargin(0)
+    document.setPlainText(text)
+    document.setTextWidth(max(40, viewport.width() - first.left() * 2))
+    size = document.size().toSize()
+    ratio = viewport.devicePixelRatioF()
+    pixmap = QPixmap(max(1, size.width()) * ratio, max(1, size.height()) * ratio)
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+    from PySide6.QtGui import QAbstractTextDocumentLayout
+
+    context = QAbstractTextDocumentLayout.PaintContext()
+    context.palette.setColor(
+        QPalette.ColorRole.Text, editor.palette().color(QPalette.ColorRole.Text)
+    )
+    document.documentLayout().draw(painter, context)
+    painter.end()
+    _departure = Departure(pixmap, QPoint(0, 0), viewport.mapToGlobal(first.topLeft()), cover)
+    return _departure
+
+
+def take_departure():
+    """The words waiting to land, if they left just now. Each departure lands once."""
+    import time
+
+    global _departure
+    departure, _departure = _departure, None
+    if departure is None or time.monotonic() - departure.at > DEPARTURE_TTL:
+        return None
+    return departure
+
+
+class _Words(QWidget):
+    """The travelling words. They pass under `cover` (window coordinates) rather than over it."""
+
+    def __init__(self, window, pixmap, cover):
+        super().__init__(window)
+        self.window_widget = window
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.pixmap, self.cover, self.opacity = pixmap, cover, 1.0
+        self.resize(pixmap.deviceIndependentSize().toSize())
+
+    def paintEvent(self, _event):  # noqa: N802
+        from PySide6.QtGui import QPainter, QRegion
+
+        painter = QPainter(self)
+        painter.setOpacity(self.opacity)
+        area = self.cover() if self.cover is not None else None
+        if area is not None:
+            top_left = self.mapFromGlobal(area.topLeft())
+            hidden = area.translated(top_left - area.topLeft())
+            painter.setClipRegion(QRegion(self.rect()).subtracted(QRegion(hidden)))
+        painter.drawPixmap(0, 0, self.pixmap)
+
+
+def fly(window, departure, target, landed):
+    """Carry the sent words to where their message's first letter is drawn.
+
+    `target` is asked on every frame, so the words follow the conversation if it scrolls
+    while they travel. They settle with a light overshoot, then hand over: `landed` starts
+    the message's own fade while the words fade out.
+    """
+    words = _Words(window, departure.pixmap, departure.cover)
+    start = window.mapFromGlobal(departure.origin) - departure.text_at
+    words.move(start)
+    words.show()
+    words.raise_()
+    curve = QEasingCurve(QEasingCurve.Type.OutBack)
+    curve.setOvershoot(FLIGHT_OVERSHOOT)
+    travel = QVariantAnimation(words)
+    travel.setDuration(FLIGHT)
+    travel.setStartValue(0.0)
+    travel.setEndValue(1.0)
+    travel.setEasingCurve(curve)
 
     def step(value):
-        ghost.move(start.x(), start.y() - round(LIFT_RISE * value))
-        fade.setOpacity(1.0 - value)
+        end = window.mapFromGlobal(target()) - departure.text_at
+        words.move(start + (end - start) * value)
+        words.update()
 
-    animation.valueChanged.connect(step)
-    animation.finished.connect(ghost.deleteLater)
-    animation.start()
-    return animation
+    def arrive():
+        step(1.0)
+        landed()
+        out = QVariantAnimation(words)
+        out.setDuration(LAND)
+        out.setStartValue(1.0)
+        out.setEndValue(0.0)
+        out.setEasingCurve(ease_out())
+
+        def fade(value):
+            words.opacity = value
+            words.update()
+
+        out.valueChanged.connect(fade)
+        out.finished.connect(words.deleteLater)
+        out.start()
+
+    travel.valueChanged.connect(step)
+    travel.finished.connect(arrive)
+    travel.start()
+    return words
 
 
-def hint_after(editor, lifting):
+def hint_after(editor, delay=HINT_BACK):
     """Keep a field's hint out of sight while sent words leave it, then fade it back.
 
     The hint's colour is used rather than its text, which the conversation resets as soon as
     a message lands.
     """
+    from PySide6.QtCore import QTimer
     from PySide6.QtGui import QPalette
 
     role = QPalette.ColorRole.PlaceholderText
@@ -275,7 +386,7 @@ def hint_after(editor, lifting):
         animation.finished.connect(lambda: tint(1.0))
         animation.start(QVariantAnimation.DeletionPolicy.DeleteWhenStopped)
 
-    lifting.finished.connect(back)
+    QTimer.singleShot(delay, editor, back)
 
 
 def stagger_delays(count, *, step=70, delay=0):
