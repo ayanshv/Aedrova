@@ -1,5 +1,7 @@
 """A document the agent creates becomes a PDF with a preview. Its replies never do."""
 
+from pathlib import Path
+
 from PySide6.QtWidgets import QDialog, QTextBrowser
 from test_connected import setup
 
@@ -57,7 +59,8 @@ def test_download_contains_the_document_and_not_the_reply(qtbot, tmp_path, monke
         lambda *a, **k: offered.append(a[2]) or (str(target), ""),
     )
     monkeypatch.setattr(
-        "PySide6.QtGui.QDesktopServices.openUrl", lambda url: opened.append(url.toLocalFile())
+        "PySide6.QtGui.QDesktopServices.openUrl",
+        lambda url: opened.append(str(Path(url.toLocalFile()))),  # native separators
     )
     import aedrova.desktop.documents as documents
 

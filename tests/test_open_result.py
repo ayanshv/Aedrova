@@ -1,5 +1,7 @@
 """'Open it' is answered by the app: the agent runs sandboxed and cannot launch anything."""
 
+from pathlib import Path
+
 import pytest
 from PySide6.QtGui import QDesktopServices
 from test_background_builds import configured
@@ -42,7 +44,9 @@ def test_other_requests_still_reach_the_agent(text):
 def opened_by(qtbot, window, monkeypatch, message):
     opened, replies = [], []
     monkeypatch.setattr(
-        QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True
+        QDesktopServices,
+        "openUrl",
+        lambda url: opened.append(str(Path(url.toLocalFile()))) or True,  # native separators
     )
     monkeypatch.setattr(
         window, "finish_conversation_response", lambda *a: replies.append(a[3])
