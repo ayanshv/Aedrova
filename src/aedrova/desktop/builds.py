@@ -1314,12 +1314,42 @@ class BuildDialog(AppDialog):
             ):
                 request["allow"] = True
                 return
+            from aedrova.agents import allow_rules
+            from aedrova.desktop.agent_permissions import allowed_rules, remember
+
+            if (
+                selected in {"ask", "auto"}
+                and project
+                and allow_rules.matches(
+                    allowed_rules(self.window, self.workspace),
+                    request["tool"],
+                    request["data"],
+                    project,
+                )
+            ):
+                request["allow"] = True  # the person chose Always allow for this kind of action
+                return
+            rule = allow_rules.rule_for(request["tool"], request["data"])
             feed = self.window.agent_feed
             self.window.agent_activity(self.workspace, "Action needs your approval")
-            card = feed.add_approval(request["tool"], request["data"])
+            card = feed.add_approval(request["tool"], request["data"], can_always=rule is not None)
             self.permission_box = card
             deferred = True
             self.window.present_agent_card(self.workspace)
+
+            def remember_rule():
+                current = self.window.current_user()
+                if (
+                    rule is not None
+                    and not self.invalidated
+                    and current
+                    and str(current.id) == self.user
+                    and self.window.workspace_id == self.workspace
+                    and mode(self.window, self.workspace) == selected
+                ):
+                    remember(self.window, rule, self.workspace)
+
+            card.always.connect(remember_rule)
 
             def decide(approved):
                 try:
@@ -1530,9 +1560,7 @@ class BuildDialog(AppDialog):
             ):
                 from aedrova.desktop.agent_components import BranchCard
 
-                feed = self.window.agent_feed
-                feed.reply_row.column.addWidget(BranchCard(result))
-                feed.changed.emit()
+                self.window.agent_feed.attach_card(BranchCard(result))
             if (
                 result["ok"]
                 and self.successful_build
@@ -1545,10 +1573,7 @@ class BuildDialog(AppDialog):
             ):
                 from aedrova.desktop.agent_components import DeliveryCard
 
-                feed = self.window.agent_feed
-                card = DeliveryCard(self.delivery_review())
-                feed.reply_row.column.addWidget(card)
-                feed.changed.emit()
+                self.window.agent_feed.attach_card(DeliveryCard(self.delivery_review()))
             elif (
                 result["ok"]
                 and self.successful_build

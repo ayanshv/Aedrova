@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
 from aedrova.desktop.agent_activity import activity_icon
 from aedrova.desktop.agent_components import (
     ApprovalCard,
+    ApprovalLog,
+    UpdateRow,
     ChoiceCard,
     FourDots,
     PromptCard,
@@ -450,11 +452,53 @@ class AgentStream(QScrollArea):
         self.measured = (self.measured_state(width), height)  # as it is after laying out
         return height
 
-    def add_approval(self, tool, data):
-        """An inline Allow once / Deny card. The caller waits for `decided`."""
-        card = ApprovalCard(tool, data)
+    def add_approval(self, tool, data, *, can_always=False):
+        """An inline Allow once / Always allow / Deny card. The caller waits for `decided`.
+
+        Earlier decided approvals fold into one summary row first, so only the question that
+        is waiting takes up room and the agent's own progress stays in view.
+        """
+        self.fold_decided_approvals()
+        card = ApprovalCard(tool, data, can_always=can_always)
         self.add_row(card)
         return card
+
+    def attach_card(self, card):
+        """Put a card under the reply and keep the stream sized to it as it changes."""
+        self.reply_row.column.addWidget(card)
+        card.changed.connect(self.changed)
+        self.changed.emit()
+
+    MAX_UPDATES = 20
+
+    def add_narration(self, text):
+        """A short update from the agent, kept in order. A repeat of the last one is skipped."""
+        last = next((row for row in reversed(self.rows) if isinstance(row, UpdateRow)), None)
+        if last is not None and last.text() == text:
+            return
+        self.add_row(UpdateRow(text))
+        updates = [row for row in self.rows if isinstance(row, UpdateRow)]
+        for old in updates[: -self.MAX_UPDATES]:
+            self.remove_row(old)
+
+    def fold_decided_approvals(self):
+        trailing = []
+        for row in reversed(self.rows):
+            if isinstance(row, ApprovalLog) or (isinstance(row, ApprovalCard) and row.resolved):
+                trailing.append(row)
+            else:
+                break
+        decided = [row for row in reversed(trailing) if isinstance(row, ApprovalCard)]
+        if not decided:
+            return
+        log = next((row for row in trailing if isinstance(row, ApprovalLog)), None)
+        for card in decided:
+            self.remove_row(card)
+        if log is None:
+            log = ApprovalLog()
+            self.add_row(log)
+        for card in decided:
+            log.absorb(card)
 
     def add_prompt(self, question):
         """The agent's clarifying question as buttons and a text box."""
@@ -518,6 +562,8 @@ class AgentStream(QScrollArea):
     def retire_status(self):
         """Fold the live status row into the answer so nothing jumps when it arrives."""
         steps = []
+        for update in [row for row in self.rows if isinstance(row, UpdateRow)]:
+            self.remove_row(update)  # the finished answer says it all
         row = self.status_row
         if row is None:
             return steps

@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from aedrova.agents import craft, windows_sandbox
+from aedrova.agents import craft, narration, windows_sandbox
 from aedrova.agents.flatten_proxy import FlattenProxy
 
 # Keeps console windows from flashing up over the desktop app. Zero outside Windows.
@@ -417,6 +417,7 @@ def instructions(task, context_file, *, plan, approved_plan=""):
             + "\n"
         )
         + (craft.PLAN_BRIEF if plan else craft.BUILD_BRIEF)
+        + craft.UPDATES_BRIEF
         + "\nUser request:\n"
         + task
     )
@@ -933,7 +934,7 @@ class LocalRunner:
                         if kind == "item.completed":
                             if item.get("type") == "agent_message":
                                 final = item.get("text", "")
-                                self.emit(final)
+                                self.say(final)
                             elif item.get("type") == "command_execution":
                                 self.observe_command(
                                     item.get("command", ""),
@@ -978,6 +979,12 @@ class LocalRunner:
             process.stderr.close()
             self.process = None
             self.job = None
+
+    def say(self, text):
+        """Pass the agent's own words on as a short update, never the whole report."""
+        line = narration.clip(text)
+        if line:
+            self.emit(narration.mark(line))
 
     def failure(self, message):
         if sys.platform == "win32" and "sandbox" in str(message).lower():

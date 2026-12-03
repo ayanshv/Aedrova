@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -40,13 +40,18 @@ def binding(window, workspace=None):
         return {}
 
 
-def save_binding(window, data, workspace=None):
+def save_binding(window, data, workspace=None, *, keep_access=False):
     user = window.current_user()
     if not user:
         raise PermissionError("Sign in before connecting a project.")
     scope = workspace or window.workspace_id
     if binding(window, scope).get("folder") != data.get("folder"):
-        window.settings.remove(f"agent-permissions/{user.id}/{scope}")
+        # A different folder starts careful again, unless Aedrova itself just made it empty:
+        # then there is nothing in it to protect and the person's choice stands.
+        if not keep_access:
+            window.settings.remove(f"agent-permissions/{user.id}/{scope}")
+        # What was remembered with Always allow belonged to the old project.
+        window.settings.remove(f"agent-allow/{user.id}/{scope}")
         dialog = getattr(window, "build_dialog", None)
         if (
             dialog
@@ -131,7 +136,7 @@ def ensure_project(window, task, root=None, *, fresh=False):
     data.pop("repository", None)  # the old project's repository does not follow
     if "background_build" not in saved:  # an explicit choice, either way, is never overridden
         data["background_build"] = True
-    save_binding(window, data)
+    save_binding(window, data, keep_access=True)
     return folder
 
 
@@ -144,12 +149,13 @@ def use_named_project(window, name, where="documents", home=None):
     folder = parent / name
     if folder.exists() and not folder.is_dir():
         raise ValueError("A file with that name already exists there.")
+    created = not folder.exists()
     folder.mkdir(exist_ok=True)
     saved = binding(window)
     data = {**saved, "folder": str(folder), "provider": saved.get("provider", "codex")}
     if "background_build" not in saved:
         data["background_build"] = True
-    save_binding(window, data)
+    save_binding(window, data, keep_access=created)
     return folder
 
 
@@ -304,6 +310,13 @@ class ProjectDialog(AppDialog):
         self.auto_plan.setToolTip("Let my agent plan and execute automatically")
         self.auto_plan.setChecked(data.get("background_build", data.get("auto_plan", True)))
         layout.addWidget(self.auto_plan)
+        layout.addWidget(label("Always allowed in this project", "muted"))
+        self.allowed_summary = label("", "muted", wrap=True)
+        layout.addWidget(self.allowed_summary)
+        self.revoke_allowed = button("Revoke all", "Revoke everything allowed", "outline")
+        self.revoke_allowed.clicked.connect(self.revoke_always_allowed)
+        layout.addWidget(self.revoke_allowed, 0, Qt.AlignmentFlag.AlignLeft)
+        self.refresh_allowed()
         layout.addWidget(
             label(
                 "Each explicit mention shares your accessible workspace chats with this provider "
@@ -417,6 +430,24 @@ class ProjectDialog(AppDialog):
         build = getattr(self.window, "build_dialog", None)
         if build and build.background_run and not build.background_authorized():
             build.cancel()
+
+    def refresh_allowed(self):
+        from aedrova.agents.allow_rules import describe_rules
+        from aedrova.desktop.agent_permissions import allowed_rules
+
+        lines = describe_rules(allowed_rules(self.window, self.workspace))
+        self.allowed_summary.setText(
+            "\n".join("• " + line for line in lines)
+            if lines
+            else "Nothing yet. Choose Always allow on an approval to save a kind of action here."
+        )
+        self.revoke_allowed.setVisible(bool(lines))
+
+    def revoke_always_allowed(self):
+        from aedrova.desktop.agent_permissions import revoke_rules
+
+        revoke_rules(self.window, self.workspace)
+        self.refresh_allowed()
 
     def disconnect(self):
         if self.user:

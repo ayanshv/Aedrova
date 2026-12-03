@@ -1,5 +1,6 @@
 """Account/workspace-scoped composer permissions and immediate revocation."""
 
+import json
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -75,6 +76,40 @@ def key(window, workspace=None):
 def mode(window, workspace=None):
     setting = key(window, workspace)
     return normalize(window.settings.value(setting, "ask")) if setting else "ask"
+
+
+def allow_key(window, workspace=None):
+    user = window.current_user()
+    return f"agent-allow/{user.id}/{workspace or window.workspace_id}" if user else None
+
+
+def allowed_rules(window, workspace=None):
+    """The kinds of action the person chose Always allow for in this project."""
+    setting = allow_key(window, workspace)
+    if not setting:
+        return []
+    try:
+        stored = json.loads(window.settings.value(setting, "[]"))
+    except (ValueError, TypeError):
+        return []
+    return [rule for rule in stored if isinstance(rule, dict)] if isinstance(stored, list) else []
+
+
+def remember(window, rule, workspace=None):
+    setting = allow_key(window, workspace)
+    if not setting or not isinstance(rule, dict):
+        return
+    stored = allowed_rules(window, workspace)
+    if rule not in stored:
+        window.settings.setValue(setting, json.dumps([*stored, rule]))
+        window.settings.sync()
+
+
+def revoke_rules(window, workspace=None):
+    setting = allow_key(window, workspace)
+    if setting:
+        window.settings.remove(setting)
+        window.settings.sync()
 
 
 def sync_choice(control, value, enabled):

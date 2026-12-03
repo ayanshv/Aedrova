@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -686,65 +687,188 @@ def describe(tool, data):
     )
 
 
+def announce_layout(widget, event):
+    """Tell whoever holds a card that its size may have changed, once it has settled.
+
+    A card grows and shrinks as its message and buttons change. Without this the stream keeps
+    the height it measured first and cuts the card off, or lets it overlap the text above.
+    """
+    if event.type() == QEvent.Type.LayoutRequest:
+        QTimer.singleShot(0, lambda: isValid(widget) and widget.changed.emit())
+
+
+def one_line(detail, limit=90):
+    first = " ".join(str(detail).split())
+    return first if len(first) <= limit else first[: limit - 1] + "…"
+
+
 class ApprovalCard(Card):
-    """Allow once / Deny. The agent waits until one is chosen."""
+    """Allow once / Always allow / Deny. The agent waits until one is chosen.
+
+    Once decided it shrinks to a single quiet line, so a run of approvals never pushes the
+    agent's own progress out of view.
+    """
 
     decided = Signal(bool)
+    always = Signal()
 
-    def __init__(self, tool, data):
+    def __init__(self, tool, data, *, can_always=False):
         title, detail = describe(tool, data)
         super().__init__(title)
         self.resolved = False
+        self.approved = None
+        self.detail = detail
         self.setAccessibleName("Approval needed: " + title)
-        header = QLabel("Needs your approval")
-        header.setProperty("role", "muted")
-        self.body.addWidget(header)
-        heading = QLabel(title)
-        heading.setStyleSheet("font-weight: 600;")
-        heading.setWordWrap(True)
-        self.body.addWidget(heading)
+        self.header = QLabel("Needs your approval")
+        self.header.setProperty("role", "muted")
+        self.body.addWidget(self.header)
+        self.heading = QLabel(title)
+        self.heading.setStyleSheet("font-weight: 600;")
+        self.heading.setWordWrap(True)
+        self.body.addWidget(self.heading)
+        self.code = None
         if detail:
-            code = QLabel(detail)
-            code.setTextFormat(Qt.TextFormat.PlainText)
-            code.setWordWrap(True)
-            code.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-            code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            code.setObjectName("AgentCardCode")
-            self.body.addWidget(code)
+            self.code = QLabel(detail)
+            self.code.setTextFormat(Qt.TextFormat.PlainText)
+            self.code.setWordWrap(True)
+            self.code.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+            self.code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.code.setObjectName("AgentCardCode")
+            self.body.addWidget(self.code)
+        self.why = None
         reason = data.get("reason")
         if isinstance(reason, str) and reason.strip():
-            why = QLabel(reason.strip()[:240])
-            why.setWordWrap(True)
-            why.setProperty("role", "muted")
-            self.body.addWidget(why)
+            self.why = QLabel(reason.strip()[:240])
+            self.why.setWordWrap(True)
+            self.why.setProperty("role", "muted")
+            self.body.addWidget(self.why)
         self.buttons = QHBoxLayout()
         self.buttons.setSpacing(8)
         self.allow = self.action("Allow once", primary=True)
+        self.always_button = self.action("Always allow")
         self.deny = self.action("Deny")
         self.allow.setAccessibleName("Allow once")
+        self.always_button.setAccessibleName("Always allow this kind of action in this project")
+        self.always_button.setToolTip(
+            "Remember this kind of action for this project. Anything different still asks. "
+            "You can revoke it in project settings."
+        )
         self.deny.setAccessibleName("Deny")
         self.allow.clicked.connect(lambda: self.resolve(True))
+        self.always_button.clicked.connect(lambda: self.resolve(True, always=True))
         self.deny.clicked.connect(lambda: self.resolve(False))
         self.buttons.addWidget(self.allow)
+        self.buttons.addWidget(self.always_button)
         self.buttons.addWidget(self.deny)
         self.buttons.addStretch()
+        self.always_button.setVisible(bool(can_always))
         self.body.addLayout(self.buttons)
         self.outcome = QLabel("")
         self.outcome.setProperty("role", "muted")
+        self.outcome.setWordWrap(True)
         self.outcome.hide()
         self.body.addWidget(self.outcome)
 
-    def resolve(self, approved):
+    def resolve(self, approved, *, always=False):
         if self.resolved:
             return
         self.resolved = True
-        self.allow.hide()
-        self.deny.hide()
-        self.outcome.setText(
-            "Allowed once." if approved else "Denied. The agent will continue without it."
+        self.approved = bool(approved)
+        for widget in (self.header, self.heading, self.code, self.why):
+            if widget is not None:
+                widget.hide()
+        for widget in (self.allow, self.always_button, self.deny):
+            widget.hide()
+        verdict = (
+            "Always allowed" if approved and always else "Allowed once" if approved else "Denied"
         )
+        self.outcome.setText(verdict + (" · " + one_line(self.detail) if self.detail else ""))
         self.outcome.show()
+        self.body.setContentsMargins(14, 6, 14, 6)
+        self.updateGeometry()
+        if always:
+            self.always.emit()
         self.decided.emit(approved)
+
+    def entry(self):
+        """What the folded summary keeps of this decision."""
+        return bool(self.approved), one_line(self.detail)
+
+
+class UpdateRow(QWidget):
+    """One short running update from the agent. It sits in the stream like a chat line."""
+
+    is_update = True
+
+    def __init__(self, text):
+        super().__init__()
+        self.setObjectName("AgentUpdate")
+        self.summary = text
+        self.pending = False
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(74, 2, 20, 2)
+        self.label = QLabel(text)
+        self.label.setWordWrap(True)
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
+        self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.label.setAccessibleName("Update from the agent")
+        layout.addWidget(self.label)
+        self.toggle = None
+
+    def text(self):
+        return self.label.text()
+
+
+class ApprovalLog(Card):
+    """Every earlier approval in one quiet row, opened with Show."""
+
+    def __init__(self):
+        super().__init__("Earlier approvals")
+        self.entries = []
+        self.setAccessibleName("Earlier approvals")
+        top = QHBoxLayout()
+        self.label = QLabel("")
+        self.label.setProperty("role", "muted")
+        self.toggle_button = QPushButton("Show")
+        self.toggle_button.setFlat(True)
+        self.toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.toggle_button.setAccessibleName("Show earlier approvals")
+        self.toggle_button.clicked.connect(self.flip)
+        top.addWidget(self.label)
+        top.addStretch()
+        top.addWidget(self.toggle_button)
+        self.body.addLayout(top)
+        self.lines_label = QLabel("")
+        self.lines_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.lines_label.setWordWrap(True)
+        self.lines_label.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.lines_label.hide()
+        self.body.addWidget(self.lines_label)
+        self.body.setContentsMargins(14, 6, 14, 6)
+
+    def absorb(self, card):
+        self.entries.append(card.entry())
+        self.refresh()
+
+    def summary_text(self):
+        allowed = sum(1 for ok, _ in self.entries if ok)
+        denied = len(self.entries) - allowed
+        parts = [f"Allowed {allowed}"] if allowed else []
+        if denied:
+            parts.append(f"Denied {denied}")
+        return " · ".join(parts)
+
+    def refresh(self):
+        self.label.setText(self.summary_text())
+        self.lines_label.setText(
+            "\n".join(("✓ " if ok else "✗ ") + line for ok, line in self.entries)
+        )
+
+    def flip(self):
+        opened = not self.lines_label.isVisibleTo(self)
+        self.lines_label.setVisible(opened)
+        self.toggle_button.setText("Hide" if opened else "Show")
+        self.updateGeometry()
 
 
 class PromptCard(Card):
@@ -918,6 +1042,13 @@ class DeliveryCard(QFrame):
     It drives the same guarded review flow as the Review dialog. Each step shows its exact
     scope here and needs its own click, and applying and publishing stay separate.
     """
+
+    changed = Signal()
+
+    def event(self, event):
+        result = super().event(event)
+        announce_layout(self, event)
+        return result
 
     def __init__(self, dialog):
         super().__init__()
@@ -1195,6 +1326,13 @@ class BranchCard(QFrame):
     Aedrova already did whatever the agent allowance permits. Every step shown here is
     something still waiting for a click. Undo deletes only the agent's branch.
     """
+
+    changed = Signal()
+
+    def event(self, event):
+        result = super().event(event)
+        announce_layout(self, event)
+        return result
 
     def __init__(self, outcome):
         super().__init__()

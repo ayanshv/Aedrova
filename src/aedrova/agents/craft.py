@@ -31,6 +31,15 @@ BUILD_BRIEF = (
     "Do not stop at the first version that runs: finish the whole job.\n"
 )
 
+UPDATES_BRIEF = (
+    "\nKeep the person informed as you work, the way a good colleague would. Before each "
+    "meaningful step, say in one or two short plain sentences what you are about to do, and "
+    "after you finish something, say in one or two sentences what you just built or found. "
+    "No lists, no code, no headings and never more than two sentences per update. Do not "
+    "narrate every command; update at the moments that matter. Your last message is the "
+    "final report.\n"
+)
+
 PLAN_BRIEF = (
     "\nFor anything a person will look at, the plan must list every screen and every state "
     "(empty, loading, error, success) and the flow between them, name the single accent colour "

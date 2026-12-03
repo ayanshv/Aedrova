@@ -375,3 +375,29 @@ def test_each_permission_mode_sets_the_agents_real_approval_policy(
     runner = LocalRunner(lambda _: None, lambda *a: asked.append(a) or True, timeout=5)
     runner.permission_mode = mode
     assert runner.run("codex", tmp_path, "test", plan=False) == "Finished"
+
+
+def test_a_folder_aedrova_just_created_keeps_the_persons_allowance(qtbot, tmp_path):
+    from aedrova.desktop.projects import ensure_project, save_binding
+
+    window, _ = setup(qtbot, tmp_path)
+    save_binding(window, {"folder": str(tmp_path / "original")})
+    window.settings.setValue("agent-permissions/u/w", "full")
+    made = ensure_project(window, "build an onboarding", tmp_path / "projects", fresh=True)
+    assert made is not None and made.is_dir()
+    assert mode(window) == "full"  # nothing existing is at risk in an empty new folder
+
+
+def test_a_named_folder_keeps_the_allowance_only_when_it_is_new(qtbot, tmp_path):
+    from aedrova.desktop.projects import save_binding, use_named_project
+
+    window, _ = setup(qtbot, tmp_path)
+    save_binding(window, {"folder": str(tmp_path / "original")})
+    window.settings.setValue("agent-permissions/u/w", "full")
+    use_named_project(window, "brand-new", home=tmp_path)
+    assert mode(window) == "full"
+    window.settings.setValue("agent-permissions/u/w", "full")
+    (tmp_path / "Documents" / "existing").mkdir(parents=True)
+    (tmp_path / "Documents" / "existing" / "keep.txt").write_text("mine\n")
+    use_named_project(window, "existing", home=tmp_path)
+    assert mode(window) == "ask"  # a folder with someone's files in it starts careful again

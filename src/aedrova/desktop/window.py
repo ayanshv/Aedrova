@@ -946,6 +946,15 @@ class AedrovaWindow(QMainWindow):
         if text == self.last_agent_event:
             return
         self.last_agent_event = text
+        from aedrova.agents import narration
+
+        update = narration.unmark(text)
+        if update is not None:
+            line = narration.clip(update)
+            if line:
+                self.agent_activity(workspace, line)
+                self.agent_feed.add_narration(line)
+            return
         build = getattr(self, "build_dialog", None)
         query = getattr(self, "dot_query", None)
         building = bool(build and build.workspace == workspace and build.job)

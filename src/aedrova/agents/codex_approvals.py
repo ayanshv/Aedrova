@@ -235,7 +235,7 @@ def run(runner, project, prompt, *, plan, command, env):
                             if method == "item/completed":
                                 if kind == "agentMessage":
                                     final = item.get("text", "")
-                                    runner.emit(final)
+                                    runner.say(final)
                                 elif kind == "commandExecution":
                                     runner.observe_command(
                                         item.get("command", ""),

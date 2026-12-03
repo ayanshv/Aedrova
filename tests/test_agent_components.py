@@ -1,5 +1,6 @@
 """Live task list, approval and question cards, and the working indicator."""
 
+import pytest
 from test_connected import setup
 
 from aedrova.desktop.agent_components import (
@@ -338,3 +339,75 @@ def test_a_late_access_report_keeps_its_place_and_capital_letter(qtbot):
     assert [key for key, _ in checklist.states()] == ["access", "context", "respond"]
     assert dict(checklist.states())["access"] == "done"
     assert [i.state for i in checklist.rows].count("running") == 1
+
+
+def conversation_with_reply(qtbot, tmp_path, text):
+    from test_connected import setup
+
+    window, _ = setup(qtbot, tmp_path)
+    window.resize(1000, 700)
+    window.show()
+    window.agent_feed.set_reply(text)
+    window.messages.refresh_agent()
+    window.messages.set_agent_visible(True)
+    window.message_stack.setCurrentIndex(0)
+    window.messages.setMinimumHeight(240)  # room for a reply and a card, whatever the layout
+    qtbot.wait(300)
+    if not window.messages.agent_visible:
+        pytest.skip("this setup does not show the live feed in the conversation")
+    return window
+
+
+def bottom_is_reachable(window, card, qtbot):
+    window.messages.scrollToBottom()
+    qtbot.wait(300)
+    viewport = window.messages.viewport()
+    return card.mapTo(viewport, card.rect().bottomLeft()).y() <= viewport.height()
+
+
+def test_a_delivery_card_that_grows_when_its_review_loads_is_never_cut_off(qtbot, tmp_path):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QObject, Signal
+
+    from aedrova.desktop.agent_components import DeliveryCard
+
+    class Dialog(QObject):
+        state = Signal(str, object)
+
+        def __init__(self):
+            super().__init__()
+            self.review = None
+            self.scope = SimpleNamespace(text=lambda: "x")
+            self.studio = SimpleNamespace(open_review=lambda: None)
+
+    window = conversation_with_reply(qtbot, tmp_path, "I built the thing and it works. " * 6)
+    dialog = Dialog()
+    card = DeliveryCard(dialog)  # starts out short, reading the changes
+    window.agent_feed.attach_card(card)
+    qtbot.wait(400)
+    dialog.review = FakeReview(17)
+    dialog.state.emit("loaded", dialog.review)  # now it has a detail line and its buttons
+    qtbot.wait(2000)
+    assert card.review_button.isVisibleTo(card)
+    assert bottom_is_reachable(window, card, qtbot)  # the buttons can be scrolled into view
+
+
+def test_a_branch_card_that_grows_after_a_click_is_never_cut_off(qtbot, tmp_path):
+    from types import SimpleNamespace
+
+    from aedrova.desktop.agent_components import BranchCard
+
+    window = conversation_with_reply(qtbot, tmp_path, "Done. " * 20)
+    card = BranchCard(
+        {
+            "branch": "aedrova/x",
+            "summary": (3, 10, 2),
+            "branch_run": SimpleNamespace(branch="aedrova/x", base_branch="main"),
+        }
+    )
+    window.agent_feed.attach_card(card)
+    qtbot.wait(300)
+    card.detail.setText("A much longer line of detail that has to wrap over lines. " * 8)
+    qtbot.wait(500)
+    assert bottom_is_reachable(window, card, qtbot)
