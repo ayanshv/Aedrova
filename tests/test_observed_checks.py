@@ -48,3 +48,11 @@ def test_looking_for_a_tool_is_not_running_a_check():
     assert checks.kind("/bin/zsh -c 'command -v bun; command -v tsc; ls src'") is None
     assert checks.kind("which pytest") is None
     assert checks.kind("printf '%s' \"$PATH\"; npm --version") is None
+
+
+def test_make_targets_and_file_writes_are_named_correctly():
+    assert checks.kind("make test") == "test"
+    assert checks.kind("/bin/zsh -c 'make check'") == "test"
+    assert checks.kind("make build") == "build"
+    writing = "/bin/zsh -c \"cat > tests/test_store.py <<'EOF'\nimport unittest\nEOF\n\""
+    assert checks.kind(writing) is None

@@ -17,7 +17,7 @@ PATTERNS = (
     ),
     (
         "test",
-        r"\b(pytest|unittest|vitest|jest|mocha|playwright test|cypress run|cargo test|go test|rspec|phpunit|dotnet test|swift test|xcodebuild test|(npm|pnpm|yarn|bun)( run)? test)\b",  # noqa: E501
+        r"\b(pytest|unittest|vitest|jest|mocha|playwright test|cypress run|cargo test|go test|make (test|tests|check)\b|rspec|phpunit|dotnet test|swift test|xcodebuild test|(npm|pnpm|yarn|bun)( run)? test)\b",  # noqa: E501
     ),
     (
         "build",
@@ -30,8 +30,12 @@ LABELS = {"test": "Tests", "lint": "Lint", "typecheck": "Type check", "build": "
 
 def _inner(command):
     """The command a shell wrapper runs, such as `/bin/zsh -lc 'pytest'`."""
-    match = re.match(r"^\s*\S*(?:ba|z)?sh\s+-l?c\s+(['\"])(.*)\1\s*$", command, re.S)
-    return match.group(2) if match else command
+    # Long commands are cut when recorded, so the closing quote may be missing.
+    match = re.match(r"^\s*\S*(?:ba|z)?sh\s+-l?c\s+(['\"])(.*)$", command, re.S)
+    if not match:
+        return command
+    inner = match.group(2).rstrip()
+    return inner[:-1] if inner.endswith(match.group(1)) else inner
 
 
 def kind(command):
