@@ -107,3 +107,11 @@ def test_the_map_is_cached_by_the_git_tree_and_refreshed_on_change(tmp_path):
     assert project_map.cached(root, cache) == first
     (root / "Cargo.toml").write_text('[package]\nname = "x"\n')
     assert "Rust" in project_map.cached(root, cache)["languages"]
+
+
+def test_makefile_targets_count_as_the_projects_checks(tmp_path):
+    (tmp_path / "app.py").write_text("print(1)")
+    (tmp_path / "Makefile").write_text("test:\n\tpython3 -m unittest\nlint:\n\truff check .\n")
+    data = project_map.scan(tmp_path)
+    assert data["checks"]["test"] == ["make test"]
+    assert data["checks"]["lint"] == ["make lint"]

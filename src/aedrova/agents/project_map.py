@@ -7,6 +7,7 @@ rebuilt only when the project changes. It orients the agent; the source code sta
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -265,6 +266,25 @@ def _python(root, data):
         data["checks"].setdefault("typecheck", []).append(prefix + "mypy .")
 
 
+def _make(root, data):
+    """Targets in a Makefile or justfile, used when no other tool named that check."""
+    for name, tool in (("Makefile", "make"), ("justfile", "just")):
+        try:
+            text = (root / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        targets = set(re.findall(r"^([A-Za-z][\w-]*)\s*:(?!=)", text, re.M))
+        for check, names in (
+            ("test", ("test", "tests", "check")),
+            ("lint", ("lint",)),
+            ("typecheck", ("typecheck", "types")),
+            ("build", ("build",)),
+        ):
+            target = next((t for t in names if t in targets), None)
+            if target and check not in data["checks"]:
+                data["checks"][check] = [f"{tool} {target}"]
+
+
 def _other(root, data):
     if (root / "Cargo.toml").is_file():
         data["package_managers"].append("cargo")
@@ -311,6 +331,7 @@ def scan(root):
     _node(root, data)
     _python(root, data)
     _other(root, data)
+    _make(root, data)
     data["entry_points"] = [p for p in files if Path(p).name in ENTRY_NAMES][:20]
     data["config"] = sorted(
         {p for p in files if p in CONFIG_NAMES or Path(p).name in CONFIG_NAMES}
