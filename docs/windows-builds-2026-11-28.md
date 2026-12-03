@@ -77,6 +77,14 @@ they were switched off on Windows.
   project failed, the network was off, and localhost worked.
 - A sandbox refusal that is not the one-time setup is shown in Codex's own words, for builds
   and for running the app.
+- Also seen on the runner (runs 234 and 235): Codex accepts the full production deny list,
+  including folders that do not exist. The app runs as `codex.exe`, then Codex's command
+  runner, then the app, all inside Aedrova's job object, so Aedrova finds its processes and
+  ports and Stop ends it.
+- Not working on the runner: no window from a sandboxed desktop app (a tkinter test window)
+  appeared on the desktop Aedrova can see, so `app_screenshot` cannot capture it there. The
+  agent is told so, and pointed to the browser tools for web apps. Check on a real PC (step 2
+  below); until then, Windows polish rounds can look at web apps but maybe not desktop windows.
 - The app and everything it starts are held in a Windows job object. Stop runs
   `taskkill /T /F` on the tree, then closes the job, which ends whatever is left.
 - Processes come from the Windows process snapshot and ports from `netstat -ano`.

@@ -5,6 +5,7 @@ approval comes through `approve`, the same gate every other agent action uses.
 """
 
 import base64
+import sys
 import time
 from concurrent.futures import Future
 from pathlib import Path
@@ -130,7 +131,13 @@ class RunController:
                 if ports
                 else ""
             )
-            raise policy.Refusal("The app has no window open yet." + hint)
+            missing = (
+                "Aedrova can't see a window from the app. On Windows, apps started in the "
+                "sandbox may not show their windows on the desktop Aedrova can see."
+                if sys.platform == "win32"
+                else "The app has no window open yet."
+            )
+            raise policy.Refusal(missing + hint)
         target = self.shots_dir / f"app-{len(self.shots) + 1}.png"
         capture.capture(windows[0]["id"], target)
         self.shots.append(str(target))

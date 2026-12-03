@@ -330,3 +330,16 @@ def test_a_windows_sandbox_refusal_that_is_not_setup_shows_its_reason(control, m
     message = str(refusal.value)
     assert "administrator" not in message and "Your app was not started" in message
     assert "requires effective read" in message
+
+
+def test_on_windows_a_missing_window_says_the_sandbox_may_hide_it(control, monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    controller = control()
+    run(controller, "start", command="npm run dev")
+    with pytest.raises(policy.Refusal) as refusal:
+        run(controller, "screenshot")
+    message = str(refusal.value)
+    assert "sandbox" in message and "Windows" in message
+    assert "browser_open on http://localhost:3000" in message
