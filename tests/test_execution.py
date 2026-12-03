@@ -130,6 +130,7 @@ def test_queue_serializes_and_preserves_iteration_and_usage(qtbot, tmp_path, mon
     assert start_background_build(window, "Second")
     assert start_background_build(window, "Second")
     queue = execution_queue(window)
+    queue.timer.stop()  # Completion must advance the queue without waiting for its poll timer.
     assert len(queue.ledger.rows("u", "w")) == 2
     assert calls == [True]
     gate.set()

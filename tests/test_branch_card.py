@@ -81,10 +81,9 @@ def test_push_from_the_card_publishes_only_the_agent_branch(qtbot, repo, tmp_pat
 
 
 def test_pull_request_from_the_card_shows_the_link(qtbot, repo, tmp_path, monkeypatch):
-    fake = tmp_path / "gh"
-    fake.write_text('#!/bin/sh\necho "https://github.com/acme/app/pull/9"\n')
-    fake.chmod(0o755)
-    monkeypatch.setattr("aedrova.delivery.github.gh_path", lambda: str(fake))
+    from test_branch_workspace import fake_gh
+
+    fake_gh(tmp_path, monkeypatch, url="https://github.com/acme/app/pull/9")
     _, result = outcome_for(repo, "auto")
     card = BranchCard(result)
     qtbot.addWidget(card)

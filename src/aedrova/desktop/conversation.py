@@ -900,9 +900,9 @@ class MessageView(QListView):
         self._scroll_timer = QTimer(self)
         self._scroll_timer.setSingleShot(True)
         self._scroll_timer.timeout.connect(self._finish_scroll)
-        self.verticalScrollBar().rangeChanged.connect(lambda *_: self._scroll_timer.start(0))
+        self.verticalScrollBar().rangeChanged.connect(self._schedule_scroll)
         self.verticalScrollBar().valueChanged.connect(
-            lambda *_: self._scroll_timer.start(0) if self._following_bottom() else None
+            lambda *_: self._schedule_scroll() if self._following_bottom() else None
         )
         self.verticalScrollBar().sliderPressed.connect(self._cancel_scroll)
         self.verticalScrollBar().actionTriggered.connect(lambda *_: self._cancel_scroll())
@@ -1563,7 +1563,7 @@ class MessageView(QListView):
         self._scroll_target = QPersistentModelIndex(index)
         self._scroll_hint = hint
         super().scrollTo(index, hint)
-        self._scroll_timer.start(0)
+        self._schedule_scroll()
 
     def scrollToBottom(self):  # noqa: N802
         if self.model() is not None and self.model().rowCount():
@@ -1571,6 +1571,10 @@ class MessageView(QListView):
                 self.model().index(self.model().rowCount() - 1),
                 QListView.ScrollHint.PositionAtBottom,
             )
+
+    def _schedule_scroll(self, *_):
+        if not self._scroll_timer.isActive():
+            self._scroll_timer.start(16)
 
     def _following_bottom(self):
         return (

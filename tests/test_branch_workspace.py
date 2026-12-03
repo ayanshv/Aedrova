@@ -1,6 +1,7 @@
 """The agent works on its own branch of the real folder, and Aedrova alone commits and pushes."""
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -181,8 +182,10 @@ def filesystem_table(arguments):
     return tomllib.loads(text)["permissions"]["aedrova"]["filesystem"]
 
 
-def test_permissions_read_context_from_run_dir_not_the_projects_parent(tmp_path):
+def test_permissions_read_context_from_run_dir_not_the_projects_parent(tmp_path, monkeypatch):
     from aedrova.agents.runtime import codex_permissions
+
+    monkeypatch.setattr("aedrova.agents.runtime.executable", lambda _: str(tmp_path / "codex"))
 
     project = tmp_path / "docs" / "app"
     project.mkdir(parents=True)
@@ -195,8 +198,10 @@ def test_permissions_read_context_from_run_dir_not_the_projects_parent(tmp_path)
     assert table[str(project.resolve() / ".git")] == "read"
 
 
-def test_copy_mode_permissions_still_use_the_projects_parent(tmp_path):
+def test_copy_mode_permissions_still_use_the_projects_parent(tmp_path, monkeypatch):
     from aedrova.agents.runtime import codex_permissions
+
+    monkeypatch.setattr("aedrova.agents.runtime.executable", lambda _: str(tmp_path / "codex"))
 
     project = tmp_path / "copy" / "project"
     project.mkdir(parents=True)
@@ -233,18 +238,26 @@ def with_origin(repo, tmp_path):
     return repo, origin
 
 
-def fake_gh(tmp_path, monkeypatch, *, exit_code=0):
-    script = tmp_path / "gh"
+def fake_gh(tmp_path, monkeypatch, *, exit_code=0, url="https://github.com/acme/app/pull/7"):
+    script = tmp_path / "gh.py"
+    args_file = tmp_path / "gh-args"
     script.write_text(
-        "#!/bin/sh\n"
-        f'echo "$@" > "{tmp_path}/gh-args"\n'
-        f"[ {exit_code} -ne 0 ] && exit {exit_code}\n"
-        'echo "Creating pull request"\n'
-        'echo "https://github.com/acme/app/pull/7"\n'
+        "import sys\nfrom pathlib import Path\n"
+        f"Path({str(args_file)!r}).write_text(' '.join(sys.argv[1:]))\n"
+        f"if {exit_code}: sys.exit({exit_code})\n"
+        "print('Creating pull request')\n"
+        f"print({url!r})\n"
     )
-    script.chmod(0o755)
     monkeypatch.setattr("aedrova.delivery.github.gh_path", lambda: str(script))
-    return tmp_path / "gh-args"
+    original = subprocess.run
+
+    def launch(command, *args, **kwargs):
+        if command[0] == str(script):
+            command = [sys.executable, *command]
+        return original(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", launch)
+    return args_file
 
 
 def test_full_mode_pushes_and_opens_a_pull_request_on_the_agent_branch_only(

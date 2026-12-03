@@ -77,6 +77,7 @@ def test_agent_can_search_the_web_and_read_the_users_files_but_not_secrets(tmp_p
     project = home / "project"
     project.mkdir(parents=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(runtime, "executable", lambda _: str(tmp_path / "codex"))
     args = runtime.codex_permissions(project, plan=False)
     table = args[3]
     root = str(home.resolve())
