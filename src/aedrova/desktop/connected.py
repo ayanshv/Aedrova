@@ -710,7 +710,9 @@ class ConnectedDashboard(QObject):
         if hasattr(w, "collaboration"):
             w.collaboration.sync(snapshot)
         view = (snapshot, rows, workspace_id, channel_id, dict(self.files))
-        if view == self.last_view:
+        # Skip only when nothing changed and the window still shows that channel. Reopening a
+        # conversation the person just left gives the same view, and must still open it.
+        if view == self.last_view and (w.workspace_id, w.channel_id) == (workspace_id, channel_id):
             return
         self.last_view = view
         cursor = w.composer.editor.textCursor()

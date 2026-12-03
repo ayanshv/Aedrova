@@ -140,6 +140,32 @@ def test_coworker_picker_creates_and_reopens_server_dm(qtbot, tmp_path, monkeypa
     assert len([c for c in window.workspace.channels if c.direct]) == 1
 
 
+def test_reopening_a_dm_before_the_other_channel_syncs_still_opens_it(qtbot, tmp_path):
+    """On a slow connection the second open finished before the sync of the channel the person
+    had moved to. Its view matched the last one shown, so it was skipped and the DM never
+    reopened."""
+    from test_connected import snapshot
+
+    window, service = setup(qtbot, tmp_path)
+    data = snapshot()
+    data["channels"].append(
+        {
+            "id": "dm",
+            "workspace_id": "w",
+            "name": "",
+            "kind": "dm",
+            "private": True,
+            "dm_low": "u",
+            "dm_high": "v",
+        }
+    )
+    window.connected.apply(data, [], "w", "dm")
+    assert window.channel_id == "dm"
+    window.channel_id = "c"  # the person moved on; that channel's sync has not landed yet
+    window.connected.apply(data, [], "w", "dm")
+    assert window.channel_id == "dm"
+
+
 @pytest.mark.parametrize("include_workspace", [False, True])
 def test_private_job_context_is_opt_in_and_retains_bud_personality(monkeypatch, include_workspace):
 
