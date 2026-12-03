@@ -51,6 +51,23 @@ def configured(qtbot, tmp_path, monkeypatch, *, mode="full", repo=True, dirty=Fa
         "aedrova.desktop.builds.prepare",
         lambda source, _: real_prepare(source, tmp_path / "copies"),
     )
+    from aedrova.agents import branch
+
+    real_preflight = branch.preflight
+
+    def preflight(folder):
+        # Shown with a failing test: why a build fell back to a copy (Windows CI, intermittent).
+        reason = real_preflight(folder)
+        if reason and repo:
+            status = subprocess.run(
+                ["git", "-C", str(root), "status", "--porcelain", "--ignored"],
+                capture_output=True,
+                text=True,
+            )
+            print("preflight:", reason, repr(status.stdout), repr(status.stderr))
+        return reason
+
+    monkeypatch.setattr(branch, "preflight", preflight)
     return window, root
 
 
@@ -132,22 +149,11 @@ def test_folder_that_is_not_a_repository_still_builds_in_a_copy(qtbot, tmp_path,
 @pytest.mark.usefixtures("agent_decides_to_build")
 @pytest.mark.parametrize(("mode", "committed"), [("full", True), ("auto", True), ("ask", False)])
 def test_commit_follows_the_agent_allowance(qtbot, tmp_path, monkeypatch, mode, committed):
-    from aedrova.agents import branch
-
     window, root = configured(qtbot, tmp_path, monkeypatch, mode=mode)
     fake_agent(monkeypatch)
-    reasons = []
-    real_preflight = branch.preflight
-
-    def preflight(folder):
-        reasons.append((real_preflight(folder), sh(root, "status", "--porcelain")))
-        return reasons[-1][0]
-
-    monkeypatch.setattr(branch, "preflight", preflight)
     assert start_background_build(window, "Add hello")
     qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
-    head = sh(root, "rev-parse", "--abbrev-ref", "HEAD")
-    assert head == "aedrova/add-hello", (reasons, window.build_dialog.output.toPlainText())
+    assert sh(root, "rev-parse", "--abbrev-ref", "HEAD") == "aedrova/add-hello"
     status = sh(root, "status", "--porcelain")
     assert (status == "") is committed
     if not committed:
