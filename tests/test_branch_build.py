@@ -461,9 +461,10 @@ def test_both_phases_get_workspace_tools_and_only_the_build_gets_checkpoints(
     qtbot, tmp_path, monkeypatch
 ):
     window, _root = configured(qtbot, tmp_path, monkeypatch)
-    seen = []
+    seen, runners = [], []
 
     def run(self, provider, project, prompt, *, plan):
+        runners.append(self)
         seen.append((plan, self.workspace_tools, "restore_checkpoint" in prompt))
         if plan:
             return "Add hello.py. Sources: none needed"
@@ -480,4 +481,4 @@ def test_both_phases_get_workspace_tools_and_only_the_build_gets_checkpoints(
     for _plan, config, _ in seen:
         assert config["args"][-1] in {"aedrova.agents.workspace_mcp", "--workspace-mcp"}
         assert "AEDROVA_WORKSPACE_TOKEN" in config["env"]
-    assert dialog.job.runner.workspace_tools is None  # stopped with the run
+    assert all(r.workspace_tools is None for r in runners)  # stopped with each run
