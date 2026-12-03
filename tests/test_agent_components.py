@@ -362,7 +362,19 @@ def bottom_is_reachable(window, card, qtbot):
     window.messages.scrollToBottom()
     qtbot.wait(300)
     viewport = window.messages.viewport()
-    return card.mapTo(viewport, card.rect().bottomLeft()).y() <= viewport.height()
+    bottom = card.mapTo(viewport, card.rect().bottomLeft()).y()
+    if bottom > viewport.height():
+        feed = window.agent_feed
+        bar = window.messages.verticalScrollBar()
+        print({
+            "card_bottom": bottom, "viewport_height": viewport.height(),
+            "scroll": bar.value(), "maximum": bar.maximum(),
+            "feed_height": feed.height(), "content_height": feed.widget().height(),
+            "measured": feed.content_height(viewport.width()),
+            "row_heights": [row.height() for row in feed.rows],
+            "following_bottom": window.messages._following_bottom(),
+        })
+    return bottom <= viewport.height()
 
 
 def test_a_delivery_card_that_grows_when_its_review_loads_is_never_cut_off(qtbot, tmp_path):

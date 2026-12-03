@@ -1569,6 +1569,14 @@ class MessageView(QListView):
                 QListView.ScrollHint.PositionAtBottom,
             )
 
+    def _following_bottom(self):
+        return (
+            self._scroll_target is not None
+            and self._scroll_target.isValid()
+            and self._scroll_hint == QListView.ScrollHint.PositionAtBottom
+            and self._scroll_target.row() == self.model().rowCount() - 1
+        )
+
     def _finish_scroll(self):
         if self._scroll_target is None:
             return
@@ -1703,7 +1711,7 @@ class MessageView(QListView):
         if measured is not None and measured[0] == self.agent_feed.measured_state(width):
             return
         bar = self.verticalScrollBar()
-        at_bottom = bar.value() >= bar.maximum() - 24
+        at_bottom = self._following_bottom() or bar.value() >= bar.maximum() - 24
         self.doItemsLayout()
         if at_bottom:
             self.scrollToBottom()
@@ -1820,7 +1828,7 @@ class MessageView(QListView):
         if not force and self.conversation_model.messages == rows:
             return
         bar = self.verticalScrollBar()
-        at_bottom = bar.value() >= bar.maximum() - 4
+        at_bottom = self._following_bottom() or bar.value() >= bar.maximum() - 4
         index = self.indexAt(QPoint(self.viewport().width() // 2, 1))
         anchor = index.data(MESSAGE_ROLE).id if index.isValid() else None
         offset = self.visualRect(index).top() if index.isValid() else 0
