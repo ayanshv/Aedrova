@@ -130,7 +130,8 @@ def read(): return json.loads(sys.stdin.readline())
 def send(v): print(json.dumps(v),flush=True)
 x=read();assert x['method']=='initialize';send({'id':x['id'],'result':{}})
 assert read()['method']=='initialized'
-x=read(); assert x['method']=='thread/start';assert x['params']['ephemeral'];assert x['params']['approvalPolicy']==POLICY
+x=read(); assert x['method']=='thread/start';assert x['params']['ephemeral']
+assert x['params']['approvalPolicy']==POLICY
 send({'id':x['id'],'result':{'thread':{'id':'thread'}}})
 x=read();assert x['method']=='turn/start';send({'id':x['id'],'result':{'turn':{'id':'turn'}}})
 send({'method':'item/started','params':{'threadId':'thread','turnId':'turn',
@@ -144,7 +145,9 @@ assert read()['result']['permissions']=={}
 send({'method':'item/completed','params':{'threadId':'thread','turnId':'turn','item':{'id':'message','type':'agentMessage','text':'Finished'}}})
 send({'method':'turn/completed','params':{'threadId':'thread','turn':{'id':'turn','status':'completed'}}})
 sys.stdin.read()
-""".replace("POLICY", repr(policy)).replace("THREAD", repr("other" if wrong_scope else "thread")).replace(
+""".replace("POLICY", repr(policy)).replace(
+        "THREAD", repr("other" if wrong_scope else "thread")
+    ).replace(
         "DECISION", repr(decision)
     )
     binary.write_text(f"#!{sys.executable}\n" + body)

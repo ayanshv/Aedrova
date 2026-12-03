@@ -463,7 +463,7 @@ def test_account_workspace_and_project_follow_each_other_in_one_sequence(fresh_w
     assert stages[:4] == [ACCOUNT, PROJECT, PRIVACY, THEME] and stages[-1] == GOAL
     shown = []
     flow.show_stage = shown.append
-    for earlier, later in zip(stages, stages[1:]):
+    for earlier, later in zip(stages, stages[1:], strict=False):
         assert flow.following(earlier) == later
         flow.stage = later
         flow.back.click()

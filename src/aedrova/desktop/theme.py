@@ -267,7 +267,8 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QComboBox#AgentPermissions {{ padding: 4px 8px; font-size: 12px; min-width: 0px; }}
     QComboBox#AgentPermissions[permissionMode="full"] {{
         background: {permission_bg}; color: {permission_ink}; }}
-    QDialog#FullAccessConfirmation QLabel[role="heading"] {{ font-family: "{family}"; font-size: 24px; }}
+    QDialog#FullAccessConfirmation QLabel[role="heading"] {{
+        font-family: "{family}"; font-size: 24px; }}
     QLabel#FullAccessScope {{ background: {t.surface}; color: {t.secondary};
         border-radius: 8px; padding: 10px 12px; font-size: 12px; }}
     QPushButton#ConfirmFullAccess {{ background: {permission_bg}; color: {permission_ink};
@@ -371,7 +372,8 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QFrame#TourCard {{ background: {tour_card};
         border: 1px solid {t.border}; border-radius: 16px; }}
     QFrame#TourCard QLabel {{ background: transparent; }}
-    QFrame#TourCard QLabel#TourHeading {{ font-family: "{family}"; font-size: 20px; font-weight: 700; }}
+    QFrame#TourCard QLabel#TourHeading {{
+        font-family: "{family}"; font-size: 20px; font-weight: 700; }}
     QFrame#TourCard QLabel[role='muted'] {{ font-size: 13px; }}
     QPushButton#TourSkip, QPushButton#TourBack {{ border: none; background: transparent;
         color: {t.muted}; padding: 4px 8px; font-size: 13px; }}

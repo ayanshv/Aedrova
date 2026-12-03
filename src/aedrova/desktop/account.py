@@ -1600,8 +1600,11 @@ class AccountDialog(AppDialog):
         rows = []
         for member in sorted(
             members,
-            key=lambda m: (("owner", "admin", "member").index(m["role"]) if m["role"] in ("owner", "admin", "member") else 3,
-                           directory.get(str(m["user_id"]), "").casefold()),
+            key=lambda m: (
+                ("owner", "admin", "member").index(m["role"])
+                if m["role"] in ("owner", "admin", "member") else 3,
+                directory.get(str(m["user_id"]), "").casefold(),
+            ),
         )[:6]:
             name = directory.get(str(member["user_id"]), "Teammate")
             rows.append(f"{name}  ·  {member['role'].title()}")

@@ -28,7 +28,9 @@ def main():
     parser.add_argument("--thread", action="store_true")
     parser.add_argument("--demo", action="store_true", help="Open the local sample chat preview")
     parser.add_argument("--onboarding", action="store_true", help="Open the guided introduction")
-    parser.add_argument("--review-profile", action="store_true", help="Review saved profile in guided setup")
+    parser.add_argument(
+        "--review-profile", action="store_true", help="Review saved profile in guided setup"
+    )
     parser.add_argument("--account", action="store_true", help="Open account and workspace setup")
     parser.add_argument("--width", type=int, default=1440)
     parser.add_argument("--height", type=int, default=940)

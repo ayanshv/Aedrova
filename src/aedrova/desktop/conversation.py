@@ -2063,7 +2063,9 @@ class MessageEditor(QPlainTextEdit):
             return
         modifiers = event.modifiers()
         sends = (
-            bool(modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier))
+            bool(modifiers & (
+                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier
+            ))
             if MessageEditor.send_requires_modifier
             else not modifiers & Qt.KeyboardModifier.ShiftModifier
         )

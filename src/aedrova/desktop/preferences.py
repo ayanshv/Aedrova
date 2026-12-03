@@ -433,7 +433,9 @@ class SettingsDialog(AppDialog):
         window, account, user = self.window, self.account, self.user
         workspace = str(window.workspace_id)
         snapshot = account.snapshot if account else {}
-        members = [m for m in snapshot.get("members", []) if str(m.get("workspace_id")) == workspace]
+        members = [
+            m for m in snapshot.get("members", []) if str(m.get("workspace_id")) == workspace
+        ]
         mine = next((m for m in members if str(m.get("user_id")) == str(user.id)), {})
         self.is_admin = mine.get("role") in ("owner", "admin")
         connected = bool(window.connected and window.connected.active)

@@ -55,7 +55,8 @@ class ContextIndex:
                     raise PermissionError("Invalid Slack evidence citation.")
                 self._add(Source(citation, citation, "Slack · #" + slack["channel"],
                                  slack["text"], None, slack["timestamp"],
-                                 "external_untrusted", "", hashlib.sha256(slack["text"].encode()).hexdigest()))
+                                 "external_untrusted", "",
+                                 hashlib.sha256(slack["text"].encode()).hexdigest()))
             local = record.get("project_file")
             if local is None:
                 continue
