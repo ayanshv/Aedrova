@@ -16,6 +16,25 @@ from aedrova.agents.managed import application_origin, connector_origin  # noqa:
 from aedrova.identity.service import Connection  # noqa: E402
 
 
+def bundled_assets(source, destination):
+    """A fresh copy of the app's assets, so the build's own settings can replace the repo's."""
+    import shutil
+
+    if destination.exists():
+        shutil.rmtree(destination)
+    shutil.copytree(source, destination)
+    return destination
+
+
+def check_settings(folder, expected):
+    """Fail the build unless the packaged app carries exactly the settings it was built with."""
+    found = list(Path(folder).rglob("public-config.json"))
+    if len(found) != 1:
+        raise RuntimeError(f"Expected one packaged public-config.json, found {len(found)}.")
+    if json.loads(found[0].read_text(encoding="utf-8")) != expected:
+        raise RuntimeError("The packaged public settings are not the ones this build was given.")
+
+
 def main():
     if sys.platform != "win32":
         raise SystemExit("Build the Windows preview on Windows.")
@@ -29,6 +48,7 @@ def main():
         cwd=ROOT,
     )
     runtime = windows_runtime.locate()
+    assets = bundled_assets(source / "desktop/assets", work / "assets")
     command = [
         sys.executable,
         "-m",
@@ -51,15 +71,18 @@ def main():
         "--specpath",
         str(work),
         "--add-data",
-        f"{source / 'desktop/assets'}{os.pathsep}aedrova/desktop/assets",
+        f"{assets}{os.pathsep}aedrova/desktop/assets",
         "--add-data",
         f"{source / 'localization/models.json'}{os.pathsep}aedrova/localization",
         *windows_runtime.data_arguments(runtime),
     ]
     # The beta build talks to the staging service; its public settings come from the environment.
+    # They replace the repository's copy inside the one assets folder that is bundled. Adding
+    # them as a second file at the same place let PyInstaller keep either copy, and a build
+    # shipped pointing at the wrong service.
     connection = Connection.from_environment()
     if connection:
-        config_path = work / "public-config.json"
+        config_path = assets / "public-config.json"
         config_path.write_text(
             json.dumps(
                 {
@@ -74,7 +97,6 @@ def main():
             ),
             encoding="utf-8",
         )
-        command.extend(["--add-data", f"{config_path}{os.pathsep}aedrova/desktop/assets"])
     for module in (
         "claude_agent_sdk",
         "faster_whisper",
@@ -103,6 +125,8 @@ def main():
     if not smoke["packaged"] or not smoke["screenshot_saved"]:
         raise RuntimeError("The frozen Windows preview did not pass the startup smoke check.")
     windows_runtime.check_build(output / "Aedrova")
+    if connection:
+        check_settings(output / "Aedrova", json.loads(config_path.read_text(encoding="utf-8")))
     with exe.open("rb") as artifact:
         digest = hashlib.file_digest(artifact, "sha256").hexdigest()
     (output / "manifest.json").write_text(
