@@ -236,7 +236,11 @@ def test_the_finished_build_checks_both_tool_servers_answer(monkeypatch, tmp_pat
         lambda command, name: checked.append((command[-1], name)),
     )
     windows_runtime.check_build(tmp_path)
-    assert checked == [("--browser-mcp", "aedrova-browser"), ("--run-mcp", "aedrova-run")]
+    assert checked == [
+        ("--browser-mcp", "aedrova-browser"),
+        ("--run-mcp", "aedrova-run"),
+        ("--workspace-mcp", "aedrova-workspace"),
+    ]
 
 
 def test_windows_line_ending_settings_are_kept_so_a_clean_project_stays_clean(

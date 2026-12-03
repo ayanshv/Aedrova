@@ -389,6 +389,7 @@ def _key(root):
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=10,
         ).stdout.strip()
         status = subprocess.run(
@@ -396,6 +397,7 @@ def _key(root):
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=20,
         ).stdout
     except (OSError, subprocess.TimeoutExpired):

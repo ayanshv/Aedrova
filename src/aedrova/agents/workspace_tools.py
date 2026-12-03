@@ -43,6 +43,7 @@ def repository_slug(project):
             ["git", "-C", str(project), "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=10,
         ).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
