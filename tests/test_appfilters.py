@@ -55,3 +55,22 @@ def test_a_filter_installed_while_paused_waits_for_the_resume(qtbot):
     app.sendEvent(app, QEvent(QEvent.Type.User))
     assert watcher.seen > 0
     app.removeEventFilter(watcher)
+
+
+def test_nothing_installs_an_application_filter_around_the_registry():
+    """A filter put on the application directly is never lifted while a page is open, and
+    WebEngine's objects then crash PySide (a build that opened the app preview quit)."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).parents[1] / "src" / "aedrova"
+    direct = re.compile(
+        r"\b(?:app|application|QApplication\.instance\(\)|QCoreApplication\.instance\(\))"
+        r"\.installEventFilter\("
+    )
+    offenders = [
+        str(path.relative_to(root))
+        for path in root.rglob("*.py")
+        if path.name != "appfilters.py" and direct.search(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []

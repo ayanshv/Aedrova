@@ -59,8 +59,12 @@ def main():
     app.setStyle("Fusion")
     from aedrova.desktop.theme import RoundedTooltips
 
+    from aedrova.desktop.appfilters import install as install_filter
+
     app.tooltip_filter = RoundedTooltips(app)
-    app.installEventFilter(app.tooltip_filter)
+    # Through the registry, so it is lifted while a page is open: WebEngine's objects crash
+    # PySide when an application-wide filter looks at them, and a build's app preview is a page.
+    install_filter(app.tooltip_filter)
     icon = app_icon()
     if not icon.isNull():
         app.setWindowIcon(icon)
