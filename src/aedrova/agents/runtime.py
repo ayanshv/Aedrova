@@ -212,12 +212,14 @@ def context_path(project, run_dir=None):
 
 def codex_permissions(project, *, plan, run_dir=None):
     root = Path(project).resolve()
+    windows = sys.platform == "win32"
     paths = {
-        ":minimal": "read",
+        # Codex's elevated Windows sandbox refuses to start without reading the whole disk,
+        # so on Windows reading is narrowed by the denials below instead.
+        (":root" if windows else ":minimal"): "read",
         str(root): "read" if plan else "write",
         str(context_path(root, run_dir and Path(run_dir).resolve())): "read",
     }
-    windows = sys.platform == "win32"
     if windows:
         paths[str(windows_sandbox.scratch_folder(root, run_dir))] = "write"
 
@@ -232,9 +234,9 @@ def codex_permissions(project, *, plan, run_dir=None):
             paths[str(binary)] = "read"
             paths[str(binary.parent)] = "read"
     home = Path.home().resolve()
-    # Windows enforces a denied path by editing file permissions. Granting the whole home
-    # folder would mean rewriting permissions on the person's own files, so Windows builds
-    # read the project copy only.
+    if windows:
+        for private in windows_sandbox.private_paths(PRIVATE_HOME_PATHS):
+            paths[str(home / private)] = "deny"
     if not windows and home.is_dir() and home != root:
         # The agent may search the user's files. Reading is never writing, and credential
         # stores and browser profiles stay out of reach.
@@ -988,7 +990,7 @@ class LocalRunner:
 
     def failure(self, message):
         if sys.platform == "win32" and "sandbox" in str(message).lower():
-            return RuntimeError(windows_sandbox.SETUP_FAILED)
+            return RuntimeError(windows_sandbox.sandbox_refusal(message))
         if self.managed:
             blocked, reference = edge_block(message)
             if blocked:

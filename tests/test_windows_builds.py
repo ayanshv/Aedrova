@@ -89,6 +89,13 @@ def test_windows_build_is_sandboxed_and_limited_to_the_project_copy(
     files = settings["permissions.aedrova.filesystem"]
     assert json.dumps(str(project.resolve())) + '="write"' in files
     assert json.dumps(str(home.resolve())) + "=" not in files  # no grant on the whole profile
+    # Codex's elevated sandbox refuses to start without reading the whole disk (seen on a real
+    # Windows runner), so credential folders are denied instead.
+    assert '":root"="read"' in files and '":minimal"' not in files
+    for private in (".ssh", "AppData/Roaming/GitHub CLI", "AppData/Local/Google/Chrome"):
+        assert json.dumps(str(home.resolve() / private)) + '="deny"' in files
+    # Per-user Python and Node.js live under AppData, so AppData itself stays readable.
+    assert json.dumps(str(home.resolve() / "AppData")) + "=" not in files
     scratch = windows_sandbox.scratch_folder(project)
     assert json.dumps(str(scratch)) + '="write"' in files
     shell = settings["shell_environment_policy.set"]
@@ -146,6 +153,27 @@ def test_sandbox_failure_explains_the_windows_approval(windows):
     runner.managed = SimpleNamespace()
 
     assert str(runner.failure("windows sandbox setup failed")) == windows_sandbox.SETUP_FAILED
+
+
+def test_a_sandbox_refusal_that_is_not_setup_is_shown_in_codex_words(windows):
+    runner = runtime.LocalRunner(lambda _: None)
+    runner.managed = SimpleNamespace()
+    message = str(
+        runner.failure(
+            "windows sandbox failed: elevated Windows sandbox requires effective `:root` read"
+        )
+    )
+    assert "administrator" not in message
+    assert "requires effective `:root` read" in message and "Nothing was applied" in message
+
+
+def test_windows_private_folders_name_the_credential_stores_not_all_of_appdata():
+    from aedrova.agents.runtime import PRIVATE_HOME_PATHS
+    from aedrova.runner.policy import windows_private_paths
+
+    private = windows_private_paths(PRIVATE_HOME_PATHS)
+    assert "AppData" not in private and not any(p.startswith("Library/") for p in private)
+    assert {".ssh", ".aws", "AppData/Roaming/Microsoft/Credentials"} <= set(private)
 
 
 def test_missing_git_says_what_to_install(monkeypatch, tmp_path):

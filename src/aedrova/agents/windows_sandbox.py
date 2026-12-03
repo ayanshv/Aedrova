@@ -42,11 +42,59 @@ SHELL_VARIABLES = (
 # Aedrova's permission profile, and running without a sandbox is not an option.
 SANDBOX_ARGUMENTS = ["-c", 'windows.sandbox="elevated"']
 
+# Where Windows keeps sign-ins, keys and browser data inside the home folder. AppData as a whole
+# stays readable: per-user Python and Node.js installs live there.
+APPDATA_PRIVATE_PATHS = (
+    "AppData/Roaming/GitHub CLI",
+    "AppData/Roaming/gh",
+    "AppData/Roaming/Microsoft/Credentials",
+    "AppData/Local/Microsoft/Credentials",
+    "AppData/Roaming/Microsoft/Protect",
+    "AppData/Roaming/Microsoft/Crypto",
+    "AppData/Roaming/Microsoft/SystemCertificates",
+    "AppData/Local/Google/Chrome",
+    "AppData/Local/Microsoft/Edge",
+    "AppData/Local/BraveSoftware",
+    "AppData/Roaming/Mozilla",
+    "AppData/Roaming/Opera Software",
+    "AppData/Roaming/Code/User/globalStorage",
+    "AppData/Roaming/npm-cache/_cacache",
+    "AppData/Roaming/Docker",
+    "AppData/Roaming/gcloud",
+    "AppData/Roaming/Slack",
+    "AppData/Roaming/discord",
+    "AppData/Local/1Password",
+    "AppData/Roaming/Bitwarden",
+)
+
+
+def private_paths(home_paths):
+    """The home-folder paths to deny on Windows: the shared list without macOS folders, and
+    the Windows credential stores in place of all of AppData."""
+    kept = [p for p in home_paths if p != "AppData" and not p.startswith("Library/")]
+    return tuple(dict.fromkeys([*kept, *APPDATA_PRIVATE_PATHS]))
+
+
 SETUP_FAILED = (
     "Windows could not start the build sandbox. The first build asks for administrator "
     "approval to set it up. Send the request again and choose Yes when Windows asks. If you "
     "cannot approve it, ask whoever manages this computer. Nothing was applied or published."
 )
+
+
+def sandbox_refusal(message):
+    """Codex's own words for a sandbox that did not start, or SETUP_FAILED when the one-time
+    administrator setup is what failed. A wrong profile is never presented as an approval."""
+    lines = [line.strip() for line in str(message or "").splitlines() if line.strip()]
+    failure = next((line for line in lines if "sandbox" in line.lower()), "")
+    lowered = failure.lower()
+    if not failure or "setup" in lowered or "elevation" in lowered or "cancel" in lowered:
+        return SETUP_FAILED
+    return (
+        "Windows could not start the build sandbox. Codex said: "
+        + failure[:300].rstrip(".")
+        + ". Nothing was applied or published."
+    )
 
 
 def shell_environment(project, run_dir=None):

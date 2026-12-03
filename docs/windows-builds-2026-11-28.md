@@ -10,8 +10,9 @@ the checks below pass.
   every file against a pinned SHA-256 value and refuses anything else.
 - Builds run in Codex's elevated Windows sandbox. The first build asks for administrator
   approval. Computers where that cannot be approved cannot run builds.
-- On Windows the agent reads the project copy only. On a Mac it can also read most of the home
-  folder. Windows would need permissions rewritten on the person's own files to do that safely.
+- On Windows the agent can read the disk except denied credential folders, because Codex's
+  elevated sandbox requires it (see below). Denied folders are enforced through file
+  permissions for the sandbox's own Windows user.
 - The sandbox setup is kept in `%LOCALAPPDATA%\Aedrova\codex-runtime`. Everything else there is
   deleted after each run.
 - Git for Windows is required and is not bundled.
@@ -64,8 +65,18 @@ they were switched off on Windows.
   access"). So reading is narrowed by denying, not allowing: the credential folders Aedrova
   keeps private in the home folder, `.env` files, and `.claude`, `.codex` and `.agents` in the
   project. `.git` is read-only. Whether those denials hold is checked by the CI job below.
-- The same refusal applies to Windows builds, whose profile still allows reading the project
-  only. Builds on Windows are expected to fail with that message until their profile changes.
+- Windows builds had the same refusal: their profile allowed reading the project copy only.
+  Builds now use the same rule: the whole disk readable, the project copy and its scratch
+  folder writable, and credential folders denied. On Windows the denied home folders are the
+  shared list without the macOS ones, plus the credential, key and browser folders under
+  AppData. AppData itself stays readable because per-user Python and Node.js live there. The
+  Mac build profile is unchanged.
+- Checked on a GitHub Windows runner (run 233): a sandboxed app printed
+  `project-write-ok,secret-read-blocked,env-read-blocked,outside-write-blocked,net-blocked,localhost-ok`.
+  A denied home folder and the project's `.env` files could not be read, writes outside the
+  project failed, the network was off, and localhost worked.
+- A sandbox refusal that is not the one-time setup is shown in Codex's own words, for builds
+  and for running the app.
 - The app and everything it starts are held in a Windows job object. Stop runs
   `taskkill /T /F` on the tree, then closes the job, which ends whatever is left.
 - Processes come from the Windows process snapshot and ports from `netstat -ano`.

@@ -172,6 +172,12 @@ def windows_environment(base, *, scratch, codex_home):
     return env
 
 
+def windows_private_paths(home_paths):
+    from aedrova.agents.windows_sandbox import private_paths
+
+    return private_paths(home_paths)
+
+
 def windows_command(codex, project, args, scratch, readable=(), *, home=None, private_paths=()):
     """`codex sandbox` in the elevated Windows sandbox: writes in the project and scratch folder
     only, `.git` read-only, secrets out of reach, and no network.
@@ -185,7 +191,7 @@ def windows_command(codex, project, args, scratch, readable=(), *, home=None, pr
     for folder in readable:
         paths.setdefault(str(Path(folder).resolve()), "read")
     if home is not None:
-        for name in private_paths:
+        for name in windows_private_paths(private_paths):
             if not name.startswith("*"):  # file patterns are covered by the project rules below
                 paths[str(Path(home) / name)] = "deny"
     paths[str(root / ".git")] = "read"

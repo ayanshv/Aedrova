@@ -350,7 +350,10 @@ def test_a_real_app_runs_in_the_windows_sandbox_and_cannot_leave_it(project, tmp
     )
     app = process.AppProcess(project)
     try:
-        app.start(f"{Path(sys.executable).name} app.py", (private,))
+        from aedrova.agents.runtime import PRIVATE_HOME_PATHS
+
+        # The production list too: Codex must accept denials of folders that do not exist.
+        app.start(f"{Path(sys.executable).name} app.py", (private, *PRIVATE_HOME_PATHS))
         deadline = time.monotonic() + 120  # the first run sets the sandbox up
         while app.running and time.monotonic() < deadline:
             time.sleep(0.2)
@@ -387,6 +390,23 @@ def test_a_real_sandboxed_window_is_found_and_captured(project, tmp_path):
             time.sleep(0.5)
             windows = capture.windows_of(app.pids())
         print("pids", app.pids(), "windows", windows, "output", app.logs())
+        if not windows:  # show where the sandboxed app really is
+            table = process.windows_process_table()
+            names = {pid: (parent, name) for pid, parent, name in table}
+            for pid, parent, name in table:
+                if name.lower() in {"python.exe", "pythonw.exe", "codex.exe"} or "codex" in (
+                    name.lower()
+                ):
+                    chain, step = [], parent
+                    while step in names and len(chain) < 6:
+                        chain.append(f"{step}:{names[step][1]}")
+                        step = names[step][0]
+                    print("process", pid, name, "parents", " <- ".join(chain))
+            from aedrova.runner import win_capture
+
+            for window in win_capture.top_level_windows():
+                if window["title"]:
+                    print("window", window)
         assert windows, app.logs()
         time.sleep(1)
         shot = capture.capture(windows[0]["id"], tmp_path / "shot.png")

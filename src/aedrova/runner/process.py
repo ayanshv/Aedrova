@@ -19,6 +19,11 @@ NEW_GROUP = 0x00000200  # CREATE_NEW_PROCESS_GROUP
 
 def windows_processes():
     """(pid, parent pid) for every process, from the Windows process snapshot."""
+    return [(pid, parent) for pid, parent, _name in windows_process_table()]
+
+
+def windows_process_table():
+    """(pid, parent pid, program name) for every process, from the Windows process snapshot."""
     import ctypes
     from ctypes import wintypes
 
@@ -50,7 +55,7 @@ def windows_processes():
     try:
         more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
         while more:
-            pairs.append((int(entry.pid), int(entry.parent)))
+            pairs.append((int(entry.pid), int(entry.parent), entry.name))
             more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         kernel.CloseHandle(snapshot)
