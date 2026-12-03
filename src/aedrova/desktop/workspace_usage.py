@@ -272,7 +272,9 @@ class WorkspaceUsage(QWidget):
             hours, minutes = divmod(int((stamp - now) // 60), 60)
             return f"resets in {hours} h {minutes:02d} min" if hours else f"resets in {minutes} min"
         moment = datetime.fromtimestamp(stamp).astimezone()
-        return "resets " + moment.strftime("%a %b %-d, %-I:%M %p")
+        date = f"{moment.strftime('%a %b')} {moment.day}"
+        clock = f"{moment.hour % 12 or 12}:{moment.minute:02d} {moment.strftime('%p')}"
+        return f"resets {date}, {clock}"
 
     def show_balance(self, data):
         if not isinstance(data, dict):

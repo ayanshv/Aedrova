@@ -61,3 +61,24 @@ def test_a_really_used_up_window_still_says_so(meter):
 def test_an_older_service_without_settled_figures_behaves_as_before(meter):
     meter.show_balance(balance(five_hour_spent=600_000))
     assert meter.remaining.text() == "40% left"
+
+
+def test_weekly_reset_date_uses_formats_supported_by_windows(monkeypatch):
+    from datetime import UTC, datetime
+
+    from aedrova.desktop import workspace_usage
+
+    class WindowsDatetime(datetime):
+        def strftime(self, pattern):
+            if "%-" in pattern:
+                raise ValueError("Invalid format string")
+            return super().strftime(pattern)
+
+    monkeypatch.setattr(workspace_usage, "datetime", WindowsDatetime)
+    stamp = int(datetime(2030, 5, 9, 17, 5, tzinfo=UTC).timestamp())
+    local = datetime.fromtimestamp(stamp).astimezone()
+    result = workspace_usage.WorkspaceUsage.reset_words(stamp, short=False)
+    assert result == (
+        f"resets {local.strftime('%a %b')} {local.day}, "
+        f"{local.hour % 12 or 12}:{local.minute:02d} {local.strftime('%p')}"
+    )
