@@ -157,7 +157,6 @@ class MeetingClient(ManagedClient):
         try:
             result = self.request("/api/meetings/capabilities", timeout=5)
         except RuntimeError:
-
             return {"meeting_text": False, "audio_transcription": False}
         return result if isinstance(result, dict) else {"meeting_text": False}
 
@@ -215,8 +214,11 @@ class MeetingClient(ManagedClient):
         return self.request("/api/meetings/wrapup/" + str(UUID(meeting)))
 
     def confirm_transcript(self, meeting, segments):
-        return self.request("/api/meetings/transcript/confirm",
-                            {"meeting": meeting, "segments": segments}, timeout=40)
+        return self.request(
+            "/api/meetings/transcript/confirm",
+            {"meeting": meeting, "segments": segments},
+            timeout=40,
+        )
 
     def review(self, identifier, version, body, decision=False):
         return self.request(

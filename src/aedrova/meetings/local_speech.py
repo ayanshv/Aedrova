@@ -129,9 +129,26 @@ def render_transcript(rows):
 def draft_notes(rows):
     """Extract verbatim lines, not invented decisions, assignments or an AI summary."""
     cues = (
-        "we will", "we should", "we need", "need to", "make sure", "going to", "let's",
-        "agreed", "decided", "decision", "next step", "follow up", "deadline", "plan",
-        "want to", "want a", "action", "by monday", "by friday", "by tomorrow",
+        "we will",
+        "we should",
+        "we need",
+        "need to",
+        "make sure",
+        "going to",
+        "let's",
+        "agreed",
+        "decided",
+        "decision",
+        "next step",
+        "follow up",
+        "deadline",
+        "plan",
+        "want to",
+        "want a",
+        "action",
+        "by monday",
+        "by friday",
+        "by tomorrow",
     )
     ordered = sorted(rows, key=lambda row: row["offset"] + row["start"])
     chosen = [

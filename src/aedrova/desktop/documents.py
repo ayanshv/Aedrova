@@ -57,9 +57,7 @@ def plain_markdown(text):
     """The reply and its documents as one piece of Markdown, for copying."""
     words, documents = split_documents(text)
     return "\n\n".join(
-        part
-        for part in (words, *(f"# {title}\n\n{body}" for title, body in documents))
-        if part
+        part for part in (words, *(f"# {title}\n\n{body}" for title, body in documents)) if part
     )
 
 

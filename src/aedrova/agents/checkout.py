@@ -41,15 +41,15 @@ def git(root, *args):
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
     endings = line_endings(str(root)) if sys.platform == "win32" else None
     command = [
-            "git",
-            *(["-c", f"core.autocrlf={endings}"] if endings else []),
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-            "-C",
-            str(root),
-            *args,
+        "git",
+        *(["-c", f"core.autocrlf={endings}"] if endings else []),
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-C",
+        str(root),
+        *args,
     ]
     try:
         result = subprocess.run(

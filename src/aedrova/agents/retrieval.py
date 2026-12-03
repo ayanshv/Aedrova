@@ -53,10 +53,19 @@ class ContextIndex:
                 citation = slack["citation"]
                 if not re.fullmatch(r"slack:[A-Z][A-Z0-9]{1,39}:[0-9]{1,10}\.[0-9]{6}", citation):
                     raise PermissionError("Invalid Slack evidence citation.")
-                self._add(Source(citation, citation, "Slack · #" + slack["channel"],
-                                 slack["text"], None, slack["timestamp"],
-                                 "external_untrusted", "",
-                                 hashlib.sha256(slack["text"].encode()).hexdigest()))
+                self._add(
+                    Source(
+                        citation,
+                        citation,
+                        "Slack · #" + slack["channel"],
+                        slack["text"],
+                        None,
+                        slack["timestamp"],
+                        "external_untrusted",
+                        "",
+                        hashlib.sha256(slack["text"].encode()).hexdigest(),
+                    )
+                )
             local = record.get("project_file")
             if local is None:
                 continue

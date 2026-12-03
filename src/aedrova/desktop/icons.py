@@ -202,7 +202,6 @@ def icon(name, color):
         path.closeSubpath()
         p.drawPath(path)
     elif name == "permission_ask":
-
         path = QPainterPath()
         path.moveTo(6, 15)
         path.lineTo(3, 17)

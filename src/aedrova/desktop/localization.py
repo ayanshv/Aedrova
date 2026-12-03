@@ -591,8 +591,6 @@ def show_language_settings(window):
         def operation():
             clone = None
             try:
-
-
                 clone = service.fork_for_context()
                 if not clone.user or str(clone.user.id) != user_id:
                     return {"error": True}

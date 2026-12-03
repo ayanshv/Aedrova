@@ -18,7 +18,6 @@ class BudClient(ManagedClient):
 
     def request(self, path, body=None, *, timeout=90):
 
-
         cache = getattr(self, "_catalog_cache", {})
         cacheable = body is None and path in {"/api/dots/providers", "/api/buds/connectors"}
         if body is not None:

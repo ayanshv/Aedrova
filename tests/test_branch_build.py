@@ -409,3 +409,48 @@ def test_each_build_phase_says_what_it_is_about_to_do(qtbot, tmp_path, monkeypat
     assert [i for i, line in enumerate(said) if "plan it first" in line][0] < [
         i for i, line in enumerate(said) if "Building it now" in line
     ][0]
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_both_phases_get_the_project_map(qtbot, tmp_path, monkeypatch):
+    window, root = configured(qtbot, tmp_path, monkeypatch)
+    (root / "package.json").write_text('{"scripts": {"test": "vitest"}}')
+    sh(root, "add", ".")
+    sh(root, "commit", "-qm", "node")
+    prompts = []
+
+    def run(self, provider, project, prompt, *, plan):
+        prompts.append(prompt)
+        if plan:
+            return "Add hello.py. Sources: none needed"
+        (project / "hello.py").write_text("x = 1\n")
+        return "Built."
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    assert len(prompts) >= 2
+    assert all("Project map" in p and "test: npm test" in p for p in prompts)
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_the_build_reply_lists_the_checks_aedrova_saw(qtbot, tmp_path, monkeypatch):
+    window, _root = configured(qtbot, tmp_path, monkeypatch)
+
+    def run(self, provider, project, prompt, *, plan):
+        if plan:
+            return "Add hello.py. Sources: none needed"
+        (project / "hello.py").write_text("x = 1\n")
+        self.observe_command("pytest -q", "1 passed", 0)
+        self.observe_command("npm run build", "error", 2)
+        return "Built hello.py."
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Add hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    text = dialog.response.toPlainText()
+    assert "Built hello.py." in text
+    # The reply is rendered Markdown, so the code marks are gone from its plain text.
+    assert "Tests: pytest -q passed" in text
+    assert "Build: npm run build failed (exit 2)" in text

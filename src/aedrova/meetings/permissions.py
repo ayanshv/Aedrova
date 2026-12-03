@@ -5,10 +5,9 @@ import sys
 
 
 def screen_access(*, library=None):
-    if sys.platform != 'darwin':
+    if sys.platform != "darwin":
         return True
-    core = library or ctypes.CDLL(
-        '/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+    core = library or ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
     check = core.CGPreflightScreenCaptureAccess
     request = core.CGRequestScreenCaptureAccess
     for function in (check, request):

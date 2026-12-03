@@ -1223,7 +1223,6 @@ def fresh_token_source(service, user, first):
     return source
 
 
-
 def open_channel_call(window, *, mode=None, auto_join=False):
     existing = getattr(window, "meeting_call", None)
     if existing and existing.isVisible():

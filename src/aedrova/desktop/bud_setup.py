@@ -258,7 +258,6 @@ def build_setup(d, window):
         tile.setMinimumHeight(92)
         tile.setAccessibleName("Choose " + title + " appearance")
 
-
         tile.toggled.connect(lambda checked, v=value: choose_look(d, v) if checked else None)
         d.appearance_group.addButton(tile)
         grid.addWidget(tile, index // 3, index % 3)
@@ -348,7 +347,6 @@ def build_setup(d, window):
 
     build_personality(d, personality)
 
-
     tools = QWidget(panel)
     d.tools_layout = QVBoxLayout(tools)
     d.tools_layout.setContentsMargins(0, 12, 0, 0)
@@ -429,7 +427,6 @@ def build_setup(d, window):
     d.personality_voice.textChanged.connect(d.update_controls)
     for control in (d.color, d.shape, d.appearance):
         control.currentIndexChanged.connect(d.preview)
-
 
     d.after_refresh = None
     d.show_step(0)

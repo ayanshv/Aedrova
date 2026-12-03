@@ -280,9 +280,6 @@ def translate(text, target, *, interface=False):
 
         matches = list(PROTECTED.finditer(text))
         if matches:
-
-
-
             prefix = "ZXQ"
             while prefix in text:
                 prefix += "X"

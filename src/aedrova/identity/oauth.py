@@ -15,8 +15,6 @@ REDIRECT_ALLOWLIST = f"http://127.0.0.1:{PORT}/auth/**"
 
 
 class LoopbackServer(HTTPServer):
-
-
     allow_reuse_address = True
 
     def handle_error(self, request, client_address):
@@ -103,7 +101,8 @@ def provider_sign_in(
         server.timeout = 0.25
         redirect = f"http://127.0.0.1:{server.server_port}{path}"
         url = (
-            service.google_authorization_url(redirect) if provider == "google"
+            service.google_authorization_url(redirect)
+            if provider == "google"
             else service.apple_authorization_url(redirect)
         )
         if cancel.is_set():

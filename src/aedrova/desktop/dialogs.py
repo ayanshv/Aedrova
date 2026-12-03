@@ -140,9 +140,7 @@ class CreateDialog(AppDialog):
         else:
             self.topic.hide()
         layout.addWidget(
-            label(
-                "Demo workspace. It resets when you close the app.", "muted", wrap=True
-            )
+            label("Demo workspace. It resets when you close the app.", "muted", wrap=True)
         )
         self.error = label("", "error", wrap=True)
         self.error.hide()

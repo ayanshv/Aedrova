@@ -113,7 +113,6 @@ GLYPHS = {
 }
 
 
-
 CONNECTION_HOURS = 24
 
 
@@ -279,8 +278,6 @@ class ConnectorsDialog(AppDialog):
             wrap=True,
         )
         form.addWidget(self.access_note)
-
-
 
         self.legacy_setup = QWidget(self)
         self.legacy_setup.hide()
@@ -725,7 +722,6 @@ class ConnectorsDialog(AppDialog):
                 action_text = "Manage" if connected else "Connect" if login_ready else "View setup"
                 action = button(action_text)
 
-
                 action.setProperty(
                     "providerAvailable", provider.get("available", False) or connected
                 )
@@ -872,7 +868,6 @@ class ConnectorsDialog(AppDialog):
             owner = self.embedded_owner
             if not owner.current():
                 owner.provider.setCurrentIndex(owner.provider.findData(provider["id"]))
-
 
                 owner.resource.setText(
                     "selection/pending" if provider["id"] == "github" else "pending"

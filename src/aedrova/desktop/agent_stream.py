@@ -171,7 +171,6 @@ class ActivityRow(QFrame):
 
     def set_message(self, text):
 
-
         from aedrova.desktop.conversation import markdown_html
         from aedrova.desktop.documents import split_documents
         from aedrova.desktop.response_actions import response_parts, streaming_body
@@ -191,22 +190,30 @@ class ActivityRow(QFrame):
         if self.choice_card is not None:
             # Choices are buttons below the answer, so the text carries no links.
             self.message.setText(
-                markdown_html(
-                    body, base_font=self.message.font(), agent=True, documents=documents
-                )
+                markdown_html(body, base_font=self.message.font(), agent=True, documents=documents)
             )
             self.actions_label.setText(
                 markdown_html(
-                    "", base_font=self.message.font(), agent=True, options=(),
-                    rating=self.rating, file_summary=self.file_summary, copied=self.copied,
+                    "",
+                    base_font=self.message.font(),
+                    agent=True,
+                    options=(),
+                    rating=self.rating,
+                    file_summary=self.file_summary,
+                    copied=self.copied,
                     documents=documents,
                 )
             )
             return
         self.message.setText(
             markdown_html(
-                body, base_font=self.message.font(), agent=True, options=options,
-                rating=self.rating, file_summary=self.file_summary, copied=self.copied,
+                body,
+                base_font=self.message.font(),
+                agent=True,
+                options=options,
+                rating=self.rating,
+                file_summary=self.file_summary,
+                copied=self.copied,
                 documents=documents,
             )
         )
@@ -454,9 +461,6 @@ class AgentStream(QScrollArea):
             heights.append(row_height if row_height >= 0 else row_layout.sizeHint().height())
         height = max(1, sum(heights) + self.layout.spacing() * max(0, len(heights) - 1))
         if self.inline:
-
-
-
             self.widget().setFixedHeight(height)
             self.setFixedHeight(height)
         self.measured = (self.measured_state(width), height)  # as it is after laying out

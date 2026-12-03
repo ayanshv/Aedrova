@@ -256,6 +256,21 @@ class BuildJob(QRunnable):
             result, before = again, after
         return result
 
+    def project_map_text(self):
+        """A short map of the project so the agent starts oriented. Never fatal."""
+        from aedrova.agents import project_map
+
+        folder = self.project if self.project is not None else self.repository
+        try:
+            cache = (
+                self.ledger.directory / "project-maps"
+                if self.ledger
+                else Path(tempfile.gettempdir()) / "aedrova-project-maps"
+            )
+            return project_map.summary(project_map.cached(Path(folder), cache))
+        except (OSError, ValueError):
+            return ""
+
     def keep_session(self, branch_run):
         """Keep the agent's conversation on disk so this run can resume if it is stopped."""
         if sys.platform == "win32" or not (self.ledger and self.run_id):
@@ -385,6 +400,7 @@ class BuildJob(QRunnable):
                 self.task, context_file, plan=self.plan, approved_plan=self.approved
             )
             prompt += toolchain.this_computer()  # build with what can run here
+            prompt += "\n" + self.project_map_text()
             from aedrova.agents.checkout import original_folder
 
             folder = original_folder(self.project) if not direct else None
@@ -521,6 +537,13 @@ class BuildJob(QRunnable):
                 moved = hoist_misplaced_project(self.project)
                 if moved:
                     self.signals.progress.emit(f"Moved the files from {moved} to the project root")
+            if not self.plan and not question:
+                from aedrova.agents import checks
+
+                observed = checks.report(
+                    self.runner.command_results, changed=bool(changes(self.project))
+                )
+                result = result.rstrip() + ("\n\n" + observed if observed else "")
             outcome = {
                 "ok": True,
                 "text": question["title"] if question else result,

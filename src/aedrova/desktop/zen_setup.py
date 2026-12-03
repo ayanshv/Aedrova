@@ -201,8 +201,10 @@ class SetupPages(QFrame):
             f'&nbsp;&nbsp;·&nbsp;&nbsp;<a style="color:{LINK_BLUE}" '
             'href="https://aedrova.com/privacy">Privacy policy</a>'
         )
-        legal.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse
-                                      | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        legal.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
+        )
         legal.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         legal.setOpenExternalLinks(True)
 

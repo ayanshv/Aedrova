@@ -96,7 +96,6 @@ class GlassFrame(QFrame):
         painter.setClipping(False)
         painter.setPen(QPen(QColor(self.theme.border), 1))
         if self.layer in ("main", "sidebar"):
-
             painter.drawLine(0, 0, 0, self.height())
         else:
             painter.drawRoundedRect(rect, self.radius, self.radius)

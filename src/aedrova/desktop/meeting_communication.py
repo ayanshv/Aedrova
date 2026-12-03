@@ -116,8 +116,11 @@ class MeetingChat(MeetingTextSurface):
         self.refresh()
 
     def allowed(self):
-        return (not self.closed and self.valid()
-                and str(getattr(self.service.user, "id", "")) == self.user)
+        return (
+            not self.closed
+            and self.valid()
+            and str(getattr(self.service.user, "id", "")) == self.user
+        )
 
     def update_send(self):
         self.send.setEnabled(

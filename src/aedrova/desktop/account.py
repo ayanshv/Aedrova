@@ -100,7 +100,6 @@ class AccountJob(QRunnable):
         finally:
             self.operation = None
 
-
         if isValid(self.signals):
             try:
                 self.signals.finished.emit(result, success)
@@ -297,9 +296,7 @@ class AccountDialog(AppDialog):
             if connection is None:
                 raise ValueError("Unconfigured build")
         except (ValueError, KeyError, OSError):
-            self.status.setText(
-                "Sign-in isn’t available in this build."
-            )
+            self.status.setText("Sign-in isn’t available in this build.")
             return
         self.oauth_cancel = Event()
         self.cancel_login.show()
@@ -480,9 +477,11 @@ class AccountDialog(AppDialog):
         self.slack_import_button.setIcon(slack_icon(18))
         self.slack_manage_button = button("Manage Slack imports", role="outline")
         self.slack_history_button = button("View imported history", role="outline")
-        for control, mode in ((self.slack_import_button, "import"),
-                              (self.slack_manage_button, "manage"),
-                              (self.slack_history_button, "history")):
+        for control, mode in (
+            (self.slack_import_button, "import"),
+            (self.slack_manage_button, "manage"),
+            (self.slack_history_button, "history"),
+        ):
             control.clicked.connect(lambda _checked=False, mode=mode: self.open_slack(mode))
             history.addWidget(control)
         history.addStretch(1)
@@ -764,7 +763,8 @@ class AccountDialog(AppDialog):
             return column
 
         first = step(
-            "Name your workspace", "Give your team a place to work together.",
+            "Name your workspace",
+            "Give your team a place to work together.",
             stack=self.onboarding_steps,
         )
         self.onboarding_workspace = self.field("e.g. Northstar Labs")
@@ -796,7 +796,8 @@ class AccountDialog(AppDialog):
 
         self.ai_review_step = self.onboarding_steps.count()
         review = step(
-            "Set up your agent", "Choose how Aedrova can work in this workspace.",
+            "Set up your agent",
+            "Choose how Aedrova can work in this workspace.",
             stack=self.onboarding_steps,
         )
         review.addWidget(label("Agent nickname"))
@@ -820,7 +821,8 @@ class AccountDialog(AppDialog):
         review.addWidget(self.onboarding_permission)
         self.onboarding_manual_notice = label(
             "Automatic execution is off. Start builds manually when you’re ready.",
-            "error", wrap=True,
+            "error",
+            wrap=True,
         )
         review.addWidget(self.onboarding_manual_notice)
         review.addWidget(
@@ -849,7 +851,8 @@ class AccountDialog(AppDialog):
         self.update_ai_review()
 
         ready = step(
-            "Your workspace is ready", "Bring your team and their context with you.",
+            "Your workspace is ready",
+            "Bring your team and their context with you.",
             stack=self.onboarding_steps,
         )
         self.ready_summary = label("", "title", wrap=True)
@@ -907,8 +910,6 @@ class AccountDialog(AppDialog):
         invitations.addWidget(self.invite_dashboard)
         invitations.addWidget(label("You can invite more people anytime.", "muted"))
         invitations.addStretch(1)
-
-
 
         self.pages.addWidget(self.onboarding_steps)
 
@@ -1192,7 +1193,9 @@ class AccountDialog(AppDialog):
         show_join_code = self.pending_team_invite_workspace == workspace and bool(workspace)
         flow = getattr(window, "setup_dialog", None)
         if (
-            show_join_code and flow is not None and not flow.closed
+            show_join_code
+            and flow is not None
+            and not flow.closed
             and getattr(getattr(flow, "setup", None), "workspace_dialog", None) is self
         ):
             flow.created_workspace = workspace
@@ -1415,11 +1418,7 @@ class AccountDialog(AppDialog):
             message = "Loading your workspaces took too long. Reload to try again."
         else:
             message = "Couldn’t load your workspaces. Reload to try again."
-        if (
-            not signed_in
-            or reason == "session"
-            or (not write and not self.last_error_retryable)
-        ):
+        if not signed_in or reason == "session" or (not write and not self.last_error_retryable):
             self.clear_connected()
         self.status.setText(message)
         if signed_in and self.job_kind in ("workspace_read", "workspace_write"):
@@ -1495,8 +1494,10 @@ class AccountDialog(AppDialog):
             profile = snapshot.get("user_profile") or {}
             flow = getattr(window, "setup_dialog", None)
             if (
-                self.isVisible() and getattr(window, "enable_guided_onboarding", False)
-                and (flow is None or flow.closed) and not profile.get("setup_required")
+                self.isVisible()
+                and getattr(window, "enable_guided_onboarding", False)
+                and (flow is None or flow.closed)
+                and not profile.get("setup_required")
                 and not profile.get("profile_completed")
             ):
                 from aedrova.desktop.zen_setup import ACCOUNT
@@ -1583,7 +1584,8 @@ class AccountDialog(AppDialog):
             if c["workspace_id"] == workspace and not c.get("private")
         ]
         private = sum(
-            1 for c in snapshot.get("channels", [])
+            1
+            for c in snapshot.get("channels", [])
             if c["workspace_id"] == workspace and c.get("private")
         )
         text = "   ".join(names[:8]) or "No channels yet."
@@ -1602,7 +1604,8 @@ class AccountDialog(AppDialog):
             members,
             key=lambda m: (
                 ("owner", "admin", "member").index(m["role"])
-                if m["role"] in ("owner", "admin", "member") else 3,
+                if m["role"] in ("owner", "admin", "member")
+                else 3,
                 directory.get(str(m["user_id"]), "").casefold(),
             ),
         )[:6]:
@@ -1786,13 +1789,10 @@ class AccountDialog(AppDialog):
                         },
                     )
                 except Exception:
-
-
                     configuration["ai_setup_pending"] = True
             try:
                 snapshot = self.service.snapshot()
             except Exception:
-
                 snapshot = None
             return value, snapshot
 
@@ -1940,7 +1940,8 @@ class AccountDialog(AppDialog):
     def sign_out(self):
         connected = getattr(self.parent(), "connected", None)
         saving_replies = (
-            connected and connected.active
+            connected
+            and connected.active
             and any(action[0][0] == "agent-reply" for action in connected.queue)
         )
         if self.busy or saving_replies:

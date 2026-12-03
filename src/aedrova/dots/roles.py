@@ -85,6 +85,7 @@ def purpose_from(text):
         return purpose
     return "" if prefix.lower() in ROLES else str(text or "")
 
+
 def shown_role(text):
     """A saved role as people and the model should read it: the current label, then the purpose."""
     if not str(text or "").strip():

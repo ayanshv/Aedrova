@@ -38,8 +38,6 @@ class _PopupStyle(QProxyStyle):
                 QStyle.PrimitiveElement.PE_FrameWindow,
             )
         ):
-
-
             return
         super().drawPrimitive(element, option, painter, widget)
 
@@ -216,10 +214,14 @@ class CodingProviderChoice(QFrame):
         row.setContentsMargins(0, 8, 0, 8)
         row.setSpacing(10)
         mark = QLabel(self)
-        mark.setPixmap(QPixmap.fromImage(brand_image()).scaled(
-            28, 28, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
+        mark.setPixmap(
+            QPixmap.fromImage(brand_image()).scaled(
+                28,
+                28,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
         row.addWidget(mark)
         row.addWidget(QLabel("Aedrova", self))
         row.addStretch(1)

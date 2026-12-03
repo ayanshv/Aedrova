@@ -107,8 +107,6 @@ def palette(theme: Theme):
     ):
         result.setColor(role, QColor(color))
     if theme.name == "dark":
-
-
         for role, color in (
             (QPalette.ColorRole.Midlight, theme.hover),
             (QPalette.ColorRole.Mid, theme.border),

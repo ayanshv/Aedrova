@@ -491,8 +491,10 @@ class ProfileDialog(AppDialog):
                     else "Could not save your profile. Try again."
                 }
 
-        action = "Open workspace" if self.compact else (
-            "Continue" if self.onboarding else "Save profile"
+        action = (
+            "Open workspace"
+            if self.compact
+            else ("Continue" if self.onboarding else "Save profile")
         )
 
         def restore_controls():

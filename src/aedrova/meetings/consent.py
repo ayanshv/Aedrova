@@ -17,22 +17,35 @@ class CapturePermit:
 
 def capture_permit(snapshot, live_participants):
     """No recording grant is inferred; only audio transcription and optional AI reuse."""
-    participants = snapshot.get('participants', [])
-    if (not isinstance(participants, list) or not isinstance(snapshot.get('id'), str)
-            or not snapshot['id'] or any(not isinstance(p, dict)
-            or not isinstance(p.get('user_id'), str) or not p['user_id']
-            for p in participants)):
+    participants = snapshot.get("participants", [])
+    if (
+        not isinstance(participants, list)
+        or not isinstance(snapshot.get("id"), str)
+        or not snapshot["id"]
+        or any(
+            not isinstance(p, dict) or not isinstance(p.get("user_id"), str) or not p["user_id"]
+            for p in participants
+        )
+    ):
         return None
-    identifiers = [p['user_id'] for p in participants]
-    if (snapshot.get('ended') or not participants or len(set(identifiers)) != len(identifiers)
-            or set(identifiers) != set(live_participants)
-            or any(p.get('transcription') is not True for p in participants)):
+    identifiers = [p["user_id"] for p in participants]
+    if (
+        snapshot.get("ended")
+        or not participants
+        or len(set(identifiers)) != len(identifiers)
+        or set(identifiers) != set(live_participants)
+        or any(p.get("transcription") is not True for p in participants)
+    ):
         return None
-    revision = snapshot.get('revision')
+    revision = snapshot.get("revision")
     if type(revision) is not int or revision < 1:
         return None
-    return CapturePermit(snapshot['id'], revision, frozenset(identifiers),
-                         all(p.get('ai_context') is True for p in participants))
+    return CapturePermit(
+        snapshot["id"],
+        revision,
+        frozenset(identifiers),
+        all(p.get("ai_context") is True for p in participants),
+    )
 
 
 def same_capture(before, after):

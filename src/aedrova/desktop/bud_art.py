@@ -52,7 +52,6 @@ def tinted_body(tile, look, target, base):
     base_light = base.lightnessF()
     target_hue = max(0.0, target.hslHueF())
 
-
     pivot = max(0.18, min(0.86, base_light + (target.lightnessF() - base_light) * 0.75))
     saturation_rate = -math.log1p(-target.hslSaturationF() * 0.92) / max(0.1, base.hslSaturationF())
     for y in range(tile.height()):
@@ -65,13 +64,10 @@ def tinted_body(tile, look, target, base):
             strength = 1 - smoothstep(0.055, 0.12, abs(distance))
             strength *= smoothstep(0.035, 0.14, saturation) * smoothstep(0.12, 0.32, light)
 
-
             px, py = x * 512 / tile.width(), y * 512 / tile.height()
             if look == "builder":
                 strength *= smoothstep(-2, 8, py - (270 - 0.14 * px))
             elif look == "designer" and px > 390 and py < 225:
-
-
                 strength *= 1 - smoothstep(0.02, 0.045, abs(distance))
             elif look == "research":
                 radius = math.hypot(px - 365, py - 174)
@@ -135,7 +131,6 @@ def paint_bud(p, rect, config, *, phase=0, blink=False, look=0, rotation=0):
     p.drawPixmap(QRectF(-side / 2, -side / 2, side, side), pixmap, QRectF(pixmap.rect()))
     p.restore()
     return True
-
 
 
 EYES = {

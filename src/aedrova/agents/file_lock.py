@@ -25,7 +25,6 @@ def open_private_file(path, *, truncate=False):
 
 def _open_windows(path):
 
-
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -83,7 +82,6 @@ def _lock_windows(stream):
 
     stream.seek(0)
     try:
-
         msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError as error:
         if error.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:

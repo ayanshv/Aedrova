@@ -174,7 +174,6 @@ class TranscriptReview(AppDialog):
             self.refresh.setEnabled(True)
             self.meetings.setEnabled(True)
             if "error" in result:
-
                 self.drafts.clear()
                 self.selected_id = None
                 self.rows.clear()

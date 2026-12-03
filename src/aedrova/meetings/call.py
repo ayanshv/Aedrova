@@ -111,12 +111,10 @@ class CallWorker(QObject):
             self.tasks.add(heartbeat)
             while not self.stop_requested.is_set():
                 if heartbeat.done():
-
                     heartbeat.result()
                 self._send_frames()
                 await asyncio.sleep(0.03)
         except asyncio.CancelledError:
-
             pass
         except Exception as error:
             if isinstance(error, MeetingRequestError):
@@ -264,7 +262,6 @@ class CallWorker(QObject):
                 )
                 if chunk is None:
                     continue
-
 
                 if same_capture(chunk.permit, self.speech_permit()):
                     self.emit_speech_state("Processing your speech · capture paused")

@@ -223,8 +223,6 @@ class ProductMemory(AppDialog):
             try:
                 return action()
             except Exception as error:
-
-
                 return {
                     "error": "Memory request failed",
                     "conflict": getattr(error, "code", None) == "PT409",

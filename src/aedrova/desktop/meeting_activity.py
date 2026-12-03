@@ -126,7 +126,6 @@ class MeetingAction(QFrame):
         self.count = label(f"{len(participants)} in meeting", "muted")
         self.count.setAccessibleName(f"{len(participants)} meeting participants")
 
-
         layout.addWidget(self.count)
         self.count.setVisible(bool(meeting))
         layout.addStretch()

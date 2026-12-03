@@ -148,6 +148,7 @@ class WorkspaceSearch(QLineEdit):
                 self.notice.setText("Showing available results. Type to retry online search.")
 
         QTimer.singleShot(10000, self, timed_out)
+
         def search():
             data = service.chat_inventory(workspace, query, "search", None)
             if hasattr(service, "slack_history"):
@@ -199,14 +200,23 @@ class WorkspaceSearch(QLineEdit):
                 {"message": message},
             )
         for row in data.get("slack_history", []):
-            self.add(f"Slack · #{row['channel_name']} · {row['author']}\n{row['body'][:150]}",
-                     {"slack": row["id"]})
+            self.add(
+                f"Slack · #{row['channel_name']} · {row['author']}\n{row['body'][:150]}",
+                {"slack": row["id"]},
+            )
         if self.results.count():
-            row = next(
-                (i for i in range(self.results.count())
-                 if self.result_key(self.results.item(i)) == selection),
-                0,
-            ) if selection else 0
+            row = (
+                next(
+                    (
+                        i
+                        for i in range(self.results.count())
+                        if self.result_key(self.results.item(i)) == selection
+                    ),
+                    0,
+                )
+                if selection
+                else 0
+            )
             self.results.setCurrentRow(row)
         self.position_menu()
         self.notice.setText(
@@ -238,8 +248,14 @@ class WorkspaceSearch(QLineEdit):
             from aedrova.desktop.slack_history import open_slack_history
 
             workspace, _connected, service, _user = self.current_scope()
-            open_slack_history(self.host, service, workspace, mode="history",
-                               query=data["slack"], selected=data["slack"])
+            open_slack_history(
+                self.host,
+                service,
+                workspace,
+                mode="history",
+                query=data["slack"],
+                selected=data["slack"],
+            )
         else:
             self.host.collaboration.open_message(data["message"])
 

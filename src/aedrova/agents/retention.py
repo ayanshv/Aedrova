@@ -157,14 +157,12 @@ def maintain(directory, *, now=None, dry_run=False, max_snapshots=3, protected=(
                     continue
                 result["snapshots"].append(str(parent))
                 if not dry_run:
-
                     trash = root / (".expired-" + str(uuid4()))
                     parent.rename(trash)
                     shutil.rmtree(trash)
             finally:
                 lease.close()
         except (OSError, ValueError, KeyError, TypeError):
-
             continue
     if candidates and not dry_run:
         try:

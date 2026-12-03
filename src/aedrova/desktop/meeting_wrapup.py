@@ -34,8 +34,9 @@ class MeetingWrapup(AppDialog):
         brand.addWidget(label("Meeting complete", "muted"), 1)
         layout.addLayout(brand)
         layout.addWidget(label("Share with Aedrova?", "heading", wrap=True))
-        layout.addWidget(label("Review your transcript, make any corrections, then confirm.",
-                               "muted", wrap=True))
+        layout.addWidget(
+            label("Review your transcript, make any corrections, then confirm.", "muted", wrap=True)
+        )
         layout.addWidget(label(title, "title", wrap=True))
         self.status = label("", "muted", wrap=True)
         layout.addWidget(self.status)
@@ -54,9 +55,14 @@ class MeetingWrapup(AppDialog):
         content.addWidget(self.sources, 1)
         content.addWidget(self.edit, 3)
         layout.addLayout(content, 1)
-        layout.addWidget(label("Only text participants allowed Aedrova to use becomes context. "
-                               "Your edits preserve the original text and speaker attribution.",
-                               "muted", wrap=True))
+        layout.addWidget(
+            label(
+                "Only text participants allowed Aedrova to use becomes context. "
+                "Your edits preserve the original text and speaker attribution.",
+                "muted",
+                wrap=True,
+            )
+        )
         actions = QHBoxLayout()
         self.later = button("Review later", role="outline")
         self.retry = button("Reload transcript", role="outline")
@@ -111,12 +117,15 @@ class MeetingWrapup(AppDialog):
                 self.sources.clear()
                 self.edit.clear()
                 self.selected_index = -1
-                self.status.setText("Your transcript could not be confirmed. Access or text may "
-                                    "have changed. Reload it to review the current version.")
+                self.status.setText(
+                    "Your transcript could not be confirmed. Access or text may "
+                    "have changed. Reload it to review the current version."
+                )
                 self.retry.show()
             else:
                 callback(result["value"])
             self.changed()
+
         job.signals.result.connect(received)
         QThreadPool.globalInstance().start(job)
 
@@ -139,6 +148,7 @@ class MeetingWrapup(AppDialog):
             if len(rows) > 10000 or len({r["id"] for r in rows}) != len(rows):
                 raise ValueError("Invalid transcript")
             return rows
+
         self.run(fetch, self.loaded)
 
     def loaded(self, rows):
@@ -150,8 +160,11 @@ class MeetingWrapup(AppDialog):
             seconds = row["offset_ms"] // 1000
             speaker = self.names.get(row["speaker_id"], "Participant")
             preview = self.drafts[row["id"]]
-            self.sources.addItem(f"{seconds // 60:02}:{seconds % 60:02} · {speaker}\n"
-                                 + preview[:55] + ("…" if len(preview) > 55 else ""))
+            self.sources.addItem(
+                f"{seconds // 60:02}:{seconds % 60:02} · {speaker}\n"
+                + preview[:55]
+                + ("…" if len(preview) > 55 else "")
+            )
         eligible = sum(r.get("ai_allowed") is True for r in rows)
         self.status.setText(f"{len(rows)} parts to review · {eligible} permitted for Aedrova")
         if rows:
@@ -163,29 +176,37 @@ class MeetingWrapup(AppDialog):
     def select(self, index):
         self.selected_index = index
         self.edit.blockSignals(True)
-        self.edit.setPlainText(self.drafts[self.rows[index]["id"]]
-                              if 0 <= index < len(self.rows) else "")
+        self.edit.setPlainText(
+            self.drafts[self.rows[index]["id"]] if 0 <= index < len(self.rows) else ""
+        )
         self.edit.blockSignals(False)
         self.edit.setEnabled(not self.busy and 0 <= index < len(self.rows))
         self.changed()
 
     def payload(self):
-        return [{"identifier": r["id"], "version": r.get("review_version", 0),
-                 "body": self.drafts[r["id"]].strip()} for r in self.rows]
+        return [
+            {
+                "identifier": r["id"],
+                "version": r.get("review_version", 0),
+                "body": self.drafts[r["id"]].strip(),
+            }
+            for r in self.rows
+        ]
 
     def changed(self):
         if self.closed:
             return
         if 0 <= self.selected_index < len(self.rows) and not self.busy:
             self.drafts[self.rows[self.selected_index]["id"]] = self.edit.toPlainText()
-        valid = bool(self.rows) and all(1 <= len(v.strip()) <= 2000
-                                       for v in self.drafts.values())
+        valid = bool(self.rows) and all(1 <= len(v.strip()) <= 2000 for v in self.drafts.values())
         if valid:
             valid = len(json.dumps(self.payload(), ensure_ascii=False).encode()) < 1400000
         self.confirm.setEnabled(valid and not self.busy)
         if self.rows and not valid and not self.busy:
-            self.status.setText("Keep each part between 1 and 2,000 characters. "
-                                "Very large transcripts must be reviewed in meeting history.")
+            self.status.setText(
+                "Keep each part between 1 and 2,000 characters. "
+                "Very large transcripts must be reviewed in meeting history."
+            )
 
     def submit(self):
         if self.busy or not self.confirm.isEnabled():
@@ -198,6 +219,7 @@ class MeetingWrapup(AppDialog):
             else:
                 self.status.setText("Confirmation was not completed. Reload the transcript.")
                 self.retry.show()
+
         self.run(lambda: self.client.confirm_transcript(self.meeting, payload), saved)
 
 
@@ -209,8 +231,14 @@ def offer_wrapup(window, worker, status):
     account = getattr(window, "account_dialog", None)
     service = getattr(account, "service", None)
     user = getattr(service, "user", None)
-    if (not isinstance(status, dict) or status.get("meeting") != worker.meeting or user is None
-            or str(user.id) != worker.user or current is None or current.worker is not worker):
+    if (
+        not isinstance(status, dict)
+        or status.get("meeting") != worker.meeting
+        or user is None
+        or str(user.id) != worker.user
+        or current is None
+        or current.worker is not worker
+    ):
         return
     if getattr(current, "wrapup_offered", False):
         return
@@ -222,8 +250,13 @@ def offer_wrapup(window, worker, status):
         return
     current.wrapup_offered = True
     current.accept()
-    dialog = MeetingWrapup(window, worker.client, worker.meeting,
-                          title=status.get("title") or "Meeting transcript", names=current.names)
+    dialog = MeetingWrapup(
+        window,
+        worker.client,
+        worker.meeting,
+        title=status.get("title") or "Meeting transcript",
+        names=current.names,
+    )
     window.meeting_wrapup = dialog
     dialog.open()
 
@@ -246,10 +279,14 @@ def wait_for_group_leave(window, worker, current):
             return False
         service = getattr(getattr(window, "account_dialog", None), "service", None)
         user = getattr(service, "user", None)
-        return (time.monotonic() < deadline and user is not None and str(user.id) == worker.user
-                and getattr(window, "workspace_id", None) == worker.workspace
-                and getattr(window, "meeting_call", None) is current
-                and not getattr(current, "wrapup_offered", False))
+        return (
+            time.monotonic() < deadline
+            and user is not None
+            and str(user.id) == worker.user
+            and getattr(window, "workspace_id", None) == worker.workspace
+            and getattr(window, "meeting_call", None) is current
+            and not getattr(current, "wrapup_offered", False)
+        )
 
     def stop():
         if isValid(timer):
@@ -275,7 +312,9 @@ def wait_for_group_leave(window, worker, current):
             if value.get("ready") is True:
                 stop()
                 offer_wrapup(window, worker, value)
+
         job.signals.result.connect(received)
         QThreadPool.globalInstance().start(job)
+
     timer.timeout.connect(tick)
     timer.start()

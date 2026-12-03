@@ -35,7 +35,7 @@ class MicrophoneBuffer:
             return None
         if not isinstance(data, bytes) or len(data) % 2 or len(data) > 32000:
             self.reset()
-            raise ValueError('Invalid 16 kHz mono microphone frame')
+            raise ValueError("Invalid 16 kHz mono microphone frame")
         if not self.pcm:
             self.offset = offset_ms
         self.pcm.extend(data)
@@ -45,7 +45,7 @@ class MicrophoneBuffer:
 
         self.pcm.clear()
         result = io.BytesIO()
-        with wave.open(result, 'wb') as wav:
+        with wave.open(result, "wb") as wav:
             wav.setnchannels(1)
             wav.setsampwidth(2)
             wav.setframerate(16000)

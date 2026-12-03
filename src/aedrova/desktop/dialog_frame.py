@@ -56,4 +56,3 @@ def show_through(scroll, content):
     scroll.viewport().setAutoFillBackground(False)
     content.setAutoFillBackground(False)
     scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
-

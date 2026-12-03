@@ -86,7 +86,6 @@ def message_tree(rows, user_id, *, directory=None, attachments=None):
         for r in rows
     }
 
-
     ordered = sorted(
         rows,
         key=lambda r: (
@@ -420,7 +419,6 @@ class ConnectedDashboard(QObject):
             )
             self.queue.insert(position, action)
         elif not passive:
-
             position = next(
                 (i for i, row in enumerate(self.queue) if passive_action(row[0])), len(self.queue)
             )
@@ -428,7 +426,6 @@ class ConnectedDashboard(QObject):
         else:
             self.queue.append(action)
         if priority:
-
             QTimer.singleShot(0, self.refresh)
         else:
             self.refresh()
@@ -549,7 +546,6 @@ class ConnectedDashboard(QObject):
                 with batch(self.sync_interrupt.is_set) if batch else nullcontext():
                     return collect()
             except ReadInterrupted:
-
                 return None
 
         def loaded(result):
@@ -829,14 +825,16 @@ class ConnectedDashboard(QObject):
         parents = (None, self.window.thread_id) if self.window.thread_id else (None,)
         for parent in parents:
             for item in self.saved_agent_replies.get((workspace, channel, parent), ()):
-                replies.append({
-                    **item,
-                    "id": "agent-" + item["id"],
-                    "sender_id": "agent:" + item["agent_name"],
-                    "_bud_avatar": item.get("bud_avatar"),
-                    "_reply_to": item.get("prompt_id"),
-                    "sequence": 0,
-                })
+                replies.append(
+                    {
+                        **item,
+                        "id": "agent-" + item["id"],
+                        "sender_id": "agent:" + item["agent_name"],
+                        "_bud_avatar": item.get("bud_avatar"),
+                        "_reply_to": item.get("prompt_id"),
+                        "sequence": 0,
+                    }
+                )
         ids = {r["id"] for r in rows}
         live = getattr(self.window, "completed_agent_response", None)
         if live and live[:2] == (workspace, channel):
@@ -899,8 +897,14 @@ class ConnectedDashboard(QObject):
         service = self.account.service
         if hasattr(service, "save_agent_reply"):
             parameters = dict(
-                p_id=identifier, p_workspace=workspace, p_channel=channel, p_parent=parent,
-                p_prompt=prompt_id, p_agent=author[:80], p_body=text, p_avatar=avatar,
+                p_id=identifier,
+                p_workspace=workspace,
+                p_channel=channel,
+                p_parent=parent,
+                p_prompt=prompt_id,
+                p_agent=author[:80],
+                p_body=text,
+                p_avatar=avatar,
                 p_sources=sorted(set(source_channels or ()) - {channel}),
             )
 
@@ -927,7 +931,9 @@ class ConnectedDashboard(QObject):
                 history_saved(False)
 
         if (
-            share and parent is None and source_channels is not None
+            share
+            and parent is None
+            and source_channels is not None
             and hasattr(service, "save_shared_agent_work")
         ):
             row = next(
@@ -1003,7 +1009,6 @@ class ConnectedDashboard(QObject):
                 w._save_drafts()
             self.render_local_messages()
 
-
             w.notify("Message sent.")
 
         accepted = self.enqueue(("send", message_id), operation, sent, priority=True)
@@ -1061,9 +1066,13 @@ class ConnectedDashboard(QObject):
 
         def operation():
             try:
-                service.rpc("chat_action", {
-                    "p_action": "pinned", "p_data": {"message": message_id, "present": present},
-                })
+                service.rpc(
+                    "chat_action",
+                    {
+                        "p_action": "pinned",
+                        "p_data": {"message": message_id, "present": present},
+                    },
+                )
                 return True
             except Exception:
                 return False
@@ -1274,9 +1283,6 @@ class ConnectedDashboard(QObject):
             if not self.enqueue(("dm", workspace, recipient), create, opened):
                 finish()
 
-
-
-
         choose(self.account.snapshot)
 
     def upload(self, path=None, *, parent=None, voice_data=None, completed=None, cancelled=None):
@@ -1334,7 +1340,6 @@ class ConnectedDashboard(QObject):
         identifier = self.pending.setdefault(key, str(uuid4()))
         progress = UploadProgress(composer, Path(path).name)
         progress.hide()
-
 
         local_id = "upload-" + identifier
         self.outbox[local_id] = {
@@ -1441,8 +1446,6 @@ class ConnectedDashboard(QObject):
             if channel not in allowed:
                 self.outbox.pop(local_id, None)
             elif result.get("shared"):
-
-
                 self.outbox.pop(local_id, None)
                 if local:
                     local["id"] = result["message_id"]

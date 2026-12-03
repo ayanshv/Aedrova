@@ -58,7 +58,6 @@ class Skeleton(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-
         colors = self.window().palette()
         parent = self.parentWidget()
         while parent is not None:

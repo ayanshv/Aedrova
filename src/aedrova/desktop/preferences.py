@@ -386,9 +386,7 @@ class SettingsDialog(AppDialog):
         layout.addStretch(1)
         from aedrova import __version__
 
-        layout = section(
-            "about", "About Aedrova", "Your team, plus Agents", "spaces", "Support"
-        )
+        layout = section("about", "About Aedrova", "Your team, plus Agents", "spaces", "Support")
         layout.addWidget(label("Version " + __version__, "muted"))
         website = button("Visit aedrova.com", role="outline")
         website.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://aedrova.com")))
@@ -469,9 +467,7 @@ class SettingsDialog(AppDialog):
         manage.clicked.connect(self.workspace_settings)
         layout.addWidget(manage)
         if not self.is_admin:
-            layout.addWidget(
-                label("Only owners and admins can invite people.", "muted", wrap=True)
-            )
+            layout.addWidget(label("Only owners and admins can invite people.", "muted", wrap=True))
         layout.addStretch(1)
 
         layout = section(

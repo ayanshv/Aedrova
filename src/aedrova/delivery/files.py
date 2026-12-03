@@ -46,9 +46,9 @@ class Change:
         except UnicodeDecodeError:
             return None, None
         added = removed = 0
-        for operation, old_start, old_end, new_start, new_end in (
-            difflib.SequenceMatcher(None, old, new).get_opcodes()
-        ):
+        for operation, old_start, old_end, new_start, new_end in difflib.SequenceMatcher(
+            None, old, new
+        ).get_opcodes():
             if operation != "equal":
                 added += new_end - new_start
                 removed += old_end - old_start

@@ -542,7 +542,6 @@ class ReviewDialog(AppDialog):
 
     def closeEvent(self, event):  # noqa: N802
 
-
         self.revoke()
         event.accept()
 

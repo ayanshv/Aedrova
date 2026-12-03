@@ -329,8 +329,16 @@ def space_agent_response(document):
 
 
 def markdown_html(
-    text, *, base_font=None, agent=False, options=None, rating="", file_summary=None,
-    show_choices=True, copied=False, documents=(),
+    text,
+    *,
+    base_font=None,
+    agent=False,
+    options=None,
+    rating="",
+    file_summary=None,
+    show_choices=True,
+    copied=False,
+    documents=(),
 ):
     document = markdown_document(text, base_font=base_font)
     action_images = set()
@@ -338,7 +346,9 @@ def markdown_html(
         palette = QApplication.palette()
         dark = palette.color(QPalette.ColorRole.Window).lightness() < 128
         action_images = append_response_actions(
-            document, options, rating,
+            document,
+            options,
+            rating,
             choice_color=link_color(dark),
             action_color=palette.color(QPalette.ColorRole.PlaceholderText).name(),
             file_summary=file_summary,
@@ -359,6 +369,7 @@ def markdown_html(
             )
     if agent:
         space_agent_response(document)
+
     def keep_action_image(match):
         source = re.search(r'\bsrc="([^"]+)"', match.group())
         return match.group() if source and source[1] in action_images else ""
@@ -385,7 +396,14 @@ class MessageDelegate(QStyledItemDelegate):
         copied = message.id in self.view.reply_copied
         summary = self.view.build_summaries.get(message.id, (None, None, None))[1]
         key = (
-            message.id, display, hint, width, self.theme.name, message.agent, rating, summary,
+            message.id,
+            display,
+            hint,
+            width,
+            self.theme.name,
+            message.agent,
+            rating,
+            summary,
             copied,
         )
         if key not in self.documents:
@@ -411,12 +429,12 @@ class MessageDelegate(QStyledItemDelegate):
                 hint = ""
             if hint:
                 text += "\n\n_" + hint + "_"
-            document.setMarkdown(
-                autolink_urls(text), QTextDocument.MarkdownFeature.MarkdownNoHTML
-            )
+            document.setMarkdown(autolink_urls(text), QTextDocument.MarkdownFeature.MarkdownNoHTML)
             if message.agent:
                 append_response_actions(
-                    document, response_parts(message.body)[1], rating,
+                    document,
+                    response_parts(message.body)[1],
+                    rating,
                     choice_color=link_color(self.theme.name == "dark"),
                     action_color=self.theme.secondary,
                     file_summary=summary,
@@ -737,7 +755,6 @@ class MessageDelegate(QStyledItemDelegate):
                         Qt.AspectRatioMode.KeepAspectRatio,
                         Qt.TransformationMode.SmoothTransformation,
                     )
-
 
                     painter.fillRect(
                         QRectF(
@@ -1106,7 +1123,6 @@ class MessageView(QListView):
                 event.accept()
                 return
 
-
             hit = self.text_hit(event.position().toPoint())
             if hit:
                 index, document, _ = hit
@@ -1264,9 +1280,9 @@ class MessageView(QListView):
                 return
             from aedrova.desktop.collaboration import message_link
 
-            window.collaboration.open_link(message_link(
-                workspace, source["channel_id"], source.get("message_id", identifier)
-            ))
+            window.collaboration.open_link(
+                message_link(workspace, source["channel_id"], source.get("message_id", identifier))
+            )
 
         def fetch():
             try:
@@ -1597,8 +1613,6 @@ class MessageView(QListView):
             return
         super().scrollTo(index, self._scroll_hint)
 
-
-
         if (
             self._scroll_hint != QListView.ScrollHint.PositionAtBottom
             and self.viewport().rect().intersects(self.visualRect(index))
@@ -1611,8 +1625,6 @@ class MessageView(QListView):
     def wheelEvent(self, event):  # noqa: N802
         self._scroll_target = None
         self.stop_jump()  # the person is steering now
-
-
 
         pixel, angle = event.pixelDelta(), event.angleDelta()
         if event.modifiers() & (
@@ -1886,8 +1898,6 @@ class MessageView(QListView):
         offset = self.visualRect(index).top() if index.isValid() else 0
         self._scroll_target = None
         if self.agent_feed:
-
-
             self.agent_feed.hide()
             self.agent_feed.setParent(self)
         if self.agent_feed and self.agent_visible:
@@ -2090,7 +2100,6 @@ class MessageEditor(QPlainTextEdit):
 
     def event(self, event):
 
-
         if (
             event.type() == QEvent.Type.ShortcutOverride
             and self.completion
@@ -2110,7 +2119,6 @@ class MessageEditor(QPlainTextEdit):
             event.accept()
             return True
 
-
         if (
             event.type() == QEvent.Type.KeyPress
             and event.key() == Qt.Key.Key_Tab
@@ -2125,9 +2133,9 @@ class MessageEditor(QPlainTextEdit):
             return
         modifiers = event.modifiers()
         sends = (
-            bool(modifiers & (
-                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier
-            ))
+            bool(
+                modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
+            )
             if MessageEditor.send_requires_modifier
             else not modifiers & Qt.KeyboardModifier.ShiftModifier
         )
@@ -2389,7 +2397,6 @@ class Composer(QFrame):
             if query and not any(query in str(alias).casefold() for alias in aliases):
                 continue
             if section == "People" and query and query not in name.casefold():
-
                 name = config["username"]
                 token = "<@" + config["user_id"] + "|" + name + ">"
             if group != section:

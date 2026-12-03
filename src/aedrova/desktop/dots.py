@@ -231,7 +231,6 @@ class DotDialog(AppDialog):
 
         self.finished.connect(closed)
         if recovery:
-
             timer.timeout.connect(stalled)
             timer.start(getattr(self, "_load_timeout_ms", 100000))
 
@@ -345,7 +344,6 @@ class DotDialog(AppDialog):
             self.providers, self.rows = value[:2]
             self.sync_connection_rows(self.rows)
             if previous_row:
-
                 self.rows = [r for r in self.rows if r["id"] != previous_row["id"]]
                 self.rows.append(previous_row)
             self.capacity = value[2] if len(value) > 2 else None
@@ -705,11 +703,7 @@ class DotDialog(AppDialog):
             layout.addWidget(self.character, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.character.setVisible(layout is not None)
         self.next.setText(
-            "Start chatting"
-            if step == 6
-            else "Get started"
-            if step == 0
-            else "Continue"
+            "Start chatting" if step == 6 else "Get started" if step == 0 else "Continue"
         )
         if step == 6:
             self.ready_copy.setText(self.ready_text())
@@ -726,8 +720,7 @@ class DotDialog(AppDialog):
         if capacity:
             plan = "Teams" if capacity["plan"] == "team" else capacity["plan"].title()
             self.capacity_note.setText(
-                f"{capacity['used']} / {capacity['limit']} Buds · "
-                f"{plan} · shared by your team"
+                f"{capacity['used']} / {capacity['limit']} Buds · {plan} · shared by your team"
             )
         self.capacity_note.setAccessibleName("Workspace Bud capacity: " + self.capacity_note.text())
         # Capacity only matters when a new Bud is about to be made, or when none are left.
@@ -880,10 +873,13 @@ class DotDialog(AppDialog):
             self.show_step(2)
             return
         snapshot = self.window.account_dialog.snapshot
-        known = {"agent_preferences": snapshot.get("agent_preferences", []), "dots": [
-            *snapshot.get("dots", []),
-            *({**other, "workspace_id": self.workspace} for other in self.rows),
-        ]}
+        known = {
+            "agent_preferences": snapshot.get("agent_preferences", []),
+            "dots": [
+                *snapshot.get("dots", []),
+                *({**other, "workspace_id": self.workspace} for other in self.rows),
+            ],
+        }
         problem = name_problem(
             known,
             self.workspace,

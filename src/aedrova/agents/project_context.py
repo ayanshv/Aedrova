@@ -82,7 +82,6 @@ def project_evidence(folder, question, cancelled=lambda: False):
     candidates, seen = [], 0
     permitted = None
     if (root / ".git").exists():
-
         permitted = set(
             git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
         )

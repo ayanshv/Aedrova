@@ -1339,9 +1339,7 @@ class DeliveryCard(QFrame):
         self.counting.setEasingCurve(motion.ease_out())
         self.counting.valueChanged.connect(
             lambda t: self.headline.setText(
-                changed_line(
-                    max(1, round(count * t)), round(added * t), round(removed * t)
-                )
+                changed_line(max(1, round(count * t)), round(added * t), round(removed * t))
             )
         )
         motion.rise_in(self, COUNT_MS)

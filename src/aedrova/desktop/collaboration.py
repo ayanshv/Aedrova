@@ -41,6 +41,7 @@ from aedrova.desktop.dialogs import button, label
 INVENTORY_PATIENCE = 20  # seconds before a silent request is asked again
 INVENTORY_KEPT = 40
 
+
 class TypingBubble(QFrame):
     def __init__(self):
         super().__init__()
@@ -238,11 +239,8 @@ class ChatPanel(AppDialog):
         generation = self.generation
         self.notice.clear()
 
-
         known = self.owner.known_inventory(self.search.text(), self.section, self.channel)
-        cached = known or self.owner.local_inventory(
-            self.search.text(), self.section, self.channel
-        )
+        cached = known or self.owner.local_inventory(self.search.text(), self.section, self.channel)
         if known is not None or any(cached.get(key) for key in ("messages", "channels", "people")):
             self.loaded(cached)
             if known is None:
@@ -448,12 +446,8 @@ class Collaboration(QObject):
             more.setFixedSize(30, 29)
             more.setToolTip("More message tools")
             assign(more, "more_chat")
-            more.clicked.connect(
-                lambda checked=False, c=composer, b=more: self.composer_menu(c, b)
-            )
-            composer.layout().itemAt(composer.layout().count() - 1).layout().insertWidget(
-                3, more
-            )
+            more.clicked.connect(lambda checked=False, c=composer, b=more: self.composer_menu(c, b))
+            composer.layout().itemAt(composer.layout().count() - 1).layout().insertWidget(3, more)
         self.shortcut = QShortcut(QKeySequence("Ctrl+F"), window)
         self.shortcut.activated.connect(window.open_switcher)
         self.timer = QTimer(self)
@@ -740,8 +734,13 @@ class Collaboration(QObject):
         paths = {p["user_id"]: p["avatar_path"] for p in people if p.get("avatar_path")}
         for view in (window.messages, window.thread_messages):
             view.avatar_paths = paths
-        unloaded = [p for p in dict.fromkeys(paths.values()) if p not in self.avatar_images
-                    and p not in self.avatar_pending and p not in self.avatar_failed]
+        unloaded = [
+            p
+            for p in dict.fromkeys(paths.values())
+            if p not in self.avatar_images
+            and p not in self.avatar_pending
+            and p not in self.avatar_failed
+        ]
         for path in unloaded[:12]:
             self.load_avatar(
                 path,
@@ -876,12 +875,12 @@ class Collaboration(QObject):
                 else ("away" if away else self.last_availability)
             )
             if own.get("availability") == availability:
-
                 self.request("heartbeat", {})
             else:
                 self.request(
                     "profile", {"status": own.get("status", ""), "availability": availability}
                 )
+
     def typing(self, composer):
         if not self.window.settings.value("shareTyping", True, type=bool):
             return

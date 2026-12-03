@@ -79,7 +79,6 @@ class CreateChannelDialog(AppDialog):
                     },
                 )
             except Exception:
-
                 return None, None
             try:
                 snapshot = self.service.snapshot()
