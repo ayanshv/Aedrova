@@ -132,11 +132,22 @@ def test_folder_that_is_not_a_repository_still_builds_in_a_copy(qtbot, tmp_path,
 @pytest.mark.usefixtures("agent_decides_to_build")
 @pytest.mark.parametrize(("mode", "committed"), [("full", True), ("auto", True), ("ask", False)])
 def test_commit_follows_the_agent_allowance(qtbot, tmp_path, monkeypatch, mode, committed):
+    from aedrova.agents import branch
+
     window, root = configured(qtbot, tmp_path, monkeypatch, mode=mode)
     fake_agent(monkeypatch)
+    reasons = []
+    real_preflight = branch.preflight
+
+    def preflight(folder):
+        reasons.append((real_preflight(folder), sh(root, "status", "--porcelain")))
+        return reasons[-1][0]
+
+    monkeypatch.setattr(branch, "preflight", preflight)
     assert start_background_build(window, "Add hello")
     qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
-    assert sh(root, "rev-parse", "--abbrev-ref", "HEAD") == "aedrova/add-hello"
+    head = sh(root, "rev-parse", "--abbrev-ref", "HEAD")
+    assert head == "aedrova/add-hello", (reasons, window.build_dialog.output.toPlainText())
     status = sh(root, "status", "--porcelain")
     assert (status == "") is committed
     if not committed:
