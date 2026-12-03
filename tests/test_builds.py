@@ -397,6 +397,8 @@ def test_build_plan_then_approval_and_worker_cleanup(qtbot, tmp_path, monkeypatc
     from aedrova.desktop.builds import BuildDialog
 
     window, source = setup(qtbot, tmp_path)
+    # Polish rounds need the run tools; the test must not depend on this machine's sandbox.
+    monkeypatch.setattr("aedrova.runner.policy.available", lambda: True)
 
     source.context_page = service().context_page
     source.attachments_for = lambda ids: []
