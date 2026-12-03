@@ -1,13 +1,19 @@
 """The agent should build with what is installed on this computer, not guess."""
 
+import os
 import stat
 
 from aedrova.agents import toolchain
 
 
-def fake_tool(folder, name, version):
-    path = folder / name
-    path.write_text(f"#!/bin/sh\necho '{version}'\n")
+def fake_tool(folder, name, version, *, exit_code=0):
+    path = folder / (name + ".cmd" if os.name == "nt" else name)
+    body = (
+        f"@echo off\n@echo {version}\n@exit /b {exit_code}\n"
+        if os.name == "nt"
+        else f"#!/bin/sh\necho '{version}'\nexit {exit_code}\n"
+    )
+    path.write_text(body)
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return path
 
@@ -20,9 +26,7 @@ def test_installed_tools_are_found_with_their_versions(tmp_path):
 
 
 def test_a_tool_that_hangs_or_fails_is_still_reported_as_present(tmp_path):
-    path = tmp_path / "node"
-    path.write_text("#!/bin/sh\nexit 3\n")
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    fake_tool(tmp_path, "node", "", exit_code=3)
     assert toolchain.detect([tmp_path], tools=("node",))["node"] == "installed"
 
 
