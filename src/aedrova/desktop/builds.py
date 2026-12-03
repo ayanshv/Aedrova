@@ -304,13 +304,16 @@ class BuildJob(QRunnable):
         except (OSError, ValueError):
             return ""
 
-    def keep_session(self, branch_run):
-        """Keep the agent's conversation on disk so this run can resume if it is stopped."""
+    def keep_session(self, branch_run, home=None):
+        """Keep the agent's conversation on disk so this run can resume if it is stopped.
+
+        A resumed run passes the saved home, and records the session on its own row too.
+        """
         if sys.platform == "win32" or not (self.ledger and self.run_id):
             return  # Windows keeps its sandbox state in Codex's own home between runs
         if self.bud or self.teammate:
             return
-        home = self.ledger.directory / "sessions" / self.run_id
+        home = Path(home) if home else self.ledger.directory / "sessions" / self.run_id
         record = {
             "home": str(home),
             "project": str(branch_run.folder),
@@ -378,9 +381,11 @@ class BuildJob(QRunnable):
             if self.resume:
                 branch_run = resumed_branch(self.resume)
                 self.project = branch_run.folder
+                self.keep_session(branch_run, home=self.resume["home"])
                 self.runner.resume_thread = self.resume["thread"]
                 self.runner.session_home = Path(self.resume["home"])
                 self.runner.thread_id = self.resume["thread"]
+                self.runner.on_session(self.resume["thread"])
             if self.project is None:
                 fallback_reason = branch.preflight(self.repository)
                 if fallback_reason is None:

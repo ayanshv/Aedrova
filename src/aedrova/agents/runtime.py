@@ -778,6 +778,7 @@ class LocalRunner:
             except (Incomplete, Dropped) as exc:
                 if (
                     self.cancelled.is_set()
+                    or self.session_home is None  # only a kept session can be carried on
                     or not self.thread_id
                     or continues >= MAX_CONTINUES
                     or not self.made_progress(marker)
@@ -792,7 +793,11 @@ class LocalRunner:
         try:
             return self._run_codex(project, prompt, plan=plan)
         except RuntimeError as exc:
-            if isinstance(exc, Incomplete) and not self.cancelled.is_set() and not self.thread_id:
+            if (
+                isinstance(exc, Incomplete)
+                and not self.cancelled.is_set()
+                and self.session_home is None
+            ):
                 # Once, never a loop. The folder keeps any edits the first attempt made.
                 self.emit("Codex stopped early. Continuing where it left off…")
                 return self._run_codex(project, prompt + CONTINUE, plan=plan)
@@ -1049,7 +1054,11 @@ class LocalRunner:
         return (
             f"The agent showed no activity for {minutes} minute{'s' if minutes != 1 else ''}, "
             "so Aedrova stopped it. Its work so far is kept"
-            + (", and Retry in Work history resumes the same session." if self.thread_id else ".")
+            + (
+                ", and Retry in Work history resumes the same session."
+                if self.session_home is not None and self.thread_id
+                else "."
+            )
         )
 
     def started_thread(self, thread):

@@ -25,6 +25,12 @@ x = read(); log(x)
 send({'id': x['id'], 'result': {'thread': {'id': 'thread-123'}}})
 x = read(); log(x); send({'id': x['id'], 'result': {'turn': {'id': 'turn'}}})
 time.sleep(SLEEP)
+if APPROVAL:
+    send({'method': 'item/started', 'params': {'threadId': 'thread-123', 'turnId': 'turn',
+          'item': {'id': 'c', 'type': 'commandExecution', 'command': 'npm test'}}})
+    send({'id': 91, 'method': 'item/commandExecution/requestApproval', 'params': {
+          'threadId': 'thread-123', 'turnId': 'turn', 'itemId': 'c', 'command': 'npm test'}})
+    read()
 if FINISH:
     send({'method': 'item/completed', 'params': {'threadId': 'thread-123', 'turnId': 'turn',
           'item': {'id': 'm', 'type': 'agentMessage', 'text': 'Done'}}})
@@ -37,13 +43,14 @@ sys.stdin.read()
 """
 
 
-def fake(tmp_path, monkeypatch, *, sleep=0, finish=True):
+def fake(tmp_path, monkeypatch, *, sleep=0, finish=True, approval=False):
     log = tmp_path / "calls.jsonl"
     binary = tmp_path / "fake-codex"
     body = (
         SERVER.replace("LOGPATH", repr(str(log)))
         .replace("SLEEP", str(sleep))
         .replace("FINISH", str(finish))
+        .replace("APPROVAL", str(approval))
     )
     binary.write_text(f"#!{sys.executable}\n" + body)
     binary.chmod(0o700)
@@ -240,3 +247,44 @@ def test_the_saved_sign_in_copy_is_removed_after_each_attempt(tmp_path, monkeypa
     runner.session_home = tmp_path / "session"
     runner.run("codex", tmp_path, "Build", plan=False)
     assert not (tmp_path / "session" / "auth.json").exists()
+
+
+def test_a_run_without_a_kept_session_is_never_resumed(tmp_path, monkeypatch):
+    log = fake(tmp_path, monkeypatch, finish=False)
+    runner = runner_for(tmp_path, timeout=30)
+    monkeypatch.setattr(runner, "made_progress", lambda before: True)
+    with pytest.raises(RuntimeError):
+        runner.run("codex", tmp_path, "Plan", plan=True)
+    methods = [c.get("method") for c in calls(log) if "method" in c]
+    assert "thread/resume" not in methods
+    assert "Retry in Work history" not in runner.idle_message()
+
+
+def test_time_spent_waiting_for_an_approval_is_not_inactivity(tmp_path, monkeypatch):
+    fake(tmp_path, monkeypatch, approval=True)
+
+    def slow_yes(_tool, _data):
+        time.sleep(2.5)
+        return True
+
+    runner = LocalRunner(lambda _text: None, slow_yes, timeout=30)
+    runner.permission_mode = "ask"
+    runner.idle_timeout = 2
+    assert runner.run("codex", tmp_path, "Build", plan=False) == "Done"
+
+
+def test_a_resumed_run_records_its_own_session(tmp_path):
+    from aedrova.agents.branch import BranchRun
+    from aedrova.desktop.builds import BuildJob
+
+    ledger = RunLedger(tmp_path / "ledger")
+    run_id, _ = ledger.enqueue("u", "w", "Add login", {"p": 1})
+    job = BuildJob(None, str(tmp_path), "Add login", "codex", False)
+    job.ledger, job.run_id = ledger, run_id
+    home = tmp_path / "kept"
+    run = BranchRun(tmp_path, "aedrova/add-login", "main", "abc")
+    job.keep_session(run, home=home)
+    assert job.runner.session_home == home
+    job.runner.on_session("thread-9")
+    assert ledger.session(run_id)["thread"] == "thread-9"
+    assert ledger.session(run_id)["home"] == str(home)

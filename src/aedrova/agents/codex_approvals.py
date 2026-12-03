@@ -241,6 +241,8 @@ def run(runner, project, prompt, *, plan, command, env):
                                 )
                                 continue
                             send({"id": event["id"], "result": result})
+                            # Waiting for the person to answer is not the agent being idle.
+                            last = time.monotonic()
                             continue
                         if params.get("threadId") not in {None, thread}:
                             continue
