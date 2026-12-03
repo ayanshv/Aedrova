@@ -360,8 +360,11 @@ def conversation_with_reply(qtbot, tmp_path, text):
 
 def bottom_is_reachable(window, card, qtbot):
     window.messages.scrollToBottom()
-    qtbot.wait(300)
     viewport = window.messages.viewport()
+    qtbot.waitUntil(
+        lambda: card.mapTo(viewport, card.rect().bottomLeft()).y() <= viewport.height(),
+        timeout=5000,
+    )
     bottom = card.mapTo(viewport, card.rect().bottomLeft()).y()
     if bottom > viewport.height():
         feed = window.agent_feed
