@@ -288,7 +288,7 @@ def test_new_workspace_opens_join_code_after_entering_chat(qtbot, tmp_path, monk
     opened = []
     monkeypatch.setattr(
         "aedrova.desktop.team_invite.open_workspace_join_code",
-        lambda window, workspace: opened.append((window, workspace)),
+        lambda window, workspace, **_: opened.append((window, workspace)),
     )
     widget.begin_onboarding()
     widget.onboarding_workspace.setText("Our team")

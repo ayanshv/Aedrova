@@ -16,6 +16,7 @@ from PySide6.QtCore import (
     QPointF,
     QPropertyAnimation,
     Qt,
+    QVariantAnimation,
 )
 from PySide6.QtWidgets import QApplication, QGraphicsEffect, QGraphicsOpacityEffect
 
@@ -28,6 +29,11 @@ PRESS = 120  # a button giving way under the pointer
 RELEASE = 160  # and coming back
 PRESSED_SCALE = 0.97
 RISE = 6  # points a new message travels into place
+SEND = 240  # a message you send: up from the composer into the conversation
+SEND_RISE = 16  # how far it travels; far enough to read as "sent", short enough to stay quick
+SEND_FADE = 0.55  # it is fully visible after this share of the motion, so it reads at once
+LIFT = 160  # the text leaving the composer
+LIFT_RISE = 10
 CARD_RISE = 8  # and a card that wants an answer
 CARD = 220
 GLIDE = 200  # something already on screen moving to a new place
@@ -201,6 +207,75 @@ def rise_in(widget, duration=CARD):
     animation.finished.connect(lambda: widget.setGraphicsEffect(None))
     animation.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
     return animation
+
+
+def lift_off(widget):
+    """The words leave the field they were typed in: up and out, while the field is free.
+
+    A picture of the text travels on an overlay, so the field itself clears at once and
+    typing the next message is never held up. Reduced motion skips it.
+    """
+    parent = widget.parentWidget() if widget is not None else None
+    if parent is None or reduced() or not widget.isVisible():
+        return None
+    from PySide6.QtWidgets import QLabel
+
+    ghost = QLabel(parent)
+    ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    ghost.setPixmap(widget.grab())
+    start = widget.mapTo(parent, QPoint(0, 0))
+    ghost.setGeometry(start.x(), start.y(), widget.width(), widget.height())
+    fade = QGraphicsOpacityEffect(ghost)
+    ghost.setGraphicsEffect(fade)
+    ghost.show()
+    ghost.raise_()
+    animation = QVariantAnimation(ghost)
+    animation.setDuration(LIFT)
+    animation.setStartValue(0.0)
+    animation.setEndValue(1.0)
+    animation.setEasingCurve(ease_out())
+
+    def step(value):
+        ghost.move(start.x(), start.y() - round(LIFT_RISE * value))
+        fade.setOpacity(1.0 - value)
+
+    animation.valueChanged.connect(step)
+    animation.finished.connect(ghost.deleteLater)
+    animation.start()
+    return animation
+
+
+def hint_after(editor, lifting):
+    """Keep a field's hint out of sight while sent words leave it, then fade it back.
+
+    The hint's colour is used rather than its text, which the conversation resets as soon as
+    a message lands.
+    """
+    from PySide6.QtGui import QPalette
+
+    role = QPalette.ColorRole.PlaceholderText
+    original = editor.palette().color(role)
+
+    def tint(alpha):
+        palette = editor.palette()
+        color = palette.color(role)
+        color.setAlphaF(original.alphaF() * alpha)
+        palette.setColor(role, color)
+        editor.setPalette(palette)
+
+    tint(0.0)
+
+    def back():
+        animation = QVariantAnimation(editor)
+        animation.setDuration(FAST)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        animation.setEasingCurve(ease_out())
+        animation.valueChanged.connect(tint)
+        animation.finished.connect(lambda: tint(1.0))
+        animation.start(QVariantAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    lifting.finished.connect(back)
 
 
 def stagger_delays(count, *, step=70, delay=0):

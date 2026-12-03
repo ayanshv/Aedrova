@@ -60,7 +60,8 @@ def test_only_the_build_phase_can_write_the_project_copy(tmp_path, monkeypatch, 
     table = next(a for a in seen["argv"] if a.startswith("permissions.aedrova.filesystem="))
     access = "read" if plan else "write"
     assert f'{json.dumps(str((tmp_path / "copy").resolve()))}="{access}"' in table
-    assert seen["params"]["approvalPolicy"] == ("never" if mode == "full" else "untrusted")
+    # Every mode asks Aedrova, so a change of access mid-build applies at once.
+    assert seen["params"]["approvalPolicy"] == "untrusted"
 
 
 @pytest.mark.usefixtures("agent_decides_to_build")

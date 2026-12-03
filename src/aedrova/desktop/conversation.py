@@ -548,10 +548,11 @@ class MessageDelegate(QStyledItemDelegate):
             rect = rect.adjusted(0, extra, 0, 0)
         offset = self.body_offset(index) - extra
         animation = self.view.send_animations.get(message.id)
-        if animation is not None:  # a short rise into place, never a scale: text stays sharp
+        if animation is not None:  # a rise into place, never a scale: text stays sharp
             progress = float(animation.currentValue() or 0)
-            painter.translate(0, motion.RISE * (1 - progress))
-            painter.setOpacity(progress)
+            painter.translate(0, round(animation.rise * (1 - progress)))
+            # Fully visible early, so the words can be read while they settle.
+            painter.setOpacity(min(1.0, progress / motion.SEND_FADE))
         selected = option.state & QStyle.StateFlag.State_Selected
         hovered = option.state & QStyle.StateFlag.State_MouseOver
         # No block behind a message: its edges showed as hard lines across the background.
@@ -1642,13 +1643,16 @@ class MessageView(QListView):
             super().wheelEvent(event)
 
     def animate_sent(self, identifier):
-        """A new message rises into place; with reduced motion it simply appears."""
-        if getattr(self.window(), "reduced_motion", False):
-            return
+        """A message you send travels up from the composer and settles into the conversation.
+
+        With reduced motion it only fades in, briefly, without moving.
+        """
         if identifier in self.send_animations:
             return
+        still = getattr(self.window(), "reduced_motion", False) or motion.reduced()
         animation = QVariantAnimation(self)
-        animation.setDuration(motion.BASE)
+        animation.rise = 0 if still else motion.SEND_RISE
+        animation.setDuration(motion.FAST if still else motion.SEND)
         animation.setStartValue(0.0)
         animation.setEndValue(1.0)
         animation.setEasingCurve(motion.ease_out())
@@ -2493,6 +2497,9 @@ class Composer(QFrame):
             if hasattr(self, "dictation"):
                 self.dictation.cancel()
             self.submission = (text, self.editor.document().revision())
+            lifting = motion.lift_off(self.editor.viewport())  # the words leave the field
+            if lifting is not None:
+                motion.hint_after(self.editor, lifting)
             self.submitted.emit(text)
 
     def submission_text(self):
