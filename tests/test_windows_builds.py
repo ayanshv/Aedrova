@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -208,3 +209,45 @@ def test_the_finished_build_checks_both_tool_servers_answer(monkeypatch, tmp_pat
     )
     windows_runtime.check_build(tmp_path)
     assert checked == [("--browser-mcp", "aedrova-browser"), ("--run-mcp", "aedrova-run")]
+
+
+def test_windows_line_ending_settings_are_kept_so_a_clean_project_stays_clean(
+    windows, monkeypatch, tmp_path
+):
+    """Git for Windows turns core.autocrlf on for everyone. Aedrova ignores the person's Git
+    config for safety, and without that one setting a committed CRLF file looked edited, so
+    builds fell back to a copy and could commit CRLF text."""
+    from aedrova.agents import branch, checkout
+
+    person = tmp_path / "gitconfig"
+    person.write_text("[core]\n\tautocrlf = true\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(person))
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "a.txt").write_bytes(b"one\r\n")
+
+    def person_git(*args):
+        subprocess.run(
+            ["git", "-C", str(root), "-c", "user.name=T", "-c", "user.email=t@e", *args],
+            check=True,
+            capture_output=True,
+        )
+
+    person_git("init", "-q", "-b", "main")
+    person_git("add", ".")
+    person_git("commit", "-qm", "first")
+    later = (root / "a.txt").stat().st_mtime + 5
+    os.utime(root / "a.txt", (later, later))  # Git now compares the file by content
+    checkout.line_endings.cache_clear()
+    assert git(root, "status", "--porcelain").strip() == ""
+    assert branch.preflight(root) is None
+
+
+def test_other_platforms_keep_ignoring_the_persons_line_ending_setting(monkeypatch, tmp_path):
+    from aedrova.agents import checkout
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    calls = []
+    monkeypatch.setattr(checkout, "line_endings", lambda root: calls.append(root) or "true")
+    git(tmp_path, "--version")
+    assert calls == []

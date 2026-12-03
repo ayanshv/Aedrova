@@ -1,20 +1,48 @@
 """Independent local Git copies; the user's checkout is never edited implicitly."""
 
+import functools
 import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from uuid import uuid4
 
 from aedrova.security.credentials import credential_rules
 
 
+@functools.lru_cache(maxsize=64)
+def line_endings(root):
+    """The person's own core.autocrlf for this folder, or None when it is not set.
+
+    Git for Windows turns it on for everyone in its system config, which Aedrova does not read.
+    Without it a committed CRLF file looks edited and Aedrova could commit CRLF text. Reading a
+    setting runs nothing.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "config", "--get", "core.autocrlf"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    value = result.stdout.strip().lower()
+    return value if value in {"true", "false", "input"} else None
+
+
 def git(root, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+    endings = line_endings(str(root)) if sys.platform == "win32" else None
     command = [
             "git",
+            *(["-c", f"core.autocrlf={endings}"] if endings else []),
             "-c",
             "core.hooksPath=/dev/null",
             "-c",
