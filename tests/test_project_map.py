@@ -115,3 +115,10 @@ def test_makefile_targets_count_as_the_projects_checks(tmp_path):
     data = project_map.scan(tmp_path)
     assert data["checks"]["test"] == ["make test"]
     assert data["checks"]["lint"] == ["make lint"]
+
+
+def test_odd_but_valid_manifests_never_break_the_map(tmp_path):
+    (tmp_path / "package.json").write_text('{"dependencies": ["react"], "scripts": []}')
+    (tmp_path / "pyproject.toml").write_text("[tool.release]\nday = 2026-12-03\n")
+    data = project_map.scan(tmp_path)
+    assert "Python" in data["languages"]

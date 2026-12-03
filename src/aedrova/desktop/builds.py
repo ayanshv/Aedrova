@@ -301,7 +301,7 @@ class BuildJob(QRunnable):
         folder = self.project if self.project is not None else self.repository
         try:
             return project_map.summary(project_map.cached(Path(folder), self.map_cache()))
-        except (OSError, ValueError):
+        except Exception:  # noqa: BLE001 - a map is a help, never a reason a build fails
             return ""
 
     def keep_session(self, branch_run, home=None):

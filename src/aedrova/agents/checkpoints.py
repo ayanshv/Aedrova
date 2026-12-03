@@ -20,8 +20,28 @@ ROOT = "refs/aedrova/checkpoints/"
 LIMIT = 50  # checkpoints kept per branch
 
 
+def _global_excludes():
+    """The person's own global ignore file, so their ignored files stay out and untouched."""
+    try:
+        value = subprocess.run(
+            ["git", "config", "--global", "--get", "core.excludesFile"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=10,
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if not value:
+        default = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "git"
+        value = str(default / "ignore")
+    path = Path(os.path.expanduser(value))
+    return path if path.is_file() else None
+
+
 def _git(folder, *args, index=None, stdin=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    excludes = _global_excludes()
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
@@ -32,6 +52,7 @@ def _git(folder, *args, index=None, stdin=None):
             "core.hooksPath=/dev/null",
             "-c",
             "core.fsmonitor=false",
+            *(["-c", f"core.excludesFile={excludes}"] if excludes else []),
             "-C",
             str(folder),
             *args,
@@ -66,6 +87,16 @@ def _snapshot(run):
         index = Path(scratch) / "index"
         _git(run.folder, "read-tree", "HEAD", index=index)
         _git(run.folder, "add", "--all", index=index)
+        nested = [
+            line.split("\t", 1)[1]
+            for line in _git(run.folder, "ls-files", "-s", index=index).splitlines()
+            if line.startswith("160000 ") and "\t" in line
+        ]
+        if nested:
+            raise ValueError(
+                f"This project has another Git repository inside it ({nested[0]}), so "
+                "checkpoints are off here. Commit or remove that folder's own .git first."
+            )
         names = [n for n in _git(run.folder, "ls-files", "-z", index=index).split("\0") if n]
         secret = [n for n in names if excluded(Path(n))]
         if secret:
@@ -121,11 +152,19 @@ def restore(run, checkpoint_id):
         if n
     }
     removed = sorted(n for n in now if n not in then and not excluded(Path(n)))
-    for name in removed:
-        (run.folder / name).unlink(missing_ok=True)
-    # Puts each saved file back in the folder; the person's staged files are left as they are.
-    with tempfile.TemporaryDirectory(prefix="aedrova-checkpoint-") as scratch:
-        index = Path(scratch) / "index"
-        _git(run.folder, "read-tree", saved["commit"], index=index)
-        _git(run.folder, "checkout-index", "-a", "-f", index=index)
+    root = run.folder.resolve()
+    for name in removed:  # check every path first, then delete: never half a restore
+        parent = (run.folder / name).parent.resolve()
+        if parent != root / Path(name).parent or not parent.is_relative_to(root):
+            raise ValueError("A file to remove is behind a link, so nothing was restored.")
+    try:
+        for name in removed:
+            (run.folder / name).unlink(missing_ok=True)
+        # Puts each saved file back; the person's staged files are left as they are.
+        with tempfile.TemporaryDirectory(prefix="aedrova-checkpoint-") as scratch:
+            index = Path(scratch) / "index"
+            _git(run.folder, "read-tree", saved["commit"], index=index)
+            _git(run.folder, "checkout-index", "-a", "-f", index=index)
+    except OSError as error:
+        raise ValueError("The checkpoint could not be fully restored: " + str(error)) from error
     return {"restored": saved["id"], "label": saved["label"], "removed": removed}

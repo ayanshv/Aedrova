@@ -99,3 +99,27 @@ def test_undoing_the_run_removes_its_checkpoints(run):
     checkpoints.create(run, "one")
     branch.undo(run)
     assert sh(run.folder, "for-each-ref", "refs/aedrova/") == ""
+
+
+def test_a_nested_git_repository_is_refused_plainly(run):
+    inner = run.folder / "web"
+    inner.mkdir()
+    sh(inner, "init", "-q")
+    (inner / "index.js").write_text("x")
+    sh(inner, "add", ".")
+    sh(inner, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "inner")
+    with pytest.raises(ValueError, match="another Git repository"):
+        checkpoints.create(run, "one")
+
+
+def test_files_the_person_ignores_globally_are_left_alone(run, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitignore_global").write_text("*.local\n")
+    (home / ".gitconfig").write_text("[core]\n\texcludesFile = ~/.gitignore_global\n")
+    monkeypatch.setenv("HOME", str(home))
+    saved = checkpoints.create(run, "one")
+    (run.folder / "notes.local").write_text("mine")
+    result = checkpoints.restore(run, saved["id"])
+    assert (run.folder / "notes.local").exists()
+    assert "notes.local" not in result["removed"]

@@ -189,10 +189,10 @@ def _node(root, data):
         return
     scripts = package.get("scripts") if isinstance(package.get("scripts"), dict) else {}
     data["scripts"].update({k: str(v)[:200] for k, v in list(scripts.items())[:30]})
-    names = {
-        **(package.get("dependencies") or {}),
-        **(package.get("devDependencies") or {}),
-    }
+    names = {}
+    for key in ("dependencies", "devDependencies"):
+        if isinstance(package.get(key), dict):
+            names.update(package[key])
     for name, label in NODE_FRAMEWORKS.items():
         if name in names and label not in data["frameworks"]:
             data["frameworks"].append(label)
@@ -244,7 +244,7 @@ def _python(root, data):
         + " "
         + requirements
         + " "
-        + json.dumps(project.get("tool", {})).lower()
+        + json.dumps(project.get("tool", {}), default=str).lower()
     )
     for name, label in PYTHON_FRAMEWORKS.items():
         if name in text and label not in data["frameworks"]:
