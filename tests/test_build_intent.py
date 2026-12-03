@@ -393,3 +393,29 @@ def test_the_agent_is_told_the_project_by_name_with_file_names_only(tmp_path):
     assert ".env" not in summary and "node_modules" not in summary
     assert "secret contents" not in summary and "abc" not in summary
     assert "main.tsx" not in summary  # top level only
+
+
+def test_a_request_is_acknowledged_in_the_conversation_the_instant_it_is_accepted(
+    qtbot, tmp_path, monkeypatch
+):
+    window, _ = setup(qtbot, tmp_path)
+    window.made = tmp_path / "made"
+    connected(window, tmp_path)
+    decided(window, qtbot, monkeypatch, "A plain answer.")
+
+    assert window.start_agent_request("@Aedrova what does this do")
+    # No waiting for the model or the event loop: the first line is already there.
+    first = [row.text() for row in window.agent_feed.rows if hasattr(row, "is_update")]
+    assert first and first[0].startswith("Got it")
+    assert "forma" in first[0]  # it names the connected project
+    qtbot.waitUntil(lambda: bool(window.connected.agent_replies), timeout=10000)  # let it finish
+
+
+def test_the_acknowledgement_is_replaced_by_the_answer(qtbot, tmp_path, monkeypatch):
+    window, _ = setup(qtbot, tmp_path)
+    window.made = tmp_path / "made"
+    decided(window, qtbot, monkeypatch, "A plain answer.")
+    assert window.start_agent_request("@Aedrova what does this do")
+    qtbot.waitUntil(lambda: bool(window.connected.agent_replies), timeout=10000)
+    assert window.connected.agent_replies[("w", "c")][-1]["body"] == "A plain answer."
+    assert not any(hasattr(row, "is_update") for row in window.agent_feed.rows)

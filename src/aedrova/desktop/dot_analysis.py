@@ -631,6 +631,12 @@ def start_analysis(window, task, *, bud=None, on_build=None):
         window.agent_feed.character_config = bud_avatar
         window.activity_channel = channel
         window.agent_activity(workspace, "Preparing response…")
+        from aedrova.agents import narration, run_request
+
+        folder = binding(window).get("folder", "") if not bud else ""
+        window.agent_feed.add_narration(
+            narration.acknowledgement(run_request.project_name(folder) if folder else "")
+        )
     return bool(accepted)
 
 

@@ -36,8 +36,9 @@ UPDATES_BRIEF = (
     "meaningful step, say in one or two short plain sentences what you are about to do, and "
     "after you finish something, say in one or two sentences what you just built or found. "
     "No lists, no code, no headings and never more than two sentences per update. Do not "
-    "narrate every command; update at the moments that matter. Your last message is the "
-    "final report.\n"
+    "narrate every command; update at the moments that matter. Your very first message "
+    "comes before you read or run anything: one sentence on what you are about to do. Your "
+    "last message is the final report.\n"
 )
 
 PLAN_BRIEF = (

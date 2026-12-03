@@ -27,12 +27,12 @@ from aedrova.desktop.agent_activity import activity_icon
 from aedrova.desktop.agent_components import (
     ApprovalCard,
     ApprovalLog,
-    UpdateRow,
     ChoiceCard,
     FourDots,
     PromptCard,
     StepChecklist,
     StepSummary,
+    UpdateRow,
 )
 from aedrova.desktop.brand import BrandMark
 from aedrova.desktop.conversation import human_time
@@ -476,7 +476,10 @@ class AgentStream(QScrollArea):
         last = next((row for row in reversed(self.rows) if isinstance(row, UpdateRow)), None)
         if last is not None and last.text() == text:
             return
-        self.add_row(UpdateRow(text))
+        follows_an_update = bool(self.rows) and isinstance(self.rows[-1], UpdateRow)
+        self.add_row(UpdateRow(text, first=not follows_an_update))
+        if last is not None:
+            last.set_older()
         updates = [row for row in self.rows if isinstance(row, UpdateRow)]
         for old in updates[: -self.MAX_UPDATES]:
             self.remove_row(old)

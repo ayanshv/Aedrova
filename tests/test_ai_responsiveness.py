@@ -543,7 +543,8 @@ def test_thinking_stays_mounted_through_auth_handoff_and_slow_reply(qtbot, tmp_p
 
     jobs[0].signals.progress.emit("Checking workspace access…")
     jobs[0].signals.progress.emit("Reading shared work…")
-    assert window.agent_feed.rows == [before]
+    # The first line ("Got it. I'm reading your request…") sits beside the status row.
+    assert [r for r in window.agent_feed.rows if not hasattr(r, "is_update")] == [before]
     assert window.build_activity.text() == "Reading shared work…"
     assert before.checklist.states() == [
         ("access", "done"),

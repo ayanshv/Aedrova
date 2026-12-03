@@ -57,12 +57,18 @@ def plan_run(folder, found, *, port, importable=importable):
         return RunPlan(
             problem="The project folder is missing, so there is nothing to open.", name=name
         )
+    if not any(not entry.name.startswith(".") for entry in folder.iterdir()):
+        return RunPlan(
+            problem=f"{name}'s folder is empty, so there is nothing to open yet. If a build "
+            "finished but you haven't applied it, choose Review changes, then Apply to project.",
+            name=name,
+        )
     if (folder / "package.json").is_file():
         return plan_node(folder, found, name)
     if (folder / "app.py").is_file() and "streamlit" in (
-        (folder / "requirements.txt").read_text(errors="replace")
+        (folder / "requirements.txt").read_text(encoding="utf-8", errors="replace")
         if (folder / "requirements.txt").is_file()
-        else (folder / "app.py").read_text(errors="replace")
+        else (folder / "app.py").read_text(encoding="utf-8", errors="replace")
     ).lower():
         if not importable("streamlit"):
             return RunPlan(

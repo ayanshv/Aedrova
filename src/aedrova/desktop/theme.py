@@ -180,7 +180,6 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     tint = QColor(t.accent)
     # A soft focus ring, never a hard outline.
     ring = f"rgba({tint.red()}, {tint.green()}, {tint.blue()}, 150)"
-    bud_surface = "#FEFDFC" if t.name == "light" else t.surface
     overlay = t.bg if white else t.elevated
     tour_card = (
         "qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #FFFFFF,stop:1 #F6EFFF)" if white else overlay
@@ -208,11 +207,13 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         border-radius: 12px; }}
     QLabel#ConnectorGlyph {{ background: {t.canvas}; border-radius: 8px; color: {t.text}; }}
     QDialog#BudSetup {{ background: {t.canvas}; }}
-    QFrame#BudSetupPanel {{ background: {bud_surface};
-        border: 1px solid {t.border}; border-radius: 12px; }}
+    QFrame#BudSetupPanel {{ background: transparent; border: none; }}
+    QPushButton#BudBack {{ background: transparent; border: 0; color: {t.muted};
+        padding: 8px 6px; }}
+    QPushButton#BudBack:hover {{ color: {t.text}; }}
     QWidget#BudSetupPage {{ background: transparent; }}
     QFrame#BudSetupPanel QScrollArea {{ background: transparent; border: none; }}
-    QPushButton#BudContinue {{ border-radius: 8px; padding: 10px 24px; min-height: 18px; }}
+    QPushButton#BudContinue {{ border-radius: 8px; padding: 8px 18px; font-weight: 600; }}
     QToolButton[budAppearance="true"] {{ border: 1px solid transparent;
         border-radius: 12px; padding: 6px; }}
     QToolButton[budAppearance="true"]:hover {{ background: {t.hover}; }}
@@ -223,7 +224,11 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QToolButton[budAppearance="true"]:focus {{ border: 1px solid {ring}; }}
     QToolButton[budAppearance="true"]:pressed {{ background: {t.border}; }}
     QToolButton[budAppearance="true"]:disabled {{ color: {t.muted}; }}
-    QLabel#BudStepDots {{ color: {t.link}; font-size: 12px; }}
+    QTabBar#BudTabs::tab {{ background: transparent; color: {t.muted}; padding: 6px 12px;
+        margin: 0 2px; border: none; border-bottom: 2px solid transparent; font-size: 13px; }}
+    QTabBar#BudTabs::tab:hover {{ color: {t.text}; }}
+    QTabBar#BudTabs::tab:selected {{ color: {t.text}; border-bottom: 2px solid {t.accent}; }}
+    QTabBar#BudTabs::tab:focus {{ color: {t.text}; }}
 
     QWidget {{ color: {t.text}; font-size: 14px; }}
     QFrame#Topbar {{ border-bottom: 1px solid {t.border}; }}
@@ -303,6 +308,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QFrame#ChannelHeader {{ background: {t.bg}; }}
     QLabel {{ background: transparent; border: none; }}
     QLabel[role='muted'] {{ color: {t.muted}; font-size: 12px; }}
+    QLabel[update='older'] {{ color: {t.secondary}; }}
     QLabel#MessageTimestamp {{ color: {t.secondary}; font-size: 12px; }}
     QLabel#ShortcutFooter {{ color: {t.secondary}; font-size: 12px; }}
     QLabel[role='section'] {{ color: {t.muted}; font-size: 12px; font-weight: 500; }}

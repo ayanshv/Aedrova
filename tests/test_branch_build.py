@@ -368,3 +368,27 @@ def test_both_phases_are_told_what_is_installed_on_this_computer(qtbot, tmp_path
     qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
     assert [plan for plan, _ in prompts][:2] == [True, False]
     assert all("This computer's tools. MARKER" in prompt for _, prompt in prompts)
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_each_build_phase_says_what_it_is_about_to_do(qtbot, tmp_path, monkeypatch):
+    from aedrova.agents import narration
+
+    window, _root = configured(qtbot, tmp_path, monkeypatch)
+    said = []
+    original = window.agent_event
+
+    def spy(workspace, text, **kwargs):
+        if narration.unmark(text) is not None:
+            said.append(narration.unmark(text))
+        return original(workspace, text, **kwargs)
+
+    monkeypatch.setattr(window, "agent_event", spy)
+    fake_agent(monkeypatch)
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    assert any("plan it first" in line for line in said)
+    assert any("Building it now" in line for line in said)
+    assert [i for i, line in enumerate(said) if "plan it first" in line][0] < [
+        i for i, line in enumerate(said) if "Building it now" in line
+    ][0]

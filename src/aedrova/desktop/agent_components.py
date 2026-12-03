@@ -4,6 +4,7 @@ Everything here shows work the app actually observed. Steps come from real phase
 commands, never from invented progress, and approvals and questions are real gates.
 """
 
+import html
 import json
 import math
 import re
@@ -796,27 +797,39 @@ class ApprovalCard(Card):
 
 
 class UpdateRow(QWidget):
-    """One short running update from the agent. It sits in the stream like a chat line."""
+    """One short running update from the agent, set in comfortable lines with room around it.
+
+    The first one is set apart from the task list above; each later one follows with air
+    between. When a newer one arrives the older steps back, so the latest is what you read.
+    """
 
     is_update = True
+    GAP = 10  # above and below each update, so two together have a clear 20 point gap
+    LEAD = 22  # above the first update, to set it apart from the checklist
 
-    def __init__(self, text):
+    def __init__(self, text, *, first=False):
         super().__init__()
         self.setObjectName("AgentUpdate")
+        self.plain = text
         self.summary = text
         self.pending = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(74, 2, 20, 2)
-        self.label = QLabel(text)
+        layout.setContentsMargins(74, self.LEAD if first else self.GAP, 20, self.GAP)
+        self.label = QLabel('<p style="margin:0; line-height:150%">' + html.escape(text) + "</p>")
         self.label.setWordWrap(True)
-        self.label.setTextFormat(Qt.TextFormat.PlainText)
+        self.label.setTextFormat(Qt.TextFormat.RichText)
         self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.label.setAccessibleName("Update from the agent")
         layout.addWidget(self.label)
         self.toggle = None
 
     def text(self):
-        return self.label.text()
+        return self.plain
+
+    def set_older(self):
+        self.label.setProperty("update", "older")
+        self.label.style().unpolish(self.label)
+        self.label.style().polish(self.label)
 
 
 class ApprovalLog(Card):

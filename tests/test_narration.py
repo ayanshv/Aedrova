@@ -128,7 +128,9 @@ def test_the_agents_internal_markers_are_never_shown_as_updates():
     question = 'AEDROVA_CLARIFICATION\n{"title":"Which one?","fields":[]}'
     assert narration.clip(question) == ""
     assert narration.clip("AEDROVA_BUILD") == ""
-    assert narration.clip('Which do you prefer?\nAEDROVA_CHOICES ["A","B"]') == "Which do you prefer?"
+    assert (
+        narration.clip('Which do you prefer?\nAEDROVA_CHOICES ["A","B"]') == "Which do you prefer?"
+    )
 
 
 def test_a_clarifying_question_is_not_narrated_by_the_runner():
@@ -136,3 +138,56 @@ def test_a_clarifying_question_is_not_narrated_by_the_runner():
     runner = LocalRunner(events.append)
     runner.say('AEDROVA_CLARIFICATION\n{"title":"Which one?","fields":[]}')
     assert events == []
+
+
+def test_the_instant_acknowledgement_says_what_is_about_to_happen():
+    plain = narration.acknowledgement()
+    assert plain.startswith("Got it") and "reading your request" in plain
+    named = narration.acknowledgement("forma")
+    assert "“forma”" in named and "project" in named
+    assert len(narration.clip(named).split(". ")) <= 2  # it is a real two sentence update
+
+
+def test_the_agent_is_asked_to_open_with_a_sentence_before_it_reads_anything():
+    assert "very first message" in craft.UPDATES_BRIEF.lower()
+
+
+def update_rows(feed):
+    from aedrova.desktop.agent_components import UpdateRow
+
+    return [row for row in feed.rows if isinstance(row, UpdateRow)]
+
+
+def test_updates_have_real_room_between_them_and_a_clear_gap_after_the_checklist(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    feed = window.agent_feed
+    feed.set_status("Aedrova", "Making changes")
+    feed.add_narration("First thing I did.")
+    feed.add_narration("Second thing I did.")
+    first, second = update_rows(feed)
+    between = first.layout().contentsMargins().bottom() + second.layout().contentsMargins().top()
+    assert between >= 18  # not the cramped 4px it was
+    after_checklist = first.layout().contentsMargins().top()
+    assert after_checklist >= 18  # the first update is set apart from the task list
+    assert second.layout().contentsMargins().top() < after_checklist  # later ones follow on
+
+
+def test_an_older_update_steps_back_so_the_newest_stands_out(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    feed = window.agent_feed
+    feed.add_narration("First thing I did.")
+    feed.add_narration("Second thing I did.")
+    first, second = update_rows(feed)
+    assert first.label.property("update") == "older"
+    assert second.label.property("update") != "older"
+    feed.add_narration("Third thing I did.")
+    assert second.label.property("update") == "older"
+
+
+def test_update_text_is_shown_as_written_and_never_read_as_markup(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    window.agent_feed.add_narration("I changed <b>index.html</b> & styles.")
+    (row,) = update_rows(window.agent_feed)
+    assert row.text() == "I changed <b>index.html</b> & styles."
+    assert "&lt;b&gt;" in row.label.text()  # escaped for the rich-text label
+    assert "line-height" in row.label.text()  # set in comfortable lines, not packed

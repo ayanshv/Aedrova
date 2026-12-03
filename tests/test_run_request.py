@@ -105,3 +105,18 @@ def test_the_name_comes_from_the_package_or_the_folder(tmp_path):
 def test_a_free_port_is_a_real_unused_port():
     port = rr.free_port()
     assert 1024 < port < 65536
+
+
+def test_an_empty_project_folder_says_the_build_was_not_applied_yet(tmp_path):
+    folder = tmp_path / "empty-folder-connected-premium-2"
+    folder.mkdir()
+    plan = rr.plan_run(folder, ALL, port=1)
+    assert plan.command is None
+    assert "empty" in plan.problem
+    assert "Apply to project" in plan.problem
+    assert "run npm start" not in plan.problem  # it is not a question about commands
+
+
+def test_a_folder_with_only_hidden_files_counts_as_empty(tmp_path):
+    (tmp_path / ".DS_Store").write_text("x")
+    assert "empty" in rr.plan_run(tmp_path, ALL, port=1).problem

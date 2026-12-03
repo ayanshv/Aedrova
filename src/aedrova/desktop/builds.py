@@ -255,6 +255,17 @@ class BuildJob(QRunnable):
         try:
             if self.runner.cancelled.is_set():
                 raise BuildCancelled()
+            if not self.bud and not self.teammate:
+                from aedrova.agents import narration
+
+                self.signals.progress.emit(
+                    narration.mark(
+                        "This needs a build, so I'll plan it first, then build it and check "
+                        "how it turns out."
+                        if self.plan
+                        else "Plan ready. Building it now, then I'll check the result."
+                    )
+                )
             if self.teammate:
                 from aedrova.connectors.service import evidence
 

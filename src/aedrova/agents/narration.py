@@ -20,6 +20,15 @@ def unmark(line):
     return None
 
 
+def acknowledgement(project=""):
+    """The first line, shown the moment a request is accepted, before any model has answered.
+
+    It says what is genuinely about to happen, so it is never a guess about the answer.
+    """
+    where = f" and the connected project “{project}”" if project else ""
+    return f"Got it. I'm reading your request{where}, then I'll decide how to help."
+
+
 def clip(text):
     """At most two short sentences of plain prose. Code, lists and walls of text are not updates."""
     text = str(text)
