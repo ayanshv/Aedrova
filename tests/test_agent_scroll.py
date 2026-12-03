@@ -42,17 +42,22 @@ def hidden_below(window):
 
 
 def settle(qtbot, window):
-    """Scroll to the end once the layout has stopped growing. Slow CI runners lay out late."""
-    bar = window.messages.verticalScrollBar()
-    seen = []
+    """Scroll to the end, again as rows finish arriving, the way a person would.
 
-    def still():
+    Slow CI machines lay the checklist out late, so a single scroll can land short. A row the
+    person can never scroll to still fails: the deadline ends and the assertion checks it.
+    """
+    bar = window.messages.verticalScrollBar()
+
+    def reached():
         bar.setValue(bar.maximum())
-        seen.append(bar.maximum())
-        return len(seen) >= 3 and seen[-1] == seen[-2] == seen[-3]
+        return hidden_below(window) <= 0
 
     qtbot.wait(150)
-    qtbot.waitUntil(still, timeout=3000)
+    try:
+        qtbot.waitUntil(reached, timeout=3000)
+    except AssertionError:
+        pass  # the test's own assertion reports how far short it fell
     qtbot.wait(50)
 
 
