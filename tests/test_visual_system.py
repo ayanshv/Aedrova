@@ -17,7 +17,7 @@ def test_button_labels_carry_no_typed_arrows():
     offenders = [
         f"{path.name}: {match.group(0)}"
         for path in DESKTOP.glob("*.py")
-        for match in pattern.finditer(path.read_text())
+        for match in pattern.finditer(path.read_text(encoding="utf-8"))
     ]
     assert offenders == []
 

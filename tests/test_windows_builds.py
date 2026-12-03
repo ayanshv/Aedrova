@@ -50,6 +50,8 @@ def test_agent_process_gets_windows_variables_but_no_secrets(windows, monkeypatc
         monkeypatch.setenv(name, "value-" + name)
     monkeypatch.setenv("GITHUB_TOKEN", "synthetic")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic")
+    # The host's own PATH is passed on; on a Mac runner it holds Homebrew, which Windows has not.
+    monkeypatch.setenv("PATH", "C:\\Windows\\System32")
 
     result = runtime.environment()
 

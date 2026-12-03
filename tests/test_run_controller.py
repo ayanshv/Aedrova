@@ -3,6 +3,7 @@
 import base64
 import json
 import socket
+import sys
 
 import pytest
 
@@ -221,12 +222,22 @@ def test_screenshot_folders_are_private_and_old_ones_are_removed(tmp_path):
     folders = [new_folder(tmp_path) for _ in range(KEEP + 5)]
     kept = [p for p in tmp_path.iterdir() if p.is_dir()]
     assert len(kept) <= KEEP
-    assert folders[-1].exists() and oct(folders[-1].stat().st_mode & 0o777) == "0o700"
+    assert folders[-1].exists()
+    if sys.platform != "win32":  # Windows keeps it private through the profile folder's own access
+        assert oct(folders[-1].stat().st_mode & 0o777) == "0o700"
 
 
 # -- window list, approvals wording --------------------------------------------------------
 
 
+@pytest.fixture
+def on_a_mac(monkeypatch):
+    """These check the Mac's window list, picture and process tools. Windows has its own tests
+    in test_run_windows.py."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+
+@pytest.mark.usefixtures("on_a_mac")
 def test_windows_of_keeps_only_the_apps_own_ordinary_windows_largest_first(monkeypatch):
     listing = [
         {"id": 1, "pid": 50, "layer": 0, "width": 400, "height": 300, "title": "small"},
@@ -243,6 +254,7 @@ def test_windows_of_keeps_only_the_apps_own_ordinary_windows_largest_first(monke
     assert [w["id"] for w in capture.windows_of({50})] == [2, 1]
 
 
+@pytest.mark.usefixtures("on_a_mac")
 def test_windows_of_survives_a_broken_script(monkeypatch):
     class Done:
         stdout = "not json"
@@ -257,6 +269,7 @@ def test_windows_of_survives_a_broken_script(monkeypatch):
     assert capture.windows_of({1}) == []
 
 
+@pytest.mark.usefixtures("on_a_mac")
 def test_capture_without_a_result_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(capture.subprocess, "run", lambda *a, **k: None)
     with pytest.raises(ValueError, match="could not be captured"):
@@ -274,6 +287,7 @@ def test_the_approval_card_says_what_will_run(tmp_path):
     assert not automatic("RunApp", {"command": 5}, tmp_path)
 
 
+@pytest.mark.usefixtures("on_a_mac")
 def test_process_tree_and_ports_parse_system_output(monkeypatch):
     from aedrova.runner import process
 

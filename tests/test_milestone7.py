@@ -1,5 +1,6 @@
 """Account, project binding, and approved local-delivery journeys."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -59,10 +60,11 @@ def test_settings_persist_and_clear_private_identity_on_logout(qtbot, tmp_path):
     dialog.appearance.setCurrentIndex(dialog.appearance.findData("dark"))
     dialog.motion.setChecked(True)
     dialog.transparency.setChecked(True)
-    dialog.editor.setCurrentText("Finder")
+    files = "File Explorer" if sys.platform == "win32" else "Finder"  # the platform's choice
+    dialog.editor.setCurrentText(files)
     assert window.theme_mode == "dark"
     assert window.reduced_motion and window.reduced_transparency
-    assert window.settings.value("editor") == "Finder"
+    assert window.settings.value("editor") == files
     window.account_dialog.session_closed.emit()
     assert not dialog.name.text() and dialog.user is None
     assert not window.connected.active and not window.build_activity.isVisible()

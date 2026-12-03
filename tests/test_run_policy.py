@@ -79,6 +79,7 @@ def test_environment_keeps_no_secrets():
     assert set(env) == {"HOME", "PATH", "NO_COLOR", "CI", "BROWSER"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the sandbox-exec profile is the Mac's")
 def test_profile_limits_writes_and_hides_credentials(project, tmp_path):
     home = tmp_path / "home"
     profile = policy.sandbox_profile(project, home, (".ssh", ".aws"))
@@ -91,6 +92,7 @@ def test_profile_limits_writes_and_hides_credentials(project, tmp_path):
     assert profile.index("(deny file-write*)") < profile.index(f'(subpath "{project.resolve()}")')
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows paths cannot contain quotes")
 def test_quotes_in_a_path_cannot_break_out_of_the_profile(tmp_path):
     odd = tmp_path / 'a"b)(allow file-write*'
     odd.mkdir()
@@ -189,6 +191,6 @@ def test_only_one_app_at_a_time(project, monkeypatch):
 
 def test_refuses_where_there_is_no_sandbox(project, monkeypatch):
     monkeypatch.setattr(policy, "available", lambda: False)
-    with pytest.raises(policy.Refusal, match="not available|needs the macOS"):
+    with pytest.raises(policy.Refusal, match="not available|needs the macOS|Reinstall Aedrova"):
         AppProcess(project).start("npm run dev", ())
     assert Path(project).exists()

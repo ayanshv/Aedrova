@@ -135,7 +135,8 @@ def test_the_sandbox_being_unavailable_is_explained(qtbot, tmp_path, opened, mon
     qtbot.waitUntil(
         lambda: window.dot_query is None and bool(window.connected.agent_replies), timeout=5000
     )
-    assert "sandbox" in last_reply(window).lower() or "windows" in last_reply(window).lower()
+    reply = last_reply(window).lower()
+    assert "sandbox" in reply or "reinstall aedrova" in reply  # the Mac's reason, or Windows'
     assert FakeController.made == []
 
 
