@@ -42,9 +42,17 @@ def hidden_below(window):
 
 
 def settle(qtbot, window):
-    qtbot.wait(150)
+    """Scroll to the end once the layout has stopped growing. Slow CI runners lay out late."""
     bar = window.messages.verticalScrollBar()
-    bar.setValue(bar.maximum())
+    seen = []
+
+    def still():
+        bar.setValue(bar.maximum())
+        seen.append(bar.maximum())
+        return len(seen) >= 3 and seen[-1] == seen[-2] == seen[-3]
+
+    qtbot.wait(150)
+    qtbot.waitUntil(still, timeout=3000)
     qtbot.wait(50)
 
 
