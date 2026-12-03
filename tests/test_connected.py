@@ -49,9 +49,11 @@ def setup(qtbot, tmp_path):
     window.connected.timer.stop()
     # As a person would: the composer stays locked until the first messages arrive.
     qtbot.waitUntil(
-        lambda: not window.composer.locked
-        and not window.account_dialog.busy
-        and not window.connected.queue
+        lambda: (
+            not window.composer.locked
+            and not window.account_dialog.busy
+            and not window.connected.queue
+        )
     )
     return window, service
 

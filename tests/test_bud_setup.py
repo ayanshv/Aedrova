@@ -719,9 +719,20 @@ def test_reopening_visible_bud_setup_keeps_draft_without_refetch(editor, monkeyp
 
 def existing_bud(rows, window, name="Orbit"):
     row = dict(
-        id="bud-1", workspace_id="w", version=3, name=name, provider="github",
-        resource="owner/repository", shape="round", color="#4388F5", role="Research · notes",
-        instructions="", appearance="auto", status="Connected", last_sync=0, tools={},
+        id="bud-1",
+        workspace_id="w",
+        version=3,
+        name=name,
+        provider="github",
+        resource="owner/repository",
+        shape="round",
+        color="#4388F5",
+        role="Research · notes",
+        instructions="",
+        appearance="auto",
+        status="Connected",
+        last_sync=0,
+        tools={},
         permissions="Read-only repository",
     )
     rows[:] = [row]
@@ -731,8 +742,10 @@ def existing_bud(rows, window, name="Orbit"):
 
 def blank(dialog):
     return (
-        dialog.selected_id is None and dialog.current() is None
-        and dialog.pages.currentIndex() == 0 and not dialog.resource.text()
+        dialog.selected_id is None
+        and dialog.current() is None
+        and dialog.pages.currentIndex() == 0
+        and not dialog.resource.text()
         and dialog.name.text() != "Orbit"  # never the name an existing Bud already has
     )
 

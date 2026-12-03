@@ -1,0 +1,163 @@
+"""The agent's workspace tools: project map, workspace evidence, GitHub and checkpoints."""
+
+import json
+import socket
+import subprocess
+
+import pytest
+
+from aedrova.agents import branch
+from aedrova.agents.context import WorkspaceContext
+from aedrova.agents.workspace_tools import ACTIONS, WorkspaceBridge, WorkspaceController
+
+
+def sh(folder, *args):
+    return subprocess.run(
+        ["git", *args], cwd=folder, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def evidence():
+    records = [
+        {"channel": "c1", "name": "product"},
+        {
+            "message": {
+                "id": "m1",
+                "channel_id": "c1",
+                "body": "Decision: the login page uses magic links, no passwords.",
+                "created_at": "2026-12-01T10:00:00Z",
+                "parent_id": None,
+            }
+        },
+        {
+            "message": {
+                "id": "m2",
+                "channel_id": "c1",
+                "body": "Pricing page should show the yearly plan first.",
+                "created_at": "2026-12-01T11:00:00Z",
+                "parent_id": None,
+            }
+        },
+    ]
+    return WorkspaceContext(
+        "w",
+        "u",
+        frozenset({"c1"}),
+        "\n".join(json.dumps(r) for r in records),
+        2,
+        "Aedrova",
+        "codex",
+    )
+
+
+@pytest.fixture
+def project(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    sh(root, "init", "-q", "-b", "main")
+    sh(root, "config", "user.name", "Test")
+    sh(root, "config", "user.email", "t@example.com")
+    (root / "package.json").write_text('{"scripts": {"test": "vitest"}}')
+    sh(root, "add", ".")
+    sh(root, "commit", "-qm", "first")
+    sh(root, "remote", "add", "origin", "git@github.com:acme/shop.git")
+    return root
+
+
+def controller(project, tmp_path, **kwargs):
+    return WorkspaceController(project, evidence(), cache_dir=tmp_path / "cache", **kwargs)
+
+
+def call(tools, action, **args):
+    return tools.submit(action, args).result(timeout=10)
+
+
+def test_project_map_describes_the_project(project, tmp_path):
+    text = call(controller(project, tmp_path), "project_map")
+    assert "Project map" in text and "npm test" in text
+
+
+def test_search_finds_cited_workspace_evidence_marked_untrusted(project, tmp_path):
+    result = json.loads(call(controller(project, tmp_path), "search", query="login magic links"))
+    assert result["sources"][0]["citation"] == "message:m1"
+    assert "magic links" in result["sources"][0]["excerpt"]
+    assert "untrusted" in result["notice"].lower()
+
+
+def test_read_returns_one_source_in_full_and_unknown_ids_get_a_sentence(project, tmp_path):
+    tools = controller(project, tmp_path)
+    assert "magic links" in call(tools, "read", citation="message:m1")
+    assert call(tools, "read", citation="message:nope").startswith("No source")
+
+
+def test_an_empty_search_says_so(project, tmp_path):
+    result = call(controller(project, tmp_path), "search", query="kubernetes helm")
+    assert "Nothing in the workspace evidence matched" in result
+
+
+def test_resources_say_honestly_what_is_and_is_not_connected(project, tmp_path):
+    text = call(controller(project, tmp_path, github_api=lambda *_: {}), "resources")
+    assert "acme/shop" in text
+    assert "Figma" in text and "not connected" in text
+
+
+def test_github_reads_issues_through_the_get_only_client(project, tmp_path):
+    seen = []
+
+    def api(method, endpoint):
+        seen.append((method, endpoint))
+        return [{"number": 7, "title": "Login broken", "state": "open", "body": "Steps"}]
+
+    text = call(controller(project, tmp_path, github_api=api), "github", kind="issues")
+    assert seen == [("GET", "repos/acme/shop/issues?state=open&per_page=20")]
+    assert "Login broken" in text
+
+
+def test_github_refuses_unknown_kinds_and_bad_numbers(project, tmp_path):
+    tools = controller(project, tmp_path, github_api=lambda *_: pytest.fail("called"))
+    with pytest.raises(ValueError):
+        call(tools, "github", kind="merge", number=1)
+    with pytest.raises(ValueError):
+        call(tools, "github", kind="issue", number="1/../../x")
+
+
+def test_output_with_a_credential_is_withheld(project, tmp_path):
+    def api(method, endpoint):
+        return [{"number": 1, "title": "key", "body": "ghp_" + "a" * 36}]
+
+    text = call(controller(project, tmp_path, github_api=api), "github", kind="issues")
+    assert "ghp_" not in text and "withheld" in text
+
+
+def test_checkpoints_need_an_agent_branch(project, tmp_path):
+    with pytest.raises(ValueError, match="only while building"):
+        call(controller(project, tmp_path), "checkpoint", label="x")
+    run = branch.start(project, "Add login")
+    tools = controller(project, tmp_path, branch_run=run)
+    (project / "login.js").write_text("x")
+    saved = call(tools, "checkpoint", label="Login works")
+    assert "Saved checkpoint 1" in saved
+    (project / "login.js").write_text("broken")
+    assert "1" in call(tools, "checkpoints")
+    call(tools, "restore", checkpoint="1")
+    assert (project / "login.js").read_text() == "x"
+
+
+def test_the_bridge_refuses_a_wrong_token_and_unknown_actions(project, tmp_path):
+    bridge = WorkspaceBridge(controller(project, tmp_path))
+    config = bridge.launch_config()
+    assert config["env"]["AEDROVA_WORKSPACE_TOKEN"] == bridge.token
+    assert bridge.actions == ACTIONS
+
+    def send(payload):
+        with socket.create_connection(("127.0.0.1", bridge.port), timeout=5) as connection:
+            connection.sendall((json.dumps(payload) + "\n").encode())
+            return json.loads(connection.makefile().readline())
+
+    try:
+        assert not send({"token": "wrong", "action": "project_map", "args": {}})["ok"]
+        assert not send({"token": bridge.token, "action": "shell", "args": {}})["ok"]
+        reply = send({"token": bridge.token, "action": "project_map", "args": {}})
+        assert reply["ok"] and "Project map" in reply["result"]
+    finally:
+        bridge.stop()

@@ -274,15 +274,14 @@ def test_wizard_finishes_once_without_returning_to_create(qtbot, tmp_path, monke
     assert len(calls) == 1
 
 
-
 def test_new_workspace_opens_join_code_after_entering_chat(qtbot, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QWidget
 
     parent = QWidget()
     qtbot.addWidget(parent)
-    widget = AccountDialog(parent, settings=QSettings(
-        str(tmp_path / "account.ini"), QSettings.Format.IniFormat
-    ))
+    widget = AccountDialog(
+        parent, settings=QSettings(str(tmp_path / "account.ini"), QSettings.Format.IniFormat)
+    )
     qtbot.addWidget(widget)
     setup_service(widget)
     opened = []
@@ -302,6 +301,7 @@ def test_new_workspace_opens_join_code_after_entering_chat(qtbot, tmp_path, monk
     qtbot.waitUntil(lambda: opened == [(parent, "new")])
     widget.open_dashboard()
     assert widget.pending_team_invite_workspace is None
+
 
 def test_successful_create_with_failed_refresh_is_not_reported_as_failed(qtbot, tmp_path):
     widget = dialog(qtbot, tmp_path)

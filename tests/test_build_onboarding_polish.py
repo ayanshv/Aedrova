@@ -40,9 +40,7 @@ def test_result_finishing_in_another_channel_stays_with_original_chat(qtbot, tmp
     window, _ = setup(qtbot, tmp_path)
     qtbot.waitUntil(lambda: not window.account_dialog.busy)
     data = snapshot()
-    data["channels"].append(
-        {"id": "other", "workspace_id": "w", "name": "other", "private": False}
-    )
+    data["channels"].append({"id": "other", "workspace_id": "w", "name": "other", "private": False})
     window.connected.apply(data, [row()], "w", "c")
     monkeypatch.setattr(window.connected, "refresh", lambda: None)
     window.build_dialog = SimpleNamespace(

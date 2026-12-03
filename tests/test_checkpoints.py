@@ -93,3 +93,9 @@ def test_the_persons_own_branch_is_refused(run):
     theirs = branch.BranchRun(run.folder, "main", "main", run.base_commit)
     with pytest.raises(ValueError, match="agent branch"):
         checkpoints.create(theirs, "x")
+
+
+def test_undoing_the_run_removes_its_checkpoints(run):
+    checkpoints.create(run, "one")
+    branch.undo(run)
+    assert sh(run.folder, "for-each-ref", "refs/aedrova/") == ""

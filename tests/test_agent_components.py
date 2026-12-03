@@ -369,14 +369,19 @@ def bottom_is_reachable(window, card, qtbot):
     if bottom > viewport.height():
         feed = window.agent_feed
         bar = window.messages.verticalScrollBar()
-        print({
-            "card_bottom": bottom, "viewport_height": viewport.height(),
-            "scroll": bar.value(), "maximum": bar.maximum(),
-            "feed_height": feed.height(), "content_height": feed.widget().height(),
-            "measured": feed.content_height(viewport.width()),
-            "row_heights": [row.height() for row in feed.rows],
-            "following_bottom": window.messages._following_bottom(),
-        })
+        print(
+            {
+                "card_bottom": bottom,
+                "viewport_height": viewport.height(),
+                "scroll": bar.value(),
+                "maximum": bar.maximum(),
+                "feed_height": feed.height(),
+                "content_height": feed.widget().height(),
+                "measured": feed.content_height(viewport.width()),
+                "row_heights": [row.height() for row in feed.rows],
+                "following_bottom": window.messages._following_bottom(),
+            }
+        )
     return bottom <= viewport.height()
 
 

@@ -130,3 +130,4 @@ def check_build(folder):
     exe = str(Path(folder) / "Aedrova.exe")
     check_tool_server([exe, "--browser-mcp"], "aedrova-browser")
     check_tool_server([exe, "--run-mcp"], "aedrova-run")
+    check_tool_server([exe, "--workspace-mcp"], "aedrova-workspace")

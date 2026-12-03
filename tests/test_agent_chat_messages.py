@@ -326,7 +326,7 @@ def test_newest_chat_reply_offers_buttons_and_no_choice_links(qtbot, tmp_path, m
     card = holder.findChild(ChoiceCard)
     assert [b.text() for b in card.buttons] == ["CLI calculator", "Web calculator"]
     message = last.data(MESSAGE_ROLE)
-    assert 'aedrova-reply:choice-' not in view.delegate.document(message, 500).toHtml()
+    assert "aedrova-reply:choice-" not in view.delegate.document(message, 500).toHtml()
     card.buttons[0].click()
     assert sent == ["@Aedrova Please continue with this option: CLI calculator"]
     assert view.indexWidget(view.model().index(view.model().rowCount() - 1)) is None

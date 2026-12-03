@@ -814,7 +814,7 @@ class LocalRunner:
                 # that flattens them. A build with no tool servers does not need it.
                 relay = (
                     FlattenProxy(self.managed.base_url)
-                    if self.browser or (self.run_tools and not plan)
+                    if self.browser or self.workspace_tools or (self.run_tools and not plan)
                     else None
                 )
                 try:
@@ -893,6 +893,8 @@ class LocalRunner:
             command[2:2] = codex_browser(self.browser)
         if self.run_tools and not plan and tools_ready:
             command[2:2] = codex_browser(self.run_tools, "aedrova_run")
+        if self.workspace_tools and tools_ready:
+            command[2:2] = codex_browser(self.workspace_tools, "aedrova_workspace")
         provider_env = environment()
         if self.managed:
             access = self.managed

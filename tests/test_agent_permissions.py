@@ -183,7 +183,8 @@ def fake_server(
     tmp_path, monkeypatch, *, decision="decline", wrong_scope=False, policy="untrusted"
 ):
     binary = tmp_path / "fake-server"
-    body = """
+    body = (
+        """
 import sys,json
 assert 'app-server' in sys.argv
 assert 'features.network_proxy=true' in sys.argv and any('"pypi.org"="allow"' in a for a in sys.argv)
@@ -209,15 +210,13 @@ assert read()['result']['permissions']=={}
 send({'method':'item/completed','params':{'threadId':'thread','turnId':'turn','item':{'id':'message','type':'agentMessage','text':'Finished'}}})
 send({'method':'turn/completed','params':{'threadId':'thread','turn':{'id':'turn','status':'completed'}}})
 sys.stdin.read()
-""".replace("POLICY", repr(policy)).replace(
-        "THREAD", repr("other" if wrong_scope else "thread")
-    ).replace(
-        "DECISION", repr(decision)
+""".replace("POLICY", repr(policy))
+        .replace("THREAD", repr("other" if wrong_scope else "thread"))
+        .replace("DECISION", repr(decision))
     )
     binary.write_text(f"#!{sys.executable}\n" + body)
     binary.chmod(0o700)
     monkeypatch.setattr("aedrova.agents.runtime.executable", lambda _: str(binary))
-
 
     original = subprocess.Popen
 
@@ -411,7 +410,8 @@ def test_full_confirmation_and_permission_label_fit_the_theme(qtbot, tmp_path, t
 
 @pytest.mark.parametrize(
     # Full Access answers every request itself, so a change of access mid-build applies at once.
-    ("mode", "policy"), [("ask", "untrusted"), ("auto", "untrusted"), ("full", "untrusted")]
+    ("mode", "policy"),
+    [("ask", "untrusted"), ("auto", "untrusted"), ("full", "untrusted")],
 )
 def test_each_permission_mode_sets_the_agents_real_approval_policy(
     tmp_path, monkeypatch, mode, policy

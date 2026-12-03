@@ -126,6 +126,10 @@ def undo(run):
     git(run.folder, "clean", "-fdq")
     git(run.folder, "checkout", "-q", run.base_branch)
     git(run.folder, "branch", "-D", run.branch)
+    for ref in git(
+        run.folder, "for-each-ref", "--format=%(refname)", "refs/aedrova/checkpoints/" + run.branch
+    ).split():
+        git(run.folder, "update-ref", "-d", ref)  # the run's saved checkpoints go with it
 
 
 def _guard(run):

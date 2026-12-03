@@ -90,8 +90,10 @@ def test_older_history_and_thread_pages_are_merged(qtbot, tmp_path):
     window.connected.cache.clear()  # setup already loaded the default page
     window.connected.refresh()
     qtbot.waitUntil(
-        lambda: window.connected.cache.get("c", {}).get("m", {}).get("sequence") == 200
-        and not window.account_dialog.busy
+        lambda: (
+            window.connected.cache.get("c", {}).get("m", {}).get("sequence") == 200
+            and not window.account_dialog.busy
+        )
     )
     window.connected.load_older()
     qtbot.waitUntil(

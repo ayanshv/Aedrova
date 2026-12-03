@@ -43,3 +43,20 @@ def test_build_instructions_say_what_the_network_allows():
     text = runtime.instructions("Add a feature", "/tmp/context.jsonl", plan=False)
     assert "package registries" in text
     assert "other hosts are blocked" in text
+
+
+def test_the_workspace_tool_server_is_handed_to_codex(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_run(runner, project, prompt, *, plan, command, env):
+        seen["command"] = command
+        return "ok"
+
+    monkeypatch.setattr(runtime, "executable", lambda _name: sys.executable)
+    monkeypatch.setattr("aedrova.agents.codex_approvals.run", fake_run)
+    runner = runtime.LocalRunner(lambda _t: None)
+    runner.permission_mode = "full"
+    runner.workspace_tools = {"command": "aedrova", "args": ["--workspace-mcp"], "env": {"X": "1"}}
+    runner.run("codex", tmp_path, "Plan", plan=True)
+    text = joined(seen["command"])
+    assert 'mcp_servers.aedrova_workspace.args=["--workspace-mcp"]' in text

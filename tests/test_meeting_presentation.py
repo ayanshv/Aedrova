@@ -123,8 +123,9 @@ def test_disabling_incoming_video_clears_mailbox_and_only_unsubscribes_video(qap
     worker = CallWorker(None, workspace="w", channel="c", user="self")
     video = SimpleNamespace(kind=rtc.TrackKind.KIND_VIDEO, set_subscribed=Mock())
     audio = SimpleNamespace(kind=rtc.TrackKind.KIND_AUDIO, set_subscribed=Mock())
-    worker.room = SimpleNamespace(remote_participants={"peer": SimpleNamespace(
-        track_publications={"v": video, "a": audio})})
+    worker.room = SimpleNamespace(
+        remote_participants={"peer": SimpleNamespace(track_publications={"v": video, "a": audio})}
+    )
     worker.frames = {"peer/camera": image(), "camera": image()}
 
     async def run():

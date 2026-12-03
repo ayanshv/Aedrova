@@ -7,7 +7,7 @@ from aedrova.agents.ledger import RunLedger
 
 PAGE = (
     'unexpected status 403 Forbidden: <!DOCTYPE html>\n<html lang="en">\n <head>\n '
-    "<meta charset=\"utf-8\" />\n <title>Blocked</title>\n <style>@font-face {font-family: "
+    '<meta charset="utf-8" />\n <title>Blocked</title>\n <style>@font-face {font-family: '
     '"Roobert";}</style></head><body>Blocked</body></html>, url: '
     "https://example.onrender.com/gateway/codex/v1/responses, cf-ray: a6262bea1eecceb5-SJC"
 )

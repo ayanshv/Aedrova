@@ -164,6 +164,19 @@ class ContextJob(QRunnable):
         deliver(self.signals.finished, {"generation": self.generation, "result": result})
 
 
+WORKSPACE_TOOLS_BRIEF = (
+    "\nAedrova's workspace tools are available: project_map, workspace_search and "
+    "workspace_read (the team's chat, meetings, decisions and product memory for this run), "
+    "connected_resources, read_resource and github (the project's issues and pull requests). "
+    "Use them to find requirements and decisions before you change code, instead of asking "
+    "the person for something the workspace already says."
+)
+CHECKPOINT_BRIEF = (
+    " Save a checkpoint when a meaningful part works, and restore_checkpoint to go back when "
+    "an approach fails."
+)
+
+
 def resumed_branch(session):
     """The agent branch a saved session worked on, if it is still the one checked out."""
     folder = Path(session.get("project", "")).expanduser()
@@ -256,18 +269,38 @@ class BuildJob(QRunnable):
             result, before = again, after
         return result
 
+    def start_workspace_tools(self, branch_run):
+        """Project, workspace and checkpoint tools for the agent, or None if they cannot start."""
+        from aedrova.agents.workspace_tools import WorkspaceBridge, WorkspaceController
+
+        try:
+            controller = WorkspaceController(
+                self.project,
+                self.context,
+                cache_dir=self.map_cache(),
+                branch_run=branch_run,
+                emit=self.runner.emit,
+            )
+            bridge = WorkspaceBridge(controller)
+            self.runner.workspace_tools = bridge.launch_config()
+        except OSError:
+            return None
+        return controller, bridge
+
+    def map_cache(self):
+        return (
+            self.ledger.directory / "project-maps"
+            if self.ledger
+            else Path(tempfile.gettempdir()) / "aedrova-project-maps"
+        )
+
     def project_map_text(self):
         """A short map of the project so the agent starts oriented. Never fatal."""
         from aedrova.agents import project_map
 
         folder = self.project if self.project is not None else self.repository
         try:
-            cache = (
-                self.ledger.directory / "project-maps"
-                if self.ledger
-                else Path(tempfile.gettempdir()) / "aedrova-project-maps"
-            )
-            return project_map.summary(project_map.cached(Path(folder), cache))
+            return project_map.summary(project_map.cached(Path(folder), self.map_cache()))
         except (OSError, ValueError):
             return ""
 
@@ -307,6 +340,7 @@ class BuildJob(QRunnable):
         retention_lease = None
         branch_run = None
         run_tools = None
+        workspace_tools = None
         direct = False
         started = time.monotonic()
         try:
@@ -487,6 +521,9 @@ class BuildJob(QRunnable):
                     + CONTINUE_TURN
                     + f" The workspace evidence for this run is now at {context_file}."
                 )
+            workspace_tools = self.start_workspace_tools(branch_run if not self.plan else None)
+            if workspace_tools:
+                prompt += WORKSPACE_TOOLS_BRIEF + (CHECKPOINT_BRIEF if not self.plan else "")
             polishing = bool(run_tools and branch_run and not self.bud and not self.teammate)
             untouched = fingerprint(self.project) if polishing else None
             result = CodingAdapter(self.provider, self.runner).execute(
@@ -607,6 +644,10 @@ class BuildJob(QRunnable):
                 run_tools[0].shutdown()  # the app stops with the run
                 run_tools[1].stop()
                 self.runner.run_tools = None
+            if workspace_tools:
+                workspace_tools[0].shutdown()
+                workspace_tools[1].stop()
+                self.runner.workspace_tools = None
             if self.runner.run_dir:
                 shutil.rmtree(self.runner.run_dir, ignore_errors=True)
             if retention_lease:

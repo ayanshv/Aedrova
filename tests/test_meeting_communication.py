@@ -216,8 +216,12 @@ def test_closing_call_clears_channel_chat_and_pending_draft(qtbot):
 
     worker = Worker()
     service = SimpleNamespace(user=SimpleNamespace(id="self"), message_page=lambda *a, **k: [])
-    call = MeetingCall(None, worker, devices=DeviceCheck(backend=Backend()),
-        channel_chat=dict(service=service, channel="c", user="self"))
+    call = MeetingCall(
+        None,
+        worker,
+        devices=DeviceCheck(backend=Backend()),
+        channel_chat=dict(service=service, channel="c", user="self"),
+    )
     qtbot.addWidget(call)
     call.call_state("Connected")
     call.show_chat()

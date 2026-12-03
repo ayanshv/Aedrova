@@ -41,7 +41,9 @@ def test_a_running_request_does_not_move_the_meter(meter):
 def test_a_hold_filling_the_window_is_not_announced_as_the_limit(meter):
     meter.show_balance(
         balance(
-            available=0, five_hour_spent=1_000_000, five_hour_settled=100_000,
+            available=0,
+            five_hour_spent=1_000_000,
+            five_hour_settled=100_000,
             weekly_settled=100_000,
         )
     )
@@ -51,7 +53,9 @@ def test_a_hold_filling_the_window_is_not_announced_as_the_limit(meter):
 def test_a_really_used_up_window_still_says_so(meter):
     meter.show_balance(
         balance(
-            available=0, five_hour_spent=1_000_000, five_hour_settled=1_000_000,
+            available=0,
+            five_hour_spent=1_000_000,
+            five_hour_settled=1_000_000,
             weekly_settled=1_000_000,
         )
     )

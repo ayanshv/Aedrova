@@ -417,8 +417,6 @@ def test_build_plan_then_approval_and_worker_cleanup(qtbot, tmp_path, monkeypatc
             else "Implemented; tests passed."
         )
 
-
-
     from aedrova.agents.routing import Candidate
 
     monkeypatch.setattr(

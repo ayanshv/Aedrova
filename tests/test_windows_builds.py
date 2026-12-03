@@ -61,9 +61,7 @@ def test_agent_process_gets_windows_variables_but_no_secrets(windows, monkeypatc
     assert "/opt/homebrew/bin" not in result["PATH"]
 
 
-def test_windows_build_is_sandboxed_and_limited_to_the_project_copy(
-    windows, monkeypatch, tmp_path
-):
+def test_windows_build_is_sandboxed_and_limited_to_the_project_copy(windows, monkeypatch, tmp_path):
     packaged(monkeypatch, tmp_path)
     home = tmp_path / "home"
     project = home / "builds/one/project"

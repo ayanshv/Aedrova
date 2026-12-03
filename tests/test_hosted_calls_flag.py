@@ -22,9 +22,7 @@ def test_source_runs_keep_hosted_calls(monkeypatch, tmp_path):
 def test_packaged_config_decides(monkeypatch, tmp_path):
     configure(monkeypatch, tmp_path, {"hosted_calls_enabled": False})
     assert hosted_calls.hosted_calls_enabled() is False
-    (tmp_path / "assets/public-config.json").write_text(
-        json.dumps({"hosted_calls_enabled": True})
-    )
+    (tmp_path / "assets/public-config.json").write_text(json.dumps({"hosted_calls_enabled": True}))
     assert hosted_calls.hosted_calls_enabled() is True
 
 

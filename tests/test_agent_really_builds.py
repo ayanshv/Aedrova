@@ -129,14 +129,16 @@ def test_starting_a_build_does_not_revoke_its_own_permission(
             timeout=15000,
         )
     except Exception:
-        print({
-            "rows": queue.ledger.rows("u", "w"),
-            "status": window.build_dialog.status.text(),
-            "response": window.build_dialog.response.toPlainText(),
-            "output": window.build_dialog.output.toPlainText(),
-            "pending": window.build_dialog.pending,
-            "authorized": window.build_dialog.background_authorized(),
-        })
+        print(
+            {
+                "rows": queue.ledger.rows("u", "w"),
+                "status": window.build_dialog.status.text(),
+                "response": window.build_dialog.response.toPlainText(),
+                "output": window.build_dialog.output.toPlainText(),
+                "pending": window.build_dialog.pending,
+                "authorized": window.build_dialog.background_authorized(),
+            }
+        )
         raise
 
 

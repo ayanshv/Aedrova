@@ -21,9 +21,7 @@ SOURCE = Path(__file__).parents[1] / "src/aedrova"
 @pytest.fixture
 def windows_default_encoding(monkeypatch):
     """What an English Windows machine does when code does not name an encoding."""
-    monkeypatch.setattr(
-        io, "text_encoding", lambda encoding, stacklevel=2: encoding or "cp1252"
-    )
+    monkeypatch.setattr(io, "text_encoding", lambda encoding, stacklevel=2: encoding or "cp1252")
     monkeypatch.setattr(subprocess, "_text_encoding", lambda: "cp1252")
 
 
@@ -35,9 +33,7 @@ def rundown(tmp_path, monkeypatch, answer):
     )
     monkeypatch.setattr(
         "aedrova.desktop.dot_analysis.ManagedClient",
-        lambda *a: SimpleNamespace(
-            begin=lambda *a: SimpleNamespace(model="m"), close=lambda: None
-        ),
+        lambda *a: SimpleNamespace(begin=lambda *a: SimpleNamespace(model="m"), close=lambda: None),
     )
     monkeypatch.setattr(LocalRunner, "answer", answer)
     service = SimpleNamespace(
@@ -69,9 +65,11 @@ def test_project_rundown_handles_characters_outside_cp1252(
     def answer(self, provider, project, prompt, **kw):
         seen.append((project / "context.jsonl").read_text(encoding="utf-8"))
         rows = [json.loads(line) for line in kw["context"].splitlines() if line]
-        return "Rundown [" + next(
-            r["project_file"]["citation"] for r in rows if "project_file" in r
-        ) + "]"
+        return (
+            "Rundown ["
+            + next(r["project_file"]["citation"] for r in rows if "project_file" in r)
+            + "]"
+        )
 
     result = rundown(tmp_path, monkeypatch, answer)
 

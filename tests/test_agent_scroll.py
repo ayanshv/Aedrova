@@ -16,9 +16,7 @@ def building(qtbot, tmp_path):
     window, _ = setup(qtbot, tmp_path)
     window.resize(1200, 620)
     window.show()
-    window.connected.cache["c"] = {
-        f"m{n}": {**row(f"m{n}"), "sequence": n + 1} for n in range(12)
-    }
+    window.connected.cache["c"] = {f"m{n}": {**row(f"m{n}"), "sequence": n + 1} for n in range(12)}
     window.connected.render_local_messages()
     qtbot.wait(100)
     window.agent_feed.set_status("Aedrova", BUILD[0])

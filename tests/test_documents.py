@@ -65,9 +65,7 @@ def test_download_contains_the_document_and_not_the_reply(qtbot, tmp_path, monke
     import aedrova.desktop.documents as documents
 
     real = documents.safe_document
-    monkeypatch.setattr(
-        documents, "safe_document", lambda text: written.append(text) or real(text)
-    )
+    monkeypatch.setattr(documents, "safe_document", lambda text: written.append(text) or real(text))
 
     window.messages.activate_message_link(message, ACTION_PREFIX + "document-0-pdf")
 

@@ -454,3 +454,30 @@ def test_the_build_reply_lists_the_checks_aedrova_saw(qtbot, tmp_path, monkeypat
     # The reply is rendered Markdown, so the code marks are gone from its plain text.
     assert "Tests: pytest -q passed" in text
     assert "Build: npm run build failed (exit 2)" in text
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_both_phases_get_workspace_tools_and_only_the_build_gets_checkpoints(
+    qtbot, tmp_path, monkeypatch
+):
+    window, _root = configured(qtbot, tmp_path, monkeypatch)
+    seen = []
+
+    def run(self, provider, project, prompt, *, plan):
+        seen.append((plan, self.workspace_tools, "restore_checkpoint" in prompt))
+        if plan:
+            return "Add hello.py. Sources: none needed"
+        (project / "hello.py").write_text("x = 1\n")
+        return "Built."
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Add hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    assert seen[0][0] is True and seen[0][2] is False  # planning: no checkpoints
+    assert all(checkpoint for plan, _, checkpoint in seen[1:] if not plan)  # every build call
+    assert any(not plan for plan, _, _ in seen)
+    for _plan, config, _ in seen:
+        assert config["args"][-1] in {"aedrova.agents.workspace_mcp", "--workspace-mcp"}
+        assert "AEDROVA_WORKSPACE_TOKEN" in config["env"]
+    assert dialog.job.runner.workspace_tools is None  # stopped with the run

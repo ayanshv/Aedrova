@@ -36,6 +36,7 @@ def main():
     parser.add_argument("--height", type=int, default=940)
     parser.add_argument("--browser-mcp", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--run-mcp", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--workspace-mcp", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.browser_mcp:  # the agent's browser tool server: no window, just the tools
         from aedrova.browser.mcp_server import main as serve_browser_tools
@@ -46,6 +47,11 @@ def main():
         from aedrova.runner.mcp_server import main as serve_run_tools
 
         serve_run_tools()
+        return
+    if args.workspace_mcp:  # the agent's project, workspace and checkpoint tool server
+        from aedrova.agents.workspace_mcp import main as serve_workspace_tools
+
+        serve_workspace_tools()
         return
 
     os.environ["QT_MEDIA_BACKEND"] = "ffmpeg"

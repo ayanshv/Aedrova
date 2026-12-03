@@ -68,9 +68,7 @@ def test_update_origin_cannot_contain_credentials_or_paths(origin):
         check_release(origin)
 
 
-@pytest.mark.parametrize(
-    "changes", [{"architecture": []}, {"sha256": None}, {"minimum_macos": 14}]
-)
+@pytest.mark.parametrize("changes", [{"architecture": []}, {"sha256": None}, {"minimum_macos": 14}])
 def test_invalid_field_types_have_readable_errors(changes):
     with pytest.raises(ValueError):
         validate_release(release(**changes))
