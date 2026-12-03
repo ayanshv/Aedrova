@@ -122,10 +122,21 @@ def test_starting_a_build_does_not_revoke_its_own_permission(
         assert binding(window)["provider"] == provider
     finally:
         gate.set()
-    qtbot.waitUntil(
-        lambda: [r["state"] for r in queue.ledger.rows("u", "w")] == ["completed"] * 2,
-        timeout=15000,
-    )
+    try:
+        qtbot.waitUntil(
+            lambda: [r["state"] for r in queue.ledger.rows("u", "w")] == ["completed"] * 2,
+            timeout=15000,
+        )
+    except Exception:
+        print({
+            "rows": queue.ledger.rows("u", "w"),
+            "status": window.build_dialog.status.text(),
+            "response": window.build_dialog.response.toPlainText(),
+            "output": window.build_dialog.output.toPlainText(),
+            "pending": window.build_dialog.pending,
+            "authorized": window.build_dialog.background_authorized(),
+        })
+        raise
 
 
 def test_the_build_prompt_demands_tool_calls_before_any_report(tmp_path):

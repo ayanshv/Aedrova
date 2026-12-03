@@ -52,6 +52,11 @@ jobs:
           tests/test_shell.py::test_bento_reflows_and_document_tile_opens
       - name: Shared build review loading and settings layout
         run: uv run pytest -v -x -o faulthandler_timeout=90 tests/test_build_evidence.py tests/test_settings_structure.py
+      - name: Windows queued build regression
+        if: runner.os == 'Windows'
+        run: >-
+          uv run pytest -v -x -o faulthandler_timeout=30
+          tests/test_agent_really_builds.py::test_starting_a_build_does_not_revoke_its_own_permission
       - name: Account, chat, AI, connectors and desktop regressions
         run: >-
           uv run pytest -v -x -o faulthandler_timeout=90
