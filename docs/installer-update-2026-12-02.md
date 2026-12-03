@@ -84,3 +84,28 @@ atomic push: protected `main` prohibits force pushes and requires a PR plus the
 have trailers. Removing them requires a repository administrator to arrange an
 approved one-time history rewrite at GitHub **Aedrova-website → Settings → Rules →
 Rulesets**. This does not block the installer objects; no protection was disabled.
+
+## Second update, December 2 (both installers from `1f22241`)
+
+Both beta objects were replaced with builds from release commit `1f22241`, which adds the
+Windows root-path fix for remembered rules and the CI-safe widget tests on top of `a7a65c8`.
+
+- Mac: `aedrova-beta/Aedrova.dmg`, 540,250,340 bytes, SHA-256
+  `b844d4c491279d2c983ab74b7dc63037ec97242c8de7280a62c33458f93b1148`. Developer ID signed,
+  notarized and stapled; Gatekeeper accepts the app and the DMG; the bundled config names the
+  staging project and included AI; the packaged smoke launch passed.
+- Windows: `aedrova-beta/Aedrova-windows.zip`, 493,323,801 bytes, SHA-256
+  `6d86962d645b614379fdb95f5a620f57e85385ada3eeece30d0903b7e0eb887b`, from CI run
+  https://github.com/ayanshv/Aedrova/actions/runs/47054355688 (artifact `15694523451`).
+  The packaged config names staging, the executable hash matches the build manifest and the
+  packaged startup smoke passed.
+- Both uploads were downloaded back from R2 and matched. The objects they replaced (Mac
+  `92633cad…`, Windows `2def8071…`) are saved under
+  `work/installer-release-2026-12-02b/rollback` in the original checkout.
+- Local full suite on `1f22241`: 2,213 passed. Windows CI desktop checks had one failure,
+  `test_commit_follows_the_agent_allowance[auto-True]` (the test repository stayed on `main`),
+  and stopped there. The owner chose to publish anyway because Windows agent builds are already
+  unverified. The website click-through on `/plans` still needs the owner, because it is behind
+  the beta password.
+- Staging received the three missing push migrations on December 2; all four new migrations
+  are now present there.
