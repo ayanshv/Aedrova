@@ -11,6 +11,21 @@ QUESTION = {
 }
 
 
+HOSTS = []
+
+
+def hosted(qtbot, widget):
+    """Show a widget the way the app does: inside a window, never as a window of its own."""
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    host = QWidget()
+    QVBoxLayout(host).addWidget(widget)
+    qtbot.addWidget(host)
+    host.show()
+    HOSTS.append(host)  # keep the window alive for the whole test
+    return widget
+
+
 def scrollable_window(qtbot, tmp_path):
     window, _ = setup(qtbot, tmp_path)
     window.resize(1000, 520)
@@ -191,19 +206,29 @@ def test_new_updates_and_approvals_are_announced_to_screen_readers(qtbot, monkey
 
     events = []
     monkeypatch.setattr(QAccessible, "isActive", staticmethod(lambda: True))
+    # Read what each event says the moment it fires; never keep Qt's event objects.
     monkeypatch.setattr(
-        QAccessible, "updateAccessibility", staticmethod(lambda event: events.append(event))
+        QAccessible,
+        "updateAccessibility",
+        staticmethod(
+            lambda event: events.append(
+                (
+                    event.type(),
+                    event.object().accessibleName(),
+                    event.object().accessibleDescription(),
+                )
+            )
+        ),
     )
     update = UpdateRow("I built the layout.")
     approval = ApprovalCard("Bash", {"command": "ls"})
     for widget in (update, approval):
-        qtbot.addWidget(widget)
-        widget.show()
-    alerts = [e for e in events if e.type() == QAccessible.Event.Alert]
-    names = [e.object().accessibleName() for e in alerts]
+        hosted(qtbot, widget)
+    alerts = [event for event in events if event[0] == QAccessible.Event.Alert]
+    names = [name for _, name, _ in alerts]
     assert any("Update from the agent" in name for name in names)
     assert any("Approval needed" in name for name in names)
-    descriptions = [e.object().accessibleDescription() for e in alerts]
+    descriptions = [description for _, _, description in alerts]
     assert "I built the layout." in descriptions  # the words themselves are read out
 
 
@@ -217,7 +242,5 @@ def test_nothing_is_sent_when_no_screen_reader_is_running(qtbot, monkeypatch):
     monkeypatch.setattr(
         QAccessible, "updateAccessibility", staticmethod(lambda event: events.append(event))
     )
-    row = UpdateRow("Quiet.")
-    qtbot.addWidget(row)
-    row.show()
+    hosted(qtbot, UpdateRow("Quiet."))
     assert events == []

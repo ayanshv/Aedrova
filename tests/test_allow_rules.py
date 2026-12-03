@@ -131,3 +131,22 @@ def test_remembered_rules_are_described_in_plain_words():
     ]
     assert rules.describe_rules([]) == []
     assert rules.describe_rules([{"kind": "unknown"}, None, {"kind": "command"}]) == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/etc/passwd",
+        "\\Windows\\System32",
+        "C:\\Users\\me\\.ssh\\id_rsa",
+        "c:/temp/x",
+        "\\\\server\\share",
+    ],
+)
+def test_paths_that_leave_the_project_on_any_system_count_as_absolute(value):
+    assert rules.looks_absolute(value)
+
+
+@pytest.mark.parametrize("value", ["README.md", "src/app.py", "src\\app.py", "./notes.txt"])
+def test_project_paths_do_not_count_as_absolute(value):
+    assert not rules.looks_absolute(value)

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 SHELLS = {"zsh", "bash", "sh"}
 
@@ -106,6 +106,19 @@ def shape(words):
     return None
 
 
+def looks_absolute(value):
+    """True for a path that starts outside the project on any system, not just this one.
+
+    On Windows "/etc/passwd" has no drive, so Path calls it relative; it still points at the
+    root of the drive, outside the project.
+    """
+    return (
+        value.startswith(("/", "\\"))
+        or PureWindowsPath(value).drive != ""
+        or Path(value).is_absolute()
+    )
+
+
 def safe_paths(words, project=None):
     """Whether no argument points outside the project or at a secret."""
     root = Path(project).resolve() if project is not None else None
@@ -117,7 +130,7 @@ def safe_paths(words, project=None):
             return False
         if value.startswith("~") or ".." in Path(value).parts:
             return False
-        if Path(value).is_absolute():
+        if looks_absolute(value):
             if root is None or not Path(value).resolve().is_relative_to(root):
                 return False
     return True

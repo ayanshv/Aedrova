@@ -6,6 +6,20 @@ from test_unread_line import make_view
 
 from aedrova.desktop import motion
 
+HOSTS = []
+
+
+def hosted(qtbot, widget):
+    """Show a widget the way the app does: inside a window, never as a window of its own."""
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    host = QWidget()
+    QVBoxLayout(host).addWidget(widget)
+    qtbot.addWidget(host)
+    host.show()
+    HOSTS.append(host)  # keep the window alive for the whole test
+    return widget
+
 
 def shown_view(qtbot):
     view = make_view(qtbot)
@@ -17,9 +31,7 @@ def shown_view(qtbot):
 def test_a_new_update_eases_in_and_then_leaves_no_effect_behind(qtbot):
     from aedrova.desktop.agent_components import UpdateRow
 
-    row = UpdateRow("I built the layout.")
-    qtbot.addWidget(row)
-    row.show()
+    row = hosted(qtbot, UpdateRow("I built the layout."))
     assert row.graphicsEffect() is not None  # fading in right now
     qtbot.waitUntil(lambda: row.graphicsEffect() is None, timeout=2000)  # and it cleans up
 
@@ -28,9 +40,7 @@ def test_with_reduced_motion_an_update_only_fades_briefly(qtbot, monkeypatch):
     from aedrova.desktop.agent_components import UpdateRow
 
     monkeypatch.setattr(motion, "reduced", lambda: True)
-    row = UpdateRow("Quiet.")
-    qtbot.addWidget(row)
-    row.show()
+    row = hosted(qtbot, UpdateRow("Quiet."))
     qtbot.waitUntil(lambda: row.graphicsEffect() is None, timeout=1000)
 
 
