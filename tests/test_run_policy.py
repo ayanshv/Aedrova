@@ -49,6 +49,8 @@ def test_plain_start_commands_are_accepted(project, command):
         "bash run.sh",
         "rm -rf build",
         "python3 /etc/passwd",
+        "node C:/Users/x/secret.js",  # a Windows drive
+        "node D:secret.js",  # drive-relative, still another drive
         "python3 ../outside.py",
         "x" * 500,
         "node 'unclosed",

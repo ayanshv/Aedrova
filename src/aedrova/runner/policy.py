@@ -15,6 +15,8 @@ import shlex
 import sys
 from pathlib import Path
 
+from aedrova.agents.allow_rules import looks_absolute
+
 ACTIONS = {"start", "stop", "status", "logs", "screenshot"}
 MAX_COMMAND = 400
 MAX_LOG_LINES = 200
@@ -138,7 +140,9 @@ def check_command(command, project):
         if arg.startswith("-"):
             continue
         candidate = Path(arg)
-        if candidate.is_absolute() and not candidate.resolve().is_relative_to(root):
+        # The same rule as remembered allow rules: "/etc/passwd" has no drive on Windows, so
+        # Path calls it relative, yet it points outside the project.
+        if looks_absolute(arg) and not candidate.resolve().is_relative_to(root):
             raise Refusal("Paths in the command must be inside your project folder.")
         if ".." in candidate.parts:
             raise Refusal("Paths in the command must stay inside your project folder.")
