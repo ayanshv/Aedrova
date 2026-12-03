@@ -737,11 +737,13 @@ def test_the_background_chip_spinner_turns_smoothly_on_its_own_clock(fresh_windo
     flow = show_setup(fresh_window, qtbot)
     chip = flow.readiness
     chip.icon.state = "running"
+    angles = [chip.icon.angle]
+    chip.turn.timeout.connect(lambda: angles.append(chip.icon.angle))
     chip.turn.start()
-    before = chip.icon.angle
-    qtbot.wait(150)
-    steps = (chip.icon.angle - before) % 360
-    assert steps >= 36  # several small turns, not one jump per refresh
+    # Wait for the ticks themselves: a busy CI machine fires the timer late, not differently.
+    qtbot.waitUntil(lambda: len(angles) >= 4, timeout=3000)
+    steps = [(after - before) % 360 for before, after in zip(angles, angles[1:], strict=False)]
+    assert all(0 < step <= 15 for step in steps)  # several small turns, not one jump per refresh
     assert chip.turn.interval() <= 40 and chip.timer.interval() >= 1000
     chip.turn.stop()
 
