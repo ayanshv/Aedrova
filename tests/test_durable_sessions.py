@@ -288,3 +288,17 @@ def test_a_resumed_run_records_its_own_session(tmp_path):
     job.runner.on_session("thread-9")
     assert ledger.session(run_id)["thread"] == "thread-9"
     assert ledger.session(run_id)["home"] == str(home)
+
+
+def test_stopping_a_run_reports_cancelled_not_a_failure(tmp_path, monkeypatch):
+    from aedrova.agents.runtime import BuildCancelled, Incomplete
+
+    runner = runner_for(tmp_path, timeout=10)
+
+    def stopped(*_args, **_kwargs):
+        runner.cancelled.set()  # the person pressed Stop and the provider exited
+        raise Incomplete("no result")
+
+    monkeypatch.setattr(runner, "_run_codex", stopped)
+    with pytest.raises(BuildCancelled):
+        runner.run("codex", tmp_path, "Build", plan=False)

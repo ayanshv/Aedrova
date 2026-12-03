@@ -24,7 +24,7 @@ PATTERNS = (
         r"\b((npm|pnpm|yarn|bun)( run)? build|next build|vite build|cargo build|go build|dotnet build|swift build|xcodebuild|gradle(w)? (build|assemble)|mvn (package|install)|make\b|python -m build|uv build)",  # noqa: E501
     ),
 )
-LOOKS = r"^\s*(\S*/)?(rg|grep|cat|sed|head|tail|less|ls|find|echo|which|git (log|show|diff|grep))\b"
+LOOKS = r"^\s*(\S*/)?(rg|grep|cat|sed|head|tail|less|ls|find|echo|printf|which|type|command -v|git (log|show|diff|grep))\b"  # noqa: E501
 LABELS = {"test": "Tests", "lint": "Lint", "typecheck": "Type check", "build": "Build"}
 
 

@@ -42,3 +42,9 @@ def test_a_build_that_changed_files_but_ran_no_checks_says_so():
 def test_a_command_with_no_exit_code_was_not_run():
     text = checks.report([result("pytest", None)])
     assert "did not run" in text
+
+
+def test_looking_for_a_tool_is_not_running_a_check():
+    assert checks.kind("/bin/zsh -c 'command -v bun; command -v tsc; ls src'") is None
+    assert checks.kind("which pytest") is None
+    assert checks.kind("printf '%s' \"$PATH\"; npm --version") is None

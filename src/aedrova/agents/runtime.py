@@ -775,7 +775,11 @@ class LocalRunner:
             marker = self.progress_marker()
             try:
                 return self._codex_once(project, prompt, plan=plan)
-            except (Incomplete, Dropped) as exc:
+            except RuntimeError as exc:
+                if self.cancelled.is_set():
+                    raise BuildCancelled() from exc  # the person stopped it; not a failure
+                if not isinstance(exc, (Incomplete, Dropped)):
+                    raise
                 if (
                     self.cancelled.is_set()
                     or self.session_home is None  # only a kept session can be carried on
