@@ -89,8 +89,10 @@ def test_clicking_it_returns_to_the_live_end_and_it_hides(qtbot):
     view.verticalScrollBar().setValue(0)
     view.update_working_pill()
     view.working_pill.click()
+    # Wait for the scroll to arrive. Stopping at exactly 24 px still counts as away, so a check
+    # made mid-scroll could see the pill rightly still shown.
     qtbot.waitUntil(
-        lambda: view.verticalScrollBar().value() >= view.verticalScrollBar().maximum() - 24
+        lambda: view.verticalScrollBar().value() >= view.verticalScrollBar().maximum()
     )
     view.update_working_pill()
     assert not view.working_pill.isVisible()
