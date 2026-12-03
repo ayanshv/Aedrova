@@ -385,28 +385,15 @@ def test_a_real_sandboxed_window_is_found_and_captured(project, tmp_path):
     app = process.AppProcess(project)
     try:
         app.start(f"{Path(sys.executable).name} window.py", ())
-        deadline, windows = time.monotonic() + 120, []
+        deadline, windows, shown = time.monotonic() + 120, [], False
+        started = time.monotonic()
         while app.running and not windows and time.monotonic() < deadline:
             time.sleep(0.5)
             windows = capture.windows_of(app.pids())
+            if not windows and not shown and time.monotonic() - started > 10:
+                shown = True
+                show_where_the_app_is(app)
         print("pids", app.pids(), "windows", windows, "output", app.logs())
-        if not windows:  # show where the sandboxed app really is
-            table = process.windows_process_table()
-            names = {pid: (parent, name) for pid, parent, name in table}
-            for pid, parent, name in table:
-                if name.lower() in {"python.exe", "pythonw.exe", "codex.exe"} or "codex" in (
-                    name.lower()
-                ):
-                    chain, step = [], parent
-                    while step in names and len(chain) < 6:
-                        chain.append(f"{step}:{names[step][1]}")
-                        step = names[step][0]
-                    print("process", pid, name, "parents", " <- ".join(chain))
-            from aedrova.runner import win_capture
-
-            for window in win_capture.top_level_windows():
-                if window["title"]:
-                    print("window", window)
         assert windows, app.logs()
         time.sleep(1)
         shot = capture.capture(windows[0]["id"], tmp_path / "shot.png")
@@ -416,3 +403,41 @@ def test_a_real_sandboxed_window_is_found_and_captured(project, tmp_path):
     finally:
         app.stop()
     assert not app.running
+
+
+def show_where_the_app_is(app):
+    """Diagnostics for the CI log: the processes in Aedrova's job, python and codex processes
+    with their parents, and every titled window."""
+    import ctypes
+    from ctypes import wintypes
+
+    if app.job is not None and app.job.handle:
+
+        class Pids(ctypes.Structure):
+            _fields_ = [
+                ("assigned", wintypes.DWORD),
+                ("listed", wintypes.DWORD),
+                ("ids", ctypes.c_size_t * 256),
+            ]
+
+        found = Pids()
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        ok = kernel.QueryInformationJobObject(
+            wintypes.HANDLE(app.job.handle), 3, ctypes.byref(found), ctypes.sizeof(found), None
+        )
+        print("job", ok, found.assigned, list(found.ids[: found.listed]))
+    table = process.windows_process_table()
+    names = {pid: (parent, name) for pid, parent, name in table}
+    for pid, parent, name in table:
+        lowered = name.lower()
+        if lowered.startswith(("python", "codex", "node", "cmd")) or "sandbox" in lowered:
+            chain, step = [], parent
+            while step in names and len(chain) < 6:
+                chain.append(f"{step}:{names[step][1]}")
+                step = names[step][0]
+            print("process", pid, name, "parents", " <- ".join(chain))
+    from aedrova.runner import win_capture
+
+    for window in win_capture.top_level_windows():
+        if window["title"]:
+            print("window", window)
