@@ -4,6 +4,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      agent_scenarios:
+        description: Also run the live agent scenarios (uses the OPENAI_API_KEY secret)
+        type: boolean
+        default: false
+      scenarios:
+        description: Scenario names separated by spaces (empty runs all)
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -170,3 +179,52 @@ jobs:
           uv run --no-project --with 'psycopg[binary]>=3.2,<4'
           python scripts/check_shared_work_concurrency.py
           --output work/shared-work-concurrency.json
+  agent-scenarios:
+    # The real build agent on throwaway repositories, on macOS and Windows, for comparison.
+    # Started by hand only: it uses the OPENAI_API_KEY repository secret and costs API usage.
+    if: github.event_name == 'workflow_dispatch' && inputs.agent_scenarios
+    name: Agent scenarios (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Locked dependencies
+        run: |
+          python -m pip install uv==0.12.6
+          uv sync --locked
+      - name: Pinned coding runtime
+        run: npm install --global @openai/codex@0.155.1
+      - name: Sign the runtime in with the API key
+        shell: bash
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          test -n "$OPENAI_API_KEY" || { echo "Add the OPENAI_API_KEY repository secret."; exit 1; }
+          printenv OPENAI_API_KEY | codex login --with-api-key > /dev/null
+      - name: Scenarios
+        shell: bash
+        run: uv run python scripts/agent_scenarios/run.py work/agent-scenarios ${{ inputs.scenarios }}
+      - name: Remove the sign-in
+        if: always()
+        shell: bash
+        run: codex logout || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-scenarios-${{ matrix.os }}
+          path: |
+            work/agent-scenarios/*.json
+          if-no-files-found: warn
