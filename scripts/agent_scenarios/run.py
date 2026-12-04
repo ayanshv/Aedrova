@@ -152,6 +152,19 @@ def npm_check(repo):
     return {"exit": 0, "tail": output[-200:]}
 
 
+def last_failure():
+    """The provider's last raw error on this computer, for diagnosis, with secrets withheld."""
+    from aedrova.security.credentials import credential_rules
+
+    path = Path.home() / ".aedrova" / "last-agent-failure.txt"
+    try:
+        text = path.read_text(encoding="utf-8")[-3000:]
+        path.unlink()
+    except OSError:
+        return None
+    return "[withheld: contains a credential]" if credential_rules(text.encode()) else text
+
+
 def judged(report, **checks):
     report["checks"] = {name: bool(value) for name, value in checks.items()}
     report["passed"] = all(report["checks"].values())
@@ -387,6 +400,7 @@ def main():
             report = SCENARIOS[name](workdir)
         except Exception as error:  # noqa: BLE001 - a crashed scenario is a failed one
             report = {"passed": False, "error": f"{type(error).__name__}: {error}"}
+        report["provider_failure"] = last_failure()
         (out / f"{name}.json").write_text(
             json.dumps(report, indent=2, default=str, ensure_ascii=False), encoding="utf-8"
         )
