@@ -1,0 +1,282 @@
+"""Creating a Bud: four calm screens inside the Bud dialog, with real saves and real sign-in."""
+
+import pytest
+from test_bud_setup import editor  # noqa: F401  (shared fixture)
+
+from aedrova.desktop import bud_oauth
+from aedrova.desktop.bud_art import BASE_COLORS, LOOKS
+from aedrova.desktop.dots import BUD_LIMIT, DotDialog
+
+ORIGIN, STATE = "http://127.0.0.1:8090", "b" * 43
+
+
+@pytest.fixture
+def intro(editor, monkeypatch):  # noqa: F811
+    dialog, rows, saved, window = editor
+    dialog.intro.load_connectors()  # the pick screen loads these; tests set them up first
+    assert dialog.intro.connectors
+    for provider in dialog.intro.connectors:
+        provider["oauth_available"] = True
+    status = {"value": {"status": "pending"}}
+    opened, calls = [], []
+
+    class API:
+        def request(self, path, body=None, **kwargs):
+            calls.append(path)
+            if path == "/api/buds/oauth/start":
+                return {"url": ORIGIN + "/buds/authorize/" + STATE, "state": STATE}
+            if path.startswith("/api/buds/oauth/status"):
+                return status["value"]
+            raise AssertionError(path)
+
+    monkeypatch.setattr(bud_oauth, "client", lambda service: API())
+    monkeypatch.setattr(bud_oauth, "connector_origin", lambda: ORIGIN)
+    monkeypatch.setattr(
+        bud_oauth.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True
+    )
+    return dialog, rows, saved, window, status, opened
+
+
+def to_connect(dialog, look):
+    flow = dialog.intro
+    flow.primary.click()
+    flow.stage.picked.emit(look)
+    flow.primary.click()
+    assert flow.step == 2
+
+
+def connect(dialog, key, status):
+    row = dialog.intro.rows[key]
+    row.activate()
+    status["value"] = {"status": "connected"}
+    row.oauth.poll()
+    return row
+
+
+def test_new_bud_opens_the_meet_screen(intro):
+    dialog, *_ = intro
+    flow = dialog.intro
+    assert flow.isVisible() and flow.step == 0 and not dialog.setup_panel.isVisible()
+    assert flow.stage.scene == "meet"
+    assert flow.heading.text() == "Meet your Buds"
+    assert flow.primary.text() == "Continue"
+
+
+def test_stage_spans_the_whole_dialog_so_glows_reach_the_edges(intro, qtbot):
+    dialog, *_ = intro
+    stage = dialog.intro.stage
+    assert stage.parentWidget() is dialog.surface
+    qtbot.waitUntil(lambda: stage.geometry() == dialog.surface.rect())
+    area = stage.layout_rect()
+    assert area.width() < stage.width() and area.top() > 0
+    dialog.intro.hide_flow()
+    assert not stage.isVisible()
+
+
+def test_pick_screen_names_the_choice(intro):
+    dialog, *_ = intro
+    flow = dialog.intro
+    flow.primary.click()
+    assert flow.step == 1 and flow.chosen == "builder"
+    assert flow.card_name.text() == "Navigator"
+    assert flow.primary.text() == "Continue with Navigator"
+    flow.stage.picked.emit("finance")
+    assert dialog.job_role.currentData() == "finance"
+    assert dialog.appearance.currentData() == "finance"
+    assert dialog.color.currentData() == BASE_COLORS[LOOKS.index("finance")]
+    assert flow.primary.text() == "Continue with Finance"
+
+
+def test_connect_lists_tools_the_service_can_connect(intro):
+    dialog, *_ = intro
+    to_connect(dialog, "designer")
+    assert list(dialog.intro.rows) == ["figma", "notion"]
+    assert dialog.intro.heading.text() == "Give Designer its tools"
+
+
+def test_no_connectable_tool_says_so_plainly(intro):
+    dialog, *_ = intro
+    dialog.intro.connectors = [p for p in dialog.intro.connectors if p["id"] == "github"]
+    to_connect(dialog, "designer")
+    assert not dialog.intro.rows
+    assert dialog.intro.empty_tools.isVisible()
+
+
+def test_connecting_saves_the_draft_once_then_opens_sign_in(intro):
+    dialog, rows, saved, window, status, opened = intro
+    to_connect(dialog, "designer")
+    row = connect(dialog, "figma", status)
+    assert len(saved) == 1 and opened == [ORIGIN + "/buds/authorize/" + STATE]
+    assert row.state == "connected"
+    assert dialog.intro.primary.text() == "Continue with Figma"
+    assert not dialog.intro.skip.isVisible()
+
+
+def test_failed_draft_save_leaves_the_row_ready_and_opens_nothing(intro, monkeypatch):
+    dialog, rows, saved, window, status, opened = intro
+
+    def failing(self, operation, completed, **kwargs):
+        self.status.setText("That name is already used by an agent.")
+        self.request_failed()
+
+    to_connect(dialog, "designer")
+    monkeypatch.setattr(DotDialog, "run", failing)
+    row = dialog.intro.rows["figma"]
+    row.activate()
+    assert row.state == "ready" and opened == []
+    assert "already used" in row.subtitle.text()
+
+
+def test_back_and_a_new_specialty_resave_the_same_bud(intro):
+    dialog, rows, saved, window, status, opened = intro
+    to_connect(dialog, "designer")
+    connect(dialog, "notion", status)
+    flow = dialog.intro
+    flow.back.click()
+    assert flow.step == 1
+    flow.stage.picked.emit("research")
+    flow.primary.click()
+    assert flow.step == 2, (flow.status.text(), dialog.status.text())
+    assert saved[-1]["p_id"] == saved[0]["p_id"] or saved[-1]["p_id"] == "bud-1"
+    assert saved[-1]["p_role"].startswith("Research")
+    assert flow.rows["notion"].state == "connected"
+
+
+def test_pending_sign_in_holds_the_screen(intro):
+    dialog, rows, saved, window, status, opened = intro
+    to_connect(dialog, "designer")
+    dialog.intro.rows["figma"].activate()
+    flow = dialog.intro
+    assert not flow.back.isEnabled() and not flow.primary.isEnabled()
+    assert not flow.later.isEnabled()
+
+
+def test_name_screen_needs_a_name_and_saves_it(intro, qtbot):
+    dialog, rows, saved, window, status, opened = intro
+    to_connect(dialog, "designer")
+    flow = dialog.intro
+    flow.primary.click()
+    assert flow.step == 3 and flow.name.text() == dialog.free_name() or flow.name.text()
+    flow.name.setText("   ")
+    assert not flow.primary.isEnabled()
+    flow.name.setText("Wren")
+    assert flow.primary.text() == "Add Wren to the workspace"
+    with qtbot.waitSignal(flow.completed) as signal:
+        flow.primary.click()
+    assert saved[-1]["p_name"] == "Wren"
+    assert signal.args[0]["name"] == "Wren"
+
+
+def test_finishing_closes_setup_and_hands_the_bud_to_the_conversation(intro, monkeypatch):
+    dialog, rows, saved, window, status, opened = intro
+    handed = []
+    monkeypatch.setattr(
+        "aedrova.desktop.bud_handoff.play_handoff",
+        lambda window, row, first: handed.append((row["name"], first)),
+    )
+    to_connect(dialog, "designer")
+    flow = dialog.intro
+    flow.primary.click()
+    flow.name.setText("Wren")
+    flow.primary.click()
+    assert not dialog.isVisible() and dialog.result() == dialog.DialogCode.Accepted
+    assert handed == [("Wren", dialog.owner_first_name())]
+
+
+def test_finish_later_keeps_today_s_behaviour(intro):
+    dialog, *_ = intro
+    dialog.intro.later.click()
+    assert dialog.deferred_setup and not dialog.isVisible()
+
+
+def test_members_cannot_get_past_the_pick(intro, monkeypatch):
+    dialog, *_ = intro
+    monkeypatch.setattr(DotDialog, "admin", lambda self: False)
+    flow = dialog.intro
+    flow.primary.click()
+    flow.primary.click()
+    assert flow.step == 1
+    assert flow.status.text() == "Only workspace owners or admins can configure Buds."
+
+
+def test_full_workspace_does_not_open_the_flow(intro):
+    dialog, *_ = intro
+    dialog.intro.hide()
+    dialog.intro.step = -1
+    dialog.capacity = {"plan": "pro", "limit": 5, "used": 5, "remaining": 0}
+    dialog.new_dot()
+    assert dialog.intro.step == -1 and dialog.status.text() == BUD_LIMIT
+
+
+def test_existing_bud_never_shows_the_flow(intro, qtbot):
+    from test_bud_setup import existing_bud
+
+    from aedrova.desktop.dots import open_dots
+
+    first, rows, saved, window, *_ = intro
+    first.close()
+    existing_bud(rows, window)
+    open_dots(window, "bud-1")
+    dialog = window.dots_dialog
+    qtbot.addWidget(dialog)
+    assert dialog.editing and not dialog.intro.isVisible() and dialog.setup_panel.isVisible()
+
+
+def fits(widget):
+    return widget.height() >= widget.heightForWidth(widget.width()) - 1
+
+
+def test_wrapped_words_are_never_cut_off(intro, qtbot):
+    dialog, *_ = intro
+    dialog.resize(900, 680)
+    flow = dialog.intro
+    flow.primary.click()
+    qtbot.wait(20)
+    assert fits(flow.lede) and fits(flow.card_what)
+    flow.primary.click()
+    qtbot.wait(20)
+    for row in flow.rows.values():
+        row.set_state("connected")
+    qtbot.wait(20)
+    assert all(fits(row.subtitle) for row in flow.rows.values())
+    flow.primary.click()
+    qtbot.wait(20)
+    gap = flow.primary.geometry().top() - flow.extras.geometry().bottom()
+    assert gap < 40  # the name screen is not padded to the tallest screen
+
+
+def test_connect_while_the_dialog_is_busy_says_so(intro):
+    dialog, rows, saved, window, status, opened = intro
+    to_connect(dialog, "designer")
+    dialog.pending = True
+    row = dialog.intro.rows["figma"]
+    row.activate()
+    dialog.pending = False
+    assert row.state == "ready" and row.subtitle.text() == "Still loading. Try again."
+    assert not dialog.intro.pending() and not saved
+
+
+def test_finishing_unchanged_reads_the_latest_connections(intro, qtbot):
+    dialog, rows, saved, window, status, opened = intro
+    to_connect(dialog, "designer")
+    connect(dialog, "figma", status)
+    rows[0]["connections"] = [{"provider": "figma", "status": "Connected"}]
+    flow = dialog.intro
+    flow.primary.click()
+    with qtbot.waitSignal(flow.completed) as signal:
+        flow.primary.click()  # the default name is kept: nothing new to save
+    assert signal.args[0]["connections"] == [{"provider": "figma", "status": "Connected"}]
+
+
+def test_a_second_new_bud_starts_with_a_clean_tool_list(intro, qtbot):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    from aedrova.desktop.bud_connect_row import ConnectRow
+
+    dialog, *_ = intro
+    to_connect(dialog, "designer")
+    dialog.intro.start()
+    to_connect(dialog, "builder")
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    rows = dialog.intro.findChildren(ConnectRow)
+    assert [row.provider["id"] for row in rows] == ["github"]
