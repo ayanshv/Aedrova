@@ -116,7 +116,8 @@ def test_sandbox_setup_is_kept_between_runs_and_sign_in_is_not(windows):
 
     with runtime.codex_home("unused") as second:
         assert second == first
-        assert sorted(p.name for p in Path(second).iterdir()) == [".sandbox", "cap_sid"]
+        # Saved build sessions stay so a stopped build can resume; sign-in and logs go.
+        assert sorted(p.name for p in Path(second).iterdir()) == [".sandbox", "cap_sid", "sessions"]
 
 
 def test_other_platforms_still_use_a_temporary_codex_home(monkeypatch):
