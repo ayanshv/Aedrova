@@ -56,3 +56,16 @@ def test_make_targets_and_file_writes_are_named_correctly():
     assert checks.kind("make build") == "build"
     writing = "/bin/zsh -c \"cat > tests/test_store.py <<'EOF'\nimport unittest\nEOF\n\""
     assert checks.kind(writing) is None
+
+
+def test_powershell_and_cmd_wrapped_commands_are_read_like_zsh_ones():
+    pwsh = '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command "npm test"'
+    assert checks.kind(pwsh) == "test"
+    assert checks.kind("powershell.exe -Command 'npx tsc --noEmit'") == "typecheck"
+    assert checks.kind('C:\\Windows\\System32\\cmd.exe /c "npm run build"') == "build"
+    looking = 'powershell.exe -NoProfile -Command "Select-String -Path *.py -Pattern pytest"'
+    assert checks.kind(looking) is None
+    assert checks.kind("pwsh -Command 'Get-Content package.json'") is None
+    assert checks.kind("pwsh -Command 'Get-Command npm; where.exe tsc'") is None
+    text = checks.report([{"command": pwsh, "exit_code": 0}])
+    assert "`npm test` passed" in text
