@@ -74,10 +74,12 @@ ALLOWED_DOMAINS = (
 
 
 def codex_network(windows):
-    """Codex `-c` arguments for the agent's network. Windows stays offline for now."""
-    if windows:
-        # Codex's domain proxy has not been verified inside its Windows sandbox.
-        return ["-c", "permissions.aedrova.network.enabled=false"]
+    """Codex `-c` arguments for the agent's network. The same allowlist on every platform.
+
+    `windows` is kept so callers can say which platform they build for; Codex's proxy enforces
+    the list inside its elevated Windows sandbox too (tests/test_windows_agent_network.py).
+    """
+    del windows
     domains = ",".join(json.dumps(domain) + '="allow"' for domain in ALLOWED_DOMAINS)
     return [
         "-c",

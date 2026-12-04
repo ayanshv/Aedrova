@@ -85,7 +85,9 @@ def test_windows_build_is_sandboxed_and_limited_to_the_project_copy(windows, mon
         if flag == "-c"
     )
     assert settings["windows.sandbox"] == '"elevated"'
-    assert settings["permissions.aedrova.network.enabled"] == "false"
+    # The same registries-and-docs allowlist as the Mac, through Codex's domain proxy.
+    assert settings["features.network_proxy"] == "true"
+    assert '"pypi.org"="allow"' in settings["permissions.aedrova.network"]
     files = settings["permissions.aedrova.filesystem"]
     assert json.dumps(str(project.resolve())) + '="write"' in files
     assert json.dumps(str(home.resolve())) + "=" not in files  # no grant on the whole profile
