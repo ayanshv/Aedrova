@@ -25,17 +25,28 @@ def real_windows_sandbox():
 
 
 PROBE = """
-import socket, urllib.request
+import os, socket, urllib.request
+proxies = {k: v for k, v in os.environ.items() if "proxy" in k.lower()}
+print("DIAG proxy-variables", sorted(proxies.items()), flush=True)
+print("DIAG urllib-proxies", urllib.request.getproxies(), flush=True)
 out = []
 for name, url in (("pypi", "https://pypi.org/simple/"), ("npm", "https://registry.npmjs.org/"),
                   ("other", "https://example.com/")):
     try:
         urllib.request.urlopen(url, timeout=20).read(64); out.append(name + "-ok")
     except Exception as error:
+        print("DIAG", name, type(error).__name__, str(error)[:200], flush=True)
         out.append(name + "-blocked")
+direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 try:
-    socket.create_connection(("93.184.216.34", 443), timeout=5); out.append("raw-ALLOWED")
-except OSError:
+    direct.open("https://example.com/", timeout=20).read(64); out.append("direct-ALLOWED")
+except Exception as error:
+    print("DIAG direct", type(error).__name__, str(error)[:200], flush=True)
+    out.append("direct-blocked")
+try:
+    socket.create_connection(("1.1.1.1", 443), timeout=10); out.append("raw-ALLOWED")
+except OSError as error:
+    print("DIAG raw", type(error).__name__, str(error)[:200], flush=True)
     out.append("raw-blocked")
 print(",".join(out), flush=True)
 """
@@ -69,4 +80,6 @@ def test_the_agents_shell_reaches_registries_and_nothing_else(tmp_path):
         command, cwd=project, capture_output=True, text=True, encoding="utf-8", timeout=300
     )
     print(result.stdout, result.stderr)
-    assert result.stdout.strip().splitlines()[-1] == "pypi-ok,npm-ok,other-blocked,raw-blocked"
+    assert result.stdout.strip().splitlines()[-1] == (
+        "pypi-ok,npm-ok,other-blocked,direct-blocked,raw-blocked"
+    )
