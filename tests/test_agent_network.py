@@ -27,8 +27,9 @@ def test_every_allowed_domain_is_a_plain_host_or_one_wildcard_label():
         assert domain.count("*") <= 1 and (domain.startswith("*.") or "*" not in domain)
 
 
-def test_windows_gets_the_same_allowlist_as_the_mac():
-    assert network.codex_network(True) == network.codex_network(False)
+def test_windows_keeps_codexs_sandbox_offline_because_aedrovas_proxy_enforces_the_list():
+    # Codex's Windows sandbox has no domain filter; turning its network on opens everything.
+    assert network.codex_network(True) == ["-c", "permissions.aedrova.network.enabled=false"]
 
 
 def test_codex_permissions_carry_the_allowlist(monkeypatch, tmp_path):

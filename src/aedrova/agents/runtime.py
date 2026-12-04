@@ -716,6 +716,7 @@ class LocalRunner:
         self.run_tools = None  # the same for running the app and looking at it, when it is on
         self.relay_url = None  # the local relay that lets included AI carry tool servers
         self.workspace_tools = None  # the project, workspace and checkpoint tool server
+        self.egress = None  # Windows only: Aedrova's allowlist proxy for the agent's shell
         self.idle_timeout = IDLE_TIMEOUT
         # A durable session: Codex keeps the conversation in this home so a run can be resumed
         # after a quit, a crash or a time limit. None keeps the old throwaway, ephemeral session.
@@ -833,6 +834,19 @@ class LocalRunner:
             return self._run_codex(project, prompt, plan=plan)
 
     def _run_codex(self, project, prompt, *, plan):
+        if sys.platform == "win32":
+            from aedrova.agents.egress_proxy import EgressProxy
+
+            self.egress = EgressProxy(network.ALLOWED_DOMAINS)
+            self.egress.start()
+            try:
+                return self._run_codex_on(project, prompt, plan=plan)
+            finally:
+                self.egress.stop()
+                self.egress = None
+        return self._run_codex_on(project, prompt, plan=plan)
+
+    def _run_codex_on(self, project, prompt, *, plan):
         if self.managed:
             with codex_home("aedrova-managed-codex-") as managed_home:
                 # The service refuses grouped tools, so tool servers go through a local relay
@@ -869,6 +883,10 @@ class LocalRunner:
         }
         if windows:
             shell_variables.update(windows_sandbox.shell_environment(project, self.run_dir))
+            if self.egress is not None:
+                from aedrova.agents.egress_proxy import proxy_environment
+
+                shell_variables.update(proxy_environment(self.egress.port))
         command = [
             str(Path(executable("codex")).resolve()),
             "exec",

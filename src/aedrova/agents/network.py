@@ -74,12 +74,15 @@ ALLOWED_DOMAINS = (
 
 
 def codex_network(windows):
-    """Codex `-c` arguments for the agent's network. The same allowlist on every platform.
+    """Codex `-c` arguments for the agent's network: the same allowlist on every platform.
 
-    `windows` is kept so callers can say which platform they build for; Codex's proxy enforces
-    the list inside its elevated Windows sandbox too (tests/test_windows_agent_network.py).
+    On macOS Codex's own domain proxy enforces it. Codex's Windows sandbox has no domain filter:
+    turning its network on opens everything (seen on a real Windows runner). So on Windows the
+    sandbox stays offline, which still allows loopback, and Aedrova's own proxy on 127.0.0.1
+    applies the same list (egress_proxy.py).
     """
-    del windows
+    if windows:
+        return ["-c", "permissions.aedrova.network.enabled=false"]
     domains = ",".join(json.dumps(domain) + '="allow"' for domain in ALLOWED_DOMAINS)
     return [
         "-c",

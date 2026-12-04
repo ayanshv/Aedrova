@@ -54,6 +54,8 @@ print(",".join(out), flush=True)
 
 @pytest.mark.skipif(not real_windows_sandbox(), reason="needs Windows and the coding runtime")
 def test_the_agents_shell_reaches_registries_and_nothing_else(tmp_path):
+    from aedrova.agents.egress_proxy import EgressProxy, proxy_environment
+
     project = tmp_path / "project"
     project.mkdir()
     (project / "probe.py").write_text(PROBE)
@@ -76,10 +78,22 @@ def test_the_agents_shell_reaches_registries_and_nothing_else(tmp_path):
         Path(sys.executable).name,
         "probe.py",
     ]
-    result = subprocess.run(
-        command, cwd=project, capture_output=True, text=True, encoding="utf-8", timeout=300
-    )
-    print(result.stdout, result.stderr)
+    egress = EgressProxy(network.ALLOWED_DOMAINS)
+    port = egress.start()
+    try:
+        result = subprocess.run(
+            command,
+            cwd=project,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=300,
+            env={**os.environ, **proxy_environment(port)},
+        )
+    finally:
+        egress.stop()
+    print(result.stdout, result.stderr, "refused:", egress.refused)
     assert result.stdout.strip().splitlines()[-1] == (
         "pypi-ok,npm-ok,other-blocked,direct-blocked,raw-blocked"
     )
+    assert "example.com" in egress.refused
