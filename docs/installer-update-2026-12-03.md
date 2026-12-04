@@ -13,17 +13,16 @@ request itself. Later commits up to `4c57a3b` change tests only.
 - `Aedrova-windows.zip` SHA-256 `433df017e09e63d9b4d7ae3af73465a177c2f8c98d2d7844b6f8f560a7942a25`,
   493,400,692 bytes. It was downloaded back from R2 and matched.
 
-## Mac: built, waiting for notarization
+## Mac: published
 
 - Packaged and signed from `16b575e`.
-- The packaged launch smoke test passed, and the browser, run and workspace tool servers all
-  answer.
-- Notarization could not start because the Mac was locked: the `Aedrova-Notary` profile is
-  readable only while the Mac is unlocked. A script in
-  `work/installer-release-2026-12-03b/finish_mac.sh` waits for that. It then notarizes,
-  staples, checks Gatekeeper and publishes the DMG and manifest. It verifies each upload by
-  downloading it back.
-- Until then the live DMG is the December 3 morning build (`5d552c50`).
+- The packaged launch smoke test passed, and the browser, run and workspace tool servers answer.
+- Notarization waited for the Mac to be unlocked, because the `Aedrova-Notary` profile is
+  readable only then. It was accepted, stapled and shown by Gatekeeper as
+  "Notarized Developer ID".
+- `Aedrova.dmg` SHA-256 `6a555135767633ecff0976dc1d0835cd9baf2cd31c05736f02f0cb7ccb78f9bd`,
+  540,107,043 bytes. Published at 16:23 Pacific with its manifest (`path` set to
+  `Aedrova.dmg`). Both were downloaded back from R2 and matched.
 
 ## CI notes
 
