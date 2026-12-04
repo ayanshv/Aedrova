@@ -92,6 +92,8 @@ def executable(name):
             return str(bundled)
         raise ValueError("The bundled coding runtime is missing. Reinstall Aedrova.")
     found = shutil.which(name)
+    if found and sys.platform == "win32" and Path(found).suffix.lower() in {".cmd", ".bat", ".ps1"}:
+        return native_behind_shim(found, name)
     if found:
         return found
     for directory in (
@@ -103,6 +105,30 @@ def executable(name):
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
     raise ValueError(f"Install {name} and sign in from Terminal before starting a build.")
+
+
+WINDOWS_TARGET = "x86_64-pc-windows-msvc"
+
+
+def native_behind_shim(shim, name):
+    """The real program behind npm's `codex.cmd` on Windows.
+
+    A `.cmd` shim runs through cmd.exe, which cuts command lines at 8,191 characters, and
+    Aedrova's Codex command is longer. The native program takes up to 32,767, as in the app.
+    """
+    prefix = Path(shim).parent
+    for modules in (
+        prefix / "node_modules" / "@openai" / "codex" / "node_modules",
+        prefix / "node_modules",
+    ):
+        native = modules / "@openai" / "codex-win32-x64" / "vendor" / WINDOWS_TARGET / "bin"
+        native = native / (name + ".exe")
+        if native.is_file():
+            return str(native)
+    raise ValueError(
+        f"Found {Path(shim).name}, but not the native {name}.exe it starts. Reinstall it with "
+        "npm install --global @openai/codex, then try again."
+    )
 
 
 def environment(*, anthropic=False):

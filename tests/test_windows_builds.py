@@ -286,3 +286,37 @@ def test_other_platforms_keep_ignoring_the_persons_line_ending_setting(monkeypat
     monkeypatch.setattr(checkout, "line_endings", lambda root: calls.append(root) or "true")
     git(tmp_path, "--version")
     assert calls == []
+
+
+def npm_layout(tmp_path, nested=True):
+    prefix = tmp_path / "npm"
+    prefix.mkdir()
+    shim = prefix / "codex.cmd"
+    shim.write_text("@node codex.js %*")
+    base = prefix / "node_modules" / "@openai" / "codex"
+    if nested:
+        base = base / "node_modules" / "@openai" / "codex-win32-x64"
+    else:
+        base = prefix / "node_modules" / "@openai" / "codex-win32-x64"
+    native = base / "vendor" / "x86_64-pc-windows-msvc" / "bin" / "codex.exe"
+    native.parent.mkdir(parents=True)
+    native.write_bytes(b"MZ")
+    return shim, native
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_an_npm_installed_codex_runs_its_native_program_not_the_cmd_shim(
+    windows, monkeypatch, tmp_path, nested
+):
+    # cmd.exe caps a command line at 8,191 characters; Aedrova's Codex command is longer.
+    shim, native = npm_layout(tmp_path, nested)
+    monkeypatch.setattr(runtime.shutil, "which", lambda name: str(shim))
+    assert Path(runtime.executable("codex")) == native
+
+
+def test_a_cmd_shim_without_its_native_program_is_refused_plainly(windows, monkeypatch, tmp_path):
+    shim = tmp_path / "codex.cmd"
+    shim.write_text("@echo off")
+    monkeypatch.setattr(runtime.shutil, "which", lambda name: str(shim))
+    with pytest.raises(ValueError, match="native"):
+        runtime.executable("codex")
