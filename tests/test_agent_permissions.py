@@ -187,8 +187,11 @@ def fake_server(
         """
 import sys,json
 assert 'app-server' in sys.argv
-assert 'features.network_proxy=true' in sys.argv
-assert any('"pypi.org"="allow"' in a for a in sys.argv)
+if sys.platform == 'win32':  # offline sandbox; Aedrova's own proxy applies the allowlist
+    assert 'permissions.aedrova.network.enabled=false' in sys.argv
+else:
+    assert 'features.network_proxy=true' in sys.argv
+    assert any('"pypi.org"="allow"' in a for a in sys.argv)
 assert 'web_search="live"' in sys.argv
 assert 'shell_environment_policy.inherit="none"' in sys.argv
 assert any(x.startswith('permissions.aedrova.filesystem=') for x in sys.argv)

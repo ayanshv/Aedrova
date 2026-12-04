@@ -25,12 +25,18 @@ tools only Aedrova can provide. There is no second agent loop.
 
 ## What changed on 2026-12-03
 
-- **Network.** `agents/network.py` turns on Codex's domain proxy with an allowlist of package
-  registries, source hosts and documentation sites. Other hosts get a proxy refusal; direct
-  sockets are blocked by the sandbox. Loopback stays open for dev servers. Windows keeps the
-  shell offline until the proxy is verified in Codex's Windows sandbox.
+- **Network.** One allowlist (`agents/network.py`) of package registries, source hosts and
+  documentation sites, on both platforms. Other hosts are refused; direct sockets are blocked by
+  the sandbox; loopback stays open for dev servers.
+  - macOS: Codex's own domain proxy enforces the list.
+  - Windows: Codex's sandbox has no domain filter, and turning its network on opens everything.
+    So the sandbox stays offline, and `agents/egress_proxy.py`, Aedrova's own proxy on
+    127.0.0.1, applies the same list. Verified on a real Windows runner: PyPI and npm reachable;
+    `example.com`, a no-proxy request and a raw socket refused.
 - **Durable sessions.** A build's Codex home lives under the ledger folder
-  (`sessions/<run id>`) and the thread is not ephemeral. The ledger keeps the thread, branch
+  (`sessions/<run id>`) on macOS. On Windows it is the one lasting Codex home, because it also
+  holds the sandbox setup; a finished run deletes only its own thread there, and kept sessions
+  older than 14 days are pruned. The thread is not ephemeral. The ledger keeps the thread, branch
   and folder. An early stop or dropped connection resumes the same thread up to three times
   while each attempt made progress. A run stops after 15 minutes with no provider event, or
   after 3 hours in total. Retry on a stopped run in Work history resumes the saved session on
@@ -65,5 +71,6 @@ tools only Aedrova can provide. There is no second agent loop.
 - Figma and Notion reach the agent only as workspace evidence from an AI teammate's own
   connection; there is no workspace-level connector for the main agent. There is no Linear or
   Supabase connector.
-- Windows: no shell network, no durable sessions, no run sandbox.
+- Windows has the same capabilities. The live agent loop on Windows is verified by the manual
+  "agent scenarios" CI job, which needs the `OPENAI_API_KEY` repository secret.
 - Codex's own multi-agent feature stays off.
