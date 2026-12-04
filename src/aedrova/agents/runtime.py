@@ -564,7 +564,8 @@ def codex_home(prefix):
     try:
         yield str(home)
     finally:
-        windows_sandbox.discard_run_state(home)
+        # Other builds' saved sessions live here too; an ephemeral run never writes one.
+        windows_sandbox.discard_run_state(home, keep_sessions=True)
 
 
 def forget_session(home, thread):

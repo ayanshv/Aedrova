@@ -89,3 +89,13 @@ def test_a_windows_build_keeps_its_session_in_the_lasting_codex_home(tmp_path, m
     assert job.runner.session_home == tmp_path / "codex-runtime"
     job.runner.on_session("thread-9")
     assert ledger.session(run_id)["home"] == str(tmp_path / "codex-runtime")
+
+
+def test_an_ephemeral_windows_run_leaves_other_builds_sessions_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    home, day = kept_home(tmp_path)
+    monkeypatch.setattr(windows_sandbox, "state_folder", lambda: home)
+    with runtime.codex_home("aedrova-plan-"):
+        pass
+    assert (day / "rollout-2026-12-03T10-00-00-thread-a.jsonl").exists()
+    assert not (home / "auth.json").exists()
