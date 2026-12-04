@@ -567,6 +567,21 @@ def codex_home(prefix):
         windows_sandbox.discard_run_state(home)
 
 
+def forget_session(home, thread):
+    """Remove a finished run's saved conversation.
+
+    On macOS each run has its own Codex home, so all of it goes. On Windows the one lasting home
+    also holds the sandbox setup, so only this thread's own files go.
+    """
+    if sys.platform != "win32":
+        shutil.rmtree(home, ignore_errors=True)
+        return
+    if not re.fullmatch(r"[A-Za-z0-9-]{8,80}", str(thread or "")):
+        raise ValueError("Not a conversation id.")
+    for rollout in (Path(home) / "sessions").rglob(f"*{thread}*.jsonl"):
+        rollout.unlink(missing_ok=True)
+
+
 def pipe_events(process):
     """Bounded pipe reads; Windows selectors support sockets, not subprocess pipes."""
     if sys.platform != "win32":

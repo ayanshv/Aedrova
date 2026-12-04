@@ -309,11 +309,17 @@ class BuildJob(QRunnable):
 
         A resumed run passes the saved home, and records the session on its own row too.
         """
-        if sys.platform == "win32" or not (self.ledger and self.run_id):
-            return  # Windows keeps its sandbox state in Codex's own home between runs
-        if self.bud or self.teammate:
+        if not (self.ledger and self.run_id) or self.bud or self.teammate:
             return
-        home = Path(home) if home else self.ledger.directory / "sessions" / self.run_id
+        if home:
+            home = Path(home)
+        elif sys.platform == "win32":
+            from aedrova.agents import windows_sandbox
+
+            # The sandbox setup lives in Windows' one lasting Codex home, so sessions do too.
+            home = windows_sandbox.state_folder()
+        else:
+            home = self.ledger.directory / "sessions" / self.run_id
         record = {
             "home": str(home),
             "project": str(branch_run.folder),
@@ -677,7 +683,12 @@ class BuildJob(QRunnable):
         home = self.runner.session_home
         if home is not None and outcome.get("ok") and not self.plan:
             # A finished run has nothing to resume. Its conversation is not kept.
-            shutil.rmtree(home, ignore_errors=True)
+            from aedrova.agents.runtime import forget_session
+
+            try:
+                forget_session(home, self.runner.thread_id)
+            except ValueError:
+                pass  # no conversation was started
             if self.ledger and self.run_id:
                 self.ledger.set_session(self.run_id, {})
         if self.ledger and self.run_id:
@@ -2135,8 +2146,7 @@ def _start_background_build(
                 task,
                 "build",
                 access,
-                current=lambda: getattr(window, "build_dialog", None) is dialog
-                and dialog.pending,
+                current=lambda: getattr(window, "build_dialog", None) is dialog and dialog.pending,
             )
         )
     return True

@@ -274,7 +274,6 @@ def test_time_spent_waiting_for_an_approval_is_not_inactivity(tmp_path, monkeypa
     assert runner.run("codex", tmp_path, "Build", plan=False) == "Done"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps no sessions")
 def test_a_resumed_run_records_its_own_session(tmp_path):
     from aedrova.agents.branch import BranchRun
     from aedrova.desktop.builds import BuildJob

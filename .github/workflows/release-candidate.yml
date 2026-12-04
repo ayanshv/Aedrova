@@ -87,7 +87,9 @@ jobs:
       - name: App runs sandboxed, and its window is captured
         env:
           AEDROVA_REAL_WINDOWS_SANDBOX: '1'
-        run: uv run pytest -v -s -o faulthandler_timeout=300 tests/test_run_windows.py
+        run: >-
+          uv run pytest -v -s -o faulthandler_timeout=300
+          tests/test_run_windows.py tests/test_windows_agent_network.py
   windows-preview:
     name: Windows preview package
     runs-on: windows-latest

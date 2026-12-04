@@ -21,12 +21,17 @@ def session_home(runner):
         return
     home = Path(runner.session_home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
-    home.chmod(0o700)
+    if sys.platform != "win32":
+        home.chmod(0o700)
     try:
         yield str(home)
     finally:
         # The sign-in copy is made fresh for every attempt and never left behind on disk.
         (home / "auth.json").unlink(missing_ok=True)
+        if sys.platform == "win32":
+            from aedrova.agents import windows_sandbox
+
+            windows_sandbox.discard_run_state(home, keep_sessions=True)
 
 
 def run(runner, project, prompt, *, plan, command, env):

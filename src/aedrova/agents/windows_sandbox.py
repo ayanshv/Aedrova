@@ -134,10 +134,28 @@ def state_folder():
     return folder
 
 
-def discard_run_state(folder):
-    """Keep only the sandbox setup. Sign-in copies, logs and settings go after each run."""
+SESSION_DAYS = 14  # kept build conversations older than this are removed
+
+
+def discard_run_state(folder, *, keep_sessions=False):
+    """Keep only the sandbox setup, and the saved build conversations when asked.
+
+    Sign-in copies, logs and settings go after each run. Kept conversations let a stopped build
+    resume; they are pruned after SESSION_DAYS days.
+    """
+    import time
+
     for entry in Path(folder).iterdir():
         if entry.name.startswith(".sandbox") or entry.name == "cap_sid":
+            continue
+        if keep_sessions and entry.name == "sessions" and entry.is_dir():
+            cutoff = time.time() - SESSION_DAYS * 86400
+            for rollout in entry.rglob("*.jsonl"):
+                try:
+                    if rollout.stat().st_mtime < cutoff:
+                        rollout.unlink()
+                except OSError:
+                    pass
             continue
         try:
             if entry.is_dir() and not entry.is_symlink():
