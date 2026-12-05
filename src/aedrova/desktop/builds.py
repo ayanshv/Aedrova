@@ -1,6 +1,7 @@
 """Private local build studio using real provider runtimes."""
 
 import json
+import logging
 import shutil
 import sys
 import tempfile
@@ -58,6 +59,8 @@ from aedrova.desktop.jobs import deliver
 from aedrova.desktop.materials import system_font
 from aedrova.desktop.response_actions import CHOICE_MARKER
 from aedrova.identity.service import ReadInterrupted
+
+logger = logging.getLogger(__name__)
 
 
 class Signals(QObject):
@@ -175,6 +178,77 @@ CHECKPOINT_BRIEF = (
     " Save a checkpoint when a meaningful part works, and restore_checkpoint to go back when "
     "an approach fails."
 )
+
+
+ACTIVITY_SUMMARY_LIMIT = 500
+ACTIVITY_REF_LIMIT = 300
+ACTIVITY_REFS = 20
+ACTIVITY_TIMEOUT = 15
+
+
+class ActivityPost(QRunnable):
+    def __init__(self, service, body):
+        super().__init__()
+        self.service, self.body = service, body
+
+    def run(self):
+        try:
+            from aedrova.dots import client
+
+            client.client(self.service).request(
+                "/api/activity", self.body, timeout=ACTIVITY_TIMEOUT
+            )
+        except Exception as exc:  # noqa: BLE001 - activity is best effort; the build goes on
+            # The error text could echo a server reply, so only its type is logged.
+            logger.info("Build activity not recorded (%s)", type(exc).__name__)
+
+
+def post_build_activity(service, workspace, kind, summary, refs=(), visible_to="workspace"):
+    """Record a build in the shared workspace activity, on a background thread, never failing."""
+    summary = (summary or "").strip()[:ACTIVITY_SUMMARY_LIMIT]
+    if not summary or not workspace:
+        return
+    body = {
+        "workspace": str(workspace),
+        "kind": kind,
+        "summary": summary,
+        "refs": [str(ref)[:ACTIVITY_REF_LIMIT] for ref in refs if ref][:ACTIVITY_REFS],
+        "visible_to": visible_to,
+    }
+    QThreadPool.globalInstance().start(ActivityPost(service, body))
+
+
+def first_line(text):
+    return next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
+
+
+def completion_activity(request_line, result):
+    """The finished build in one line for the activity log: never its output, files or diff."""
+    commands = result.get("commands") or []
+    passed = sum(check.get("state") == "passed" for check in commands)
+    failed = sum(check.get("state") == "failed" for check in commands)
+    unknown = len(commands) - passed - failed
+    refs = [ref for ref in (result.get("branch"), result.get("pull_request_url")) if ref]
+    parts = [request_line or "Build"]
+    if result.get("branch"):
+        parts.append("Branch " + result["branch"])
+    if result.get("pull_request_url"):
+        parts.append("Pull request " + result["pull_request_url"])
+    parts.append(
+        f"Checks: {passed} passed · {failed} failed · {unknown} unverified"
+        if commands
+        else "Checks: none recorded"
+    )
+    return ". ".join(parts), refs
+
+
+def private_origin(window, workspace, channel_id):
+    """True when a build came from a direct or private conversation, or one we cannot find."""
+    try:
+        channel = window.store.channel(workspace, channel_id)
+    except Exception:  # noqa: BLE001 - an unknown origin stays private
+        return True
+    return bool(channel.direct or channel.private)
 
 
 def resumed_branch(session):
@@ -1396,12 +1470,24 @@ class BuildDialog(AppDialog):
             self.job.signals.permission.connect(self.permission)
             self.job.signals.finished.connect(self.phase_finished)
             QThreadPool.globalInstance().start(self.job)
+            if not plan:
+                self.activity_request = first_line(request)
+                self.record_activity("build_started", self.activity_request)
 
         accepted = self.window.connected.enqueue(
             ("build-context", id(self), generation), connect_context, connected, priority=True
         )
         if not accepted:
             self.stop_before_run("The connection is busy. Please retry in a moment.")
+
+    def record_activity(self, kind, summary, refs=()):
+        """Tell the workspace's Buds about this build; only its requester if it began privately."""
+        visible_to = (
+            f"user:{self.user}"
+            if private_origin(self.window, self.workspace, self.origin_channel)
+            else "workspace"
+        )
+        post_build_activity(self.account.service, self.workspace, kind, summary, refs, visible_to)
 
     def stop_before_run(self, text):
         self.background_run = False
@@ -1683,6 +1769,17 @@ class BuildDialog(AppDialog):
                 queue.ledger.set_summary(run_id, summary)
             if result["ok"] and not plan and self.successful_build:
                 build_finished(self.window, queue, run_id, self.workspace)
+            if not plan:
+                asked = getattr(self, "activity_request", "") or "Build"
+                if result["ok"] and not idle:
+                    self.record_activity("build_completed", *completion_activity(asked, result))
+                else:
+                    reason = (
+                        "Nothing was built. The agent replied without changing a file."
+                        if idle
+                        else first_line(result["text"])
+                    )
+                    self.record_activity("build_failed", f"{asked}. Failed: {reason}")
 
             def review_current_build():
                 if self.generation == generation and not self.invalidated:
