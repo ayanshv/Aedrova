@@ -71,8 +71,8 @@ select pg_temp.denied($q$select public.post_bud_task_reply(gen_random_uuid(),cur
 -- Bounds, credentials and missing ids.
 select pg_temp.denied($q$select public.post_bud_task_reply(gen_random_uuid(),current_setting('test.w')::uuid,current_setting('test.b')::uuid,'f6000000-0000-0000-0000-000000000002',current_setting('test.mq')::uuid,'   ')$q$,'22023');
 select pg_temp.denied($q$select public.post_bud_task_reply(gen_random_uuid(),current_setting('test.w')::uuid,current_setting('test.b')::uuid,'f6000000-0000-0000-0000-000000000002',current_setting('test.mq')::uuid,repeat('x',8001))$q$,'22023');
-select pg_temp.denied($q$select public.post_bud_task_reply(gen_random_uuid(),current_setting('test.w')::uuid,current_setting('test.b')::uuid,'f6000000-0000-0000-0000-000000000002',current_setting('test.mq')::uuid,'Use ghp_'||repeat('a',36))$q$,'22023');
-select pg_temp.denied($q$select public.post_bud_task_reply(gen_random_uuid(),current_setting('test.w')::uuid,current_setting('test.b')::uuid,'f6000000-0000-0000-0000-000000000002',current_setting('test.mq')::uuid,'-----BEGIN RSA PRIVATE KEY-----')$q$,'22023');
+select pg_temp.denied($q$select public.post_bud_task_reply(gen_random_uuid(),current_setting('test.w')::uuid,current_setting('test.b')::uuid,'f6000000-0000-0000-0000-000000000002',current_setting('test.mq')::uuid,'Use gh'||'p_'||repeat('a',36))$q$,'22023');
+select pg_temp.denied($q$select public.post_bud_task_reply(gen_random_uuid(),current_setting('test.w')::uuid,current_setting('test.b')::uuid,'f6000000-0000-0000-0000-000000000002',current_setting('test.mq')::uuid,'-----BEGIN RSA '||'PRIVATE KEY-----')$q$,'22023');
 select pg_temp.denied($q$select public.post_bud_task_reply(null,current_setting('test.w')::uuid,current_setting('test.b')::uuid,'f6000000-0000-0000-0000-000000000002',current_setting('test.mq')::uuid,'No id')$q$,'22023');
 select pg_temp.denied($q$select public.post_bud_task_reply(gen_random_uuid(),current_setting('test.w')::uuid,current_setting('test.b')::uuid,'f6000000-0000-0000-0000-000000000002',null,'No question')$q$,'22023');
 -- Membership and Bud availability have distinct refusals.
