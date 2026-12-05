@@ -8,12 +8,26 @@ from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QScrollArea, QVBoxLayout, 
 
 from aedrova.desktop.agent_activity import WorkNotes
 from aedrova.desktop.agent_stream import ActivityRow
+from aedrova.desktop.bud_task_view import POLL_INTERVAL, BudTaskView
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.conversation import Composer
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.dot_analysis import QueryJob
 from aedrova.desktop.dots import shelf_rows
 from aedrova.desktop.projects import binding
+from aedrova.dots.tasks import REQUEST_LIMIT
+
+
+def task_client(service):
+    """The server task client when Bud chat runs as tasks here, otherwise None."""
+    from aedrova.dots.client import client
+    from aedrova.dots.tasks import TaskClient
+
+    try:
+        tasks = TaskClient(client(service))
+    except Exception:
+        return None
+    return tasks if tasks.enabled() else None
 
 
 class BudChat(AppDialog):
@@ -26,6 +40,9 @@ class BudChat(AppDialog):
         self.closed, self.busy = False, False
         self.loaded = False
         self.unsaved_reply = None
+        # None until checked once; False when this chat answers on this computer.
+        self.tasks = None
+        self.task_view, self.task_question = None, None
         self.setWindowTitle("Aedrova · " + bud["name"])
         self.resize(760, 760)
         self.setMinimumSize(520, 520)
@@ -145,10 +162,14 @@ class BudChat(AppDialog):
             not active
             and self.loaded
             and not self.job
+            and not self.task_running()
             and not self.unsaved_reply
             and not getattr(self, "pending_message", None)
         )
         self.workspace_context.setEnabled(not active)
+
+    def task_running(self):
+        return bool(self.task_view and not self.task_view.terminal)
 
     def request(self, operation, done):
         self.waiting(True)
@@ -222,7 +243,8 @@ class BudChat(AppDialog):
     def render(self):
         while self.rows.count():
             item = self.rows.takeAt(0)
-            item.widget().deleteLater()
+            if item.widget() is not self.task_view:
+                item.widget().deleteLater()
         pending = getattr(self, "pending_message", None)
         visible = self.history[-100:] + (
             [
@@ -262,6 +284,10 @@ class BudChat(AppDialog):
                 body.setMargin(2)
                 column.addWidget(body)
             self.rows.addWidget(widget)
+            if self.task_view and row.get("id") == self.task_question:
+                self.rows.addWidget(self.task_view)
+        if self.task_view and self.rows.indexOf(self.task_view) < 0:
+            self.rows.addWidget(self.task_view)
         if not visible:
             self.rows.addWidget(
                 label(
@@ -282,6 +308,7 @@ class BudChat(AppDialog):
             or not self.loaded
             or self.busy
             or self.job
+            or self.task_running()
             or not text
             or self.unsaved_reply
             or getattr(self, "pending_message", None)
@@ -317,7 +344,7 @@ class BudChat(AppDialog):
         self.request(lambda: self.service.rpc("append_bud_message", message), saved)
 
     def retry_request(self):
-        if self.busy or self.job:
+        if self.busy or self.job or self.task_running():
             return
         if self.unsaved_reply:
             self.save_answer(self.unsaved_reply)
@@ -334,6 +361,80 @@ class BudChat(AppDialog):
         self.status.setText(self.bud["name"] + " is thinking…")
         include_workspace = self.workspace_context.isChecked()
         self.workspace_context.setChecked(False)
+        if self.tasks is None:
+
+            def checked(tasks):
+                self.tasks = tasks or False
+                self.answer_with(question, include_workspace)
+
+            self.request(lambda: task_client(self.service), checked)
+        else:
+            self.answer_with(question, include_workspace)
+
+    def answer_with(self, question, include_workspace):
+        if self.tasks and len(question["body"]) <= REQUEST_LIMIT:
+            self.answer_as_task(question)
+        else:
+            self.answer_locally(question, include_workspace)
+
+    def answer_as_task(self, question):
+        """Hand the question to the server; the reply arrives with the saved conversation."""
+        tasks, bud = self.tasks, self.bud["id"]
+        self.waiting(True)
+        self.retry.hide()
+
+        def create():
+            try:
+                task = tasks.create(self.workspace, bud, question["body"], question["id"])
+                return {"task": task}
+            except Exception as error:
+                return {"error": str(error)}
+
+        def created(result):
+            if "error" in result:
+                self.status.setText(
+                    result["error"]
+                    or "Couldn’t reach " + self.bud["name"] + ". Your question is saved. Retry."
+                )
+                self.retry.show()
+                return
+            self.follow(result["task"], question)
+
+        self.request(create, created)
+
+    def follow(self, task, question):
+        if self.task_view:
+            self.task_view.stop()
+            self.rows.removeWidget(self.task_view)
+            self.task_view.deleteLater()
+        view = BudTaskView(self.tasks, task, self.bud, interval=POLL_INTERVAL)
+        self.task_view, self.task_question = view, question["id"]
+        view.finished.connect(lambda finished, v=view: self.task_finished(v, finished))
+        view.changed.connect(lambda _state: self.scroll_to_end())
+        self.status.setText("")
+        self.stop.setEnabled(True)
+        self.stop.show()
+        self.waiting(False)
+        self.render()
+        if view.terminal:
+            self.task_finished(view, view.task)
+
+    def scroll_to_end(self):
+        bar = self.feed.verticalScrollBar()
+        QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
+
+    def task_finished(self, view, task):
+        if view is not self.task_view or not self.current():
+            return
+        self.stop.hide()
+        if task.get("state") == "completed":
+            self.load()
+            return
+        self.retry.show()
+        self.waiting(False)
+
+    def answer_locally(self, question, include_workspace):
+        self.waiting(True)
 
         def ready(service):
             if not self.current():
@@ -421,6 +522,9 @@ class BudChat(AppDialog):
     def cancel(self):
         if self.job:
             self.job.runner.cancel()
+        if self.task_running() and not self.task_view.closed:
+            self.stop.setEnabled(False)
+            self.task_view.cancel(lambda _result: self.stop.setEnabled(True))
 
     def shutdown(self, *_):
         if self.closed:
@@ -435,6 +539,12 @@ class BudChat(AppDialog):
             self.request_timer = None
         self.set_loading(self.feed, False)
         self.guard.stop()
+        if self.task_view:
+            # Closing the chat stops following the task; the task itself keeps running.
+            self.task_view.stop()
+            self.rows.removeWidget(self.task_view)
+            self.task_view.deleteLater()
+            self.task_view = None
         self.cancel()
         self.history.clear()
         self.composer.clear()
