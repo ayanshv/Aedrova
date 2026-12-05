@@ -184,6 +184,27 @@ ACTIVITY_SUMMARY_LIMIT = 500
 ACTIVITY_REF_LIMIT = 300
 ACTIVITY_REFS = 20
 ACTIVITY_TIMEOUT = 15
+FAILURE_REASON_LIMIT = 200
+REDACTED = "[redacted]"
+_activity_pool = None
+
+
+def activity_pool():
+    """One worker, so one build's events reach the server in the order they happened."""
+    global _activity_pool
+    if _activity_pool is None:
+        _activity_pool = QThreadPool()
+        _activity_pool.setMaxThreadCount(1)
+    return _activity_pool
+
+
+def redacted(text):
+    """Credential-looking words replaced; None when a credential still remains."""
+    from aedrova.security.credentials import credential_rules
+
+    words = [REDACTED if credential_rules(word.encode()) else word for word in text.split(" ")]
+    text = " ".join(words)
+    return None if credential_rules(text.encode()) else text
 
 
 class ActivityPost(QRunnable):
@@ -199,23 +220,30 @@ class ActivityPost(QRunnable):
                 "/api/activity", self.body, timeout=ACTIVITY_TIMEOUT
             )
         except Exception as exc:  # noqa: BLE001 - activity is best effort; the build goes on
-            # The error text could echo a server reply, so only its type is logged.
-            logger.info("Build activity not recorded (%s)", type(exc).__name__)
+            # The reply body could echo the request, so only the type and status are logged.
+            logger.info(
+                "Build activity not recorded (%s, status %s)",
+                type(exc).__name__,
+                getattr(exc, "status", "none"),
+            )
 
 
 def post_build_activity(service, workspace, kind, summary, refs=(), visible_to="workspace"):
     """Record a build in the shared workspace activity, on a background thread, never failing."""
-    summary = (summary or "").strip()[:ACTIVITY_SUMMARY_LIMIT]
+    summary = (summary or "").strip()
     if not summary or not workspace:
         return
+    summary = redacted(summary) or kind.replace("_", " ").capitalize()
+    # A reference is a branch or link: one holding a credential is dropped, not half-kept.
+    refs = [str(ref) for ref in refs if ref and redacted(str(ref)) == str(ref)]
     body = {
         "workspace": str(workspace),
         "kind": kind,
-        "summary": summary,
-        "refs": [str(ref)[:ACTIVITY_REF_LIMIT] for ref in refs if ref][:ACTIVITY_REFS],
+        "summary": summary[:ACTIVITY_SUMMARY_LIMIT],
+        "refs": [ref[:ACTIVITY_REF_LIMIT] for ref in refs][:ACTIVITY_REFS],
         "visible_to": visible_to,
     }
-    QThreadPool.globalInstance().start(ActivityPost(service, body))
+    activity_pool().start(ActivityPost(service, body))
 
 
 def first_line(text):
@@ -1472,7 +1500,11 @@ class BuildDialog(AppDialog):
             QThreadPool.globalInstance().start(self.job)
             if not plan:
                 self.activity_request = first_line(request)
-                self.record_activity("build_started", self.activity_request)
+                self.activity_service = service
+                # A resumed run continues a build whose start was already recorded.
+                if not resuming:
+                    self.record_activity("build_started", self.activity_request)
+                self.activity_open = True
 
         accepted = self.window.connected.enqueue(
             ("build-context", id(self), generation), connect_context, connected, priority=True
@@ -1487,7 +1519,29 @@ class BuildDialog(AppDialog):
             if private_origin(self.window, self.workspace, self.origin_channel)
             else "workspace"
         )
-        post_build_activity(self.account.service, self.workspace, kind, summary, refs, visible_to)
+        # The account that started the build, even if someone else has signed in since.
+        service = getattr(self, "activity_service", None) or self.account.service
+        post_build_activity(service, self.workspace, kind, summary, refs, visible_to)
+
+    def settle_activity(self, plan, result, idle=False, cancelled=False):
+        """Record how a build whose start was recorded ended; nothing for a plan on its own."""
+        if not getattr(self, "activity_open", False) or (plan and result["ok"] and not cancelled):
+            return
+        self.activity_open = False
+        asked = getattr(self, "activity_request", "") or "Build"
+        if cancelled:
+            self.record_activity("build_failed", "Cancelled")
+        elif result["ok"] and not idle:
+            self.record_activity("build_completed", *completion_activity(asked, result))
+        else:
+            reason = (
+                "Nothing was built. The agent replied without changing a file."
+                if idle
+                else first_line(result["text"])
+            )
+            self.record_activity(
+                "build_failed", f"{asked}. Failed: {reason[:FAILURE_REASON_LIMIT]}"
+            )
 
     def stop_before_run(self, text):
         self.background_run = False
@@ -1657,7 +1711,8 @@ class BuildDialog(AppDialog):
             self.provider.blockSignals(True)
             self.provider.setCurrentIndex(self.provider.findData(result["provider"]))
             self.provider.blockSignals(False)
-        if self.job and self.job.runner.cancelled.is_set():
+        cancelled = bool(self.job and self.job.runner.cancelled.is_set())
+        if cancelled:
             result = {**result, "ok": False, "text": "Cancelled. Review any partial local changes."}
         self.job = None
         if not plan:
@@ -1665,6 +1720,7 @@ class BuildDialog(AppDialog):
         self.project = result.get("project")
         self.baseline = result.get("baseline", "")
         if self.invalidated:
+            self.settle_activity(plan, result, cancelled=True)
             self.set_busy(False)
             self.output.clear()
             self.response.clear()
@@ -1679,6 +1735,7 @@ class BuildDialog(AppDialog):
             and not result.get("commands")
             and CHOICE_MARKER not in result["text"]
         )
+        self.settle_activity(plan, result, idle, cancelled)
         if plan and result["ok"] and result.get("question"):
             self.clarification = result["question"]
             self.approved_plan = ""
@@ -1769,17 +1826,6 @@ class BuildDialog(AppDialog):
                 queue.ledger.set_summary(run_id, summary)
             if result["ok"] and not plan and self.successful_build:
                 build_finished(self.window, queue, run_id, self.workspace)
-            if not plan:
-                asked = getattr(self, "activity_request", "") or "Build"
-                if result["ok"] and not idle:
-                    self.record_activity("build_completed", *completion_activity(asked, result))
-                else:
-                    reason = (
-                        "Nothing was built. The agent replied without changing a file."
-                        if idle
-                        else first_line(result["text"])
-                    )
-                    self.record_activity("build_failed", f"{asked}. Failed: {reason}")
 
             def review_current_build():
                 if self.generation == generation and not self.invalidated:

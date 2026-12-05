@@ -1,24 +1,33 @@
 """The main agent records its builds in the shared workspace activity that Buds search."""
 
 import logging
+import threading
+import time
+from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QThreadPool
 from test_background_builds import configured
 
+from aedrova.agents.managed import ServiceRefused
 from aedrova.agents.runtime import LocalRunner
 from aedrova.desktop import builds
-from aedrova.desktop.builds import post_build_activity, start_background_build
+from aedrova.desktop.builds import post_build_activity, private_origin, start_background_build
+
+# Credential-looking text is built at runtime so the source never holds one.
+SECRET = "gh" + "p_" + "A1b2C3d4" * 5
 
 
 class FakeApi:
-    def __init__(self, fail=False):
-        self.calls, self.fail = [], fail
+    def __init__(self, fail=False, slow_first=False):
+        self.calls, self.fail, self.slow_first = [], fail, slow_first
 
     def request(self, path, body=None, *, timeout=90):
+        if self.slow_first and not self.calls:
+            self.slow_first = False
+            time.sleep(0.3)
         self.calls.append((path, body))
         if self.fail:
-            raise RuntimeError("Not found")
+            raise ServiceRefused("Not found", 404)
         return {"entry": {}}
 
 
@@ -27,7 +36,7 @@ def use_api(monkeypatch, api):
 
 
 def settled():
-    QThreadPool.globalInstance().waitForDone(5000)
+    builds.activity_pool().waitForDone(5000)
 
 
 def builds_hello(monkeypatch):
@@ -144,3 +153,154 @@ def test_private_build_activity_is_private(qtbot, tmp_path, monkeypatch):
     settled()
     assert len(api.calls) == 2
     assert {body["visible_to"] for _, body in api.calls} == {f"user:{service.user.id}"}
+
+
+def test_secrets_are_redacted_from_summaries_and_refs(monkeypatch):
+    api = FakeApi()
+    use_api(monkeypatch, api)
+    post_build_activity(object(), "w", "build_started", f"Wire login with {SECRET} please")
+    post_build_activity(
+        object(), "w", "build_failed", f"Add login {SECRET}. Failed: denied", refs=[SECRET, "ok"]
+    )
+    settled()
+    started, failed = (body for _, body in api.calls)
+    assert SECRET not in str(api.calls)
+    assert started["summary"] == "Wire login with [redacted] please"
+    assert failed["summary"].endswith("Failed: denied") and "[redacted]" in failed["summary"]
+    assert failed["refs"] == ["ok"]
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_provider_error_with_a_token_url_is_redacted_and_capped(qtbot, tmp_path, monkeypatch):
+    window, _, _ = configured(qtbot, tmp_path, monkeypatch)
+    api = FakeApi()
+    use_api(monkeypatch, api)
+
+    def run(self, provider, project, prompt, *, plan):
+        if plan:
+            return "Implement hello.py. [message:requirement]"
+        raise RuntimeError(f"Fetch https://x.test/a?token={SECRET} refused " + "z" * 400)
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Build hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: not dialog.pending and not dialog.background_transition, timeout=10000)
+    settled()
+    failed = api.calls[-1][1]
+    assert failed["kind"] == "build_failed"
+    assert SECRET not in failed["summary"] and "[redacted]" in failed["summary"]
+    reason = failed["summary"].split("Failed: ", 1)[1]
+    assert len(reason) <= 200
+
+
+def test_activity_for_one_build_arrives_in_order(monkeypatch):
+    api = FakeApi(slow_first=True)
+    use_api(monkeypatch, api)
+    post_build_activity(object(), "w", "build_started", "Build hello")
+    post_build_activity(object(), "w", "build_completed", "Build hello. Checks: none recorded")
+    settled()
+    assert [body["kind"] for _, body in api.calls] == ["build_started", "build_completed"]
+
+
+def blocks_until_cancelled(monkeypatch, building):
+    def run(self, provider, project, prompt, *, plan):
+        if plan:
+            return "Implement hello.py. [message:requirement]"
+        building.set()
+        self.cancelled.wait(5)
+        return "stopped"
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+@pytest.mark.parametrize("stop", ["cancel", "invalidate"])
+def test_a_stopped_build_posts_cancelled(qtbot, tmp_path, monkeypatch, stop):
+    window, _, _ = configured(qtbot, tmp_path, monkeypatch)
+    api = FakeApi()
+    use_api(monkeypatch, api)
+    building = threading.Event()
+    blocks_until_cancelled(monkeypatch, building)
+    assert start_background_build(window, "Build hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(building.is_set, timeout=10000)
+    getattr(dialog, stop)()
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    settled()
+    assert [(body["kind"], body["summary"]) for _, body in api.calls] == [
+        ("build_started", "Build hello"),
+        ("build_failed", "Cancelled"),
+    ]
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_a_planning_failure_posts_nothing(qtbot, tmp_path, monkeypatch):
+    window, _, _ = configured(qtbot, tmp_path, monkeypatch)
+    api = FakeApi()
+    use_api(monkeypatch, api)
+
+    def run(self, provider, project, prompt, *, plan):
+        raise RuntimeError("Provider login required")
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Build hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: not dialog.pending and not dialog.background_transition, timeout=10000)
+    settled()
+    assert api.calls == []
+
+
+def store_with(channel):
+    channels = [channel] if channel else []
+    workspace = SimpleNamespace(channels=channels)
+
+    def find(workspace_id, channel_id):
+        return next(c for c in workspace.channels if c.id == channel_id)
+
+    return SimpleNamespace(store=SimpleNamespace(channel=find))
+
+
+@pytest.mark.parametrize(
+    ("channel", "private"),
+    [
+        (None, True),
+        (SimpleNamespace(id="c", direct=True, private=False), True),  # a DM or group DM
+        (SimpleNamespace(id="c", direct=False, private=True), True),
+        (SimpleNamespace(id="c", direct=False, private=False), False),
+    ],
+)
+def test_origin_privacy(channel, private):
+    assert private_origin(store_with(channel), "w", "c") is private
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_private_channel_build_activity_is_private(qtbot, tmp_path, monkeypatch):
+    window, service, _ = configured(qtbot, tmp_path, monkeypatch)
+    api = FakeApi()
+    use_api(monkeypatch, api)
+    builds_hello(monkeypatch)
+    window.store.channel(window.workspace_id, window.channel_id).private = True
+    assert start_background_build(window, "Build hello")
+    dialog = window.build_dialog
+    qtbot.waitUntil(lambda: dialog.successful_build and not dialog.pending, timeout=10000)
+    settled()
+    assert len(api.calls) == 2
+    assert {body["visible_to"] for _, body in api.calls} == {f"user:{service.user.id}"}
+
+
+@pytest.mark.parametrize(("summary", "workspace"), [("", "w"), ("   ", "w"), ("Build", "")])
+def test_empty_summary_or_missing_workspace_is_skipped(monkeypatch, summary, workspace):
+    api = FakeApi()
+    use_api(monkeypatch, api)
+    post_build_activity(object(), workspace, "build_started", summary)
+    settled()
+    assert api.calls == []
+
+
+def test_failed_post_logs_the_status_not_the_body(monkeypatch, caplog):
+    use_api(monkeypatch, FakeApi(fail=True))
+    caplog.set_level(logging.INFO, logger="aedrova.desktop.builds")
+    post_build_activity(object(), "w", "build_started", "Build hello")
+    settled()
+    [record] = caplog.records
+    assert "404" in record.getMessage() and "Not found" not in record.getMessage()
