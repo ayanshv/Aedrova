@@ -469,7 +469,7 @@ class ConnectorsDialog(AppDialog):
     def connection_action(self):
         if self.oauth_state:
             self.poll_oauth()
-        elif self.needs_reconnect():
+        elif self.needs_reconnect() and self.selected_provider.get("oauth_available"):
             self.restart_oauth()
         elif self.connected_resources():
             self.pages.setCurrentIndex(4)

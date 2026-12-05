@@ -169,7 +169,7 @@ class BudChat(AppDialog):
         self.workspace_context.setEnabled(not active)
 
     def task_running(self):
-        return bool(self.task_view and not self.task_view.terminal)
+        return bool(self.task_view and not self.task_view.settled)
 
     def request(self, operation, done):
         self.waiting(True)
@@ -409,25 +409,32 @@ class BudChat(AppDialog):
             self.task_view.deleteLater()
         view = BudTaskView(self.tasks, task, self.bud, interval=POLL_INTERVAL)
         self.task_view, self.task_question = view, question["id"]
-        view.finished.connect(lambda finished, v=view: self.task_finished(v, finished))
-        view.changed.connect(lambda _state: self.scroll_to_end())
+        view.settled_signal.connect(lambda task, v=view: self.task_settled(v, task))
+        view.changed.connect(lambda _state, v=view: self.task_changed(v))
         self.status.setText("")
         self.stop.setEnabled(True)
-        self.stop.show()
+        self.stop.setVisible(view.cancellable())
         self.waiting(False)
         self.render()
-        if view.terminal:
-            self.task_finished(view, view.task)
+        if view.settled:
+            self.task_settled(view, view.task)
+
+    def task_changed(self, view):
+        if view is not self.task_view or not self.current():
+            return
+        self.stop.setVisible(view.cancellable())
+        self.scroll_to_end()
 
     def scroll_to_end(self):
         bar = self.feed.verticalScrollBar()
         QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
 
-    def task_finished(self, view, task):
+    def task_settled(self, view, task):
+        """Following ended. A blocked task can still be stopped; anything else is final."""
         if view is not self.task_view or not self.current():
             return
-        self.stop.hide()
-        if task.get("state") == "completed":
+        self.stop.setVisible(view.cancellable())
+        if task.get("state") == "completed" and not view.lost:
             self.load()
             return
         self.retry.show()
@@ -522,7 +529,7 @@ class BudChat(AppDialog):
     def cancel(self):
         if self.job:
             self.job.runner.cancel()
-        if self.task_running() and not self.task_view.closed:
+        if self.task_view and self.task_view.cancellable():
             self.stop.setEnabled(False)
             self.task_view.cancel(lambda _result: self.stop.setEnabled(True))
 

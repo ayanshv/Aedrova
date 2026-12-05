@@ -12,9 +12,16 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 from aedrova.desktop.agent_stream import ActivityRow
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.jobs import deliver
-from aedrova.dots.tasks import TERMINAL
+from aedrova.dots.tasks import TERMINAL, task_gone
 
 POLL_INTERVAL = 2000
+MAX_BACKOFF = 30000
+LOST = "Couldn’t follow this task."
+
+
+def retry_delay(interval, failures):
+    """Wait twice as long after each failed refresh in a row, up to 30 seconds."""
+    return min(interval * 2**failures, MAX_BACKOFF)
 
 
 def state_text(state, error=None):
@@ -63,13 +70,15 @@ class Call(QRunnable):
         try:
             result = {"value": self.operation()}
         except Exception as error:
-            result = {"error": str(error)}
+            result = {"error": str(error), "gone": task_gone(error)}
         deliver(self.signals.result, result)
 
 
 class BudTaskView(QWidget):
     changed = Signal(str)
     finished = Signal(dict)
+    # Emitted once when following ends: a terminal state, blocked, or a task we can't follow.
+    settled_signal = Signal(dict)
 
     def __init__(self, tasks, task, bud, *, interval=POLL_INTERVAL, parent=None):
         super().__init__(parent)
@@ -77,6 +86,9 @@ class BudTaskView(QWidget):
         self.interval = interval
         self.state = None
         self.terminal = False
+        self.settled = False
+        self.lost = False
+        self.failures = 0
         self.closed = False
         self.deciding = False
         self.calls = []
@@ -127,8 +139,11 @@ class BudTaskView(QWidget):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.poll)
         self.apply({"task": self.task, "steps": [], "approval": None})
-        if not self.terminal:
+        if not self.settled:
             self.timer.start(self.interval)
+
+    def cancellable(self):
+        return not self.closed and not self.terminal and not self.lost
 
     def run(self, operation, done):
         call = Call(operation)
@@ -144,20 +159,43 @@ class BudTaskView(QWidget):
         QThreadPool.globalInstance().start(call)
 
     def poll(self):
-        if self.closed or self.terminal:
+        if self.closed or self.settled:
             return
         task_id = self.task["id"]
         self.run(lambda: self.tasks.get(task_id), self.polled)
 
     def polled(self, result):
+        if self.settled:
+            return
+        if result.get("gone"):
+            self.lose()
+            return
         if "error" in result:
+            self.failures += 1
             self.note.setText("Couldn’t refresh. Trying again.")
             self.note.show()
-        else:
-            self.note.hide()
-            self.apply(result["value"])
-        if not self.terminal and not self.closed:
+            self.timer.start(retry_delay(self.interval, self.failures))
+            return
+        self.failures = 0
+        self.note.hide()
+        self.apply(result["value"])
+        if not self.settled and not self.closed:
             self.timer.start(self.interval)
+
+    def lose(self):
+        """The service says this task is gone or not ours to see; stop following it."""
+        self.lost = True
+        self.note.hide()
+        self.approval = None
+        self.approval_card.hide()
+        self.state_line.setText(LOST)
+        self.settle()
+
+    def settle(self):
+        self.timer.stop()
+        if not self.settled:
+            self.settled = True
+            self.settled_signal.emit(dict(self.task))
 
     def apply(self, detail):
         task = detail.get("task") or {}
@@ -193,9 +231,12 @@ class BudTaskView(QWidget):
             self.terminal = True
             self.timer.stop()
             self.finished.emit(dict(self.task))
+        if state in TERMINAL or state == "blocked":
+            # Slice 1: a blocked task needs the person, so following stops here too.
+            self.settle()
 
     def decide(self, approve):
-        if not self.approval or self.deciding or self.closed:
+        if not self.approval or self.deciding or self.closed or self.lost:
             return
         approval_id = self.approval["id"]
         self.deciding = True
@@ -204,6 +245,9 @@ class BudTaskView(QWidget):
 
         def done(result):
             self.deciding = False
+            if result.get("gone"):
+                self.lose()
+                return
             if "error" in result:
                 self.note.setText(result["error"] or "Couldn’t send your answer. Try again.")
                 self.note.show()
@@ -217,12 +261,14 @@ class BudTaskView(QWidget):
 
     def cancel(self, done=None):
         """Ask the server to stop this task. The line changes once the server says so."""
-        if self.closed or self.terminal:
+        if not self.cancellable():
             return
         task_id = self.task["id"]
 
         def stopped(result):
-            if "error" in result:
+            if result.get("gone"):
+                self.lose()
+            elif "error" in result:
                 self.note.setText(result["error"] or "Couldn’t stop this task. Try again.")
                 self.note.show()
             else:

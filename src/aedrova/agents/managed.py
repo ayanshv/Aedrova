@@ -81,6 +81,14 @@ class BuildAccess:
     limits: dict = field(default_factory=dict)
 
 
+class ServiceRefused(RuntimeError):
+    """The service answered with a status other than 200; `status` says which."""
+
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
+
+
 class ManagedClient:
     def __init__(self, origin, access_token):
         self.origin = validate_origin(origin)
@@ -111,23 +119,28 @@ class ManagedClient:
             message = data.get("error") if isinstance(data, dict) else None
             if isinstance(message, str) and self._access_token not in message:
                 if message == "Choose a plan on the website before using included AI.":
-                    raise RuntimeError(
+                    raise ServiceRefused(
                         "This Space’s included AI is not active yet. Its owner or admin can open "
                         "Settings → Your team’s plan & AI access → Activate included AI, "
-                        "then retry."
+                        "then retry.",
+                        response.status_code,
                     )
                 if message == "This workspace is at its concurrent build limit.":
-                    raise RuntimeError(
+                    raise ServiceRefused(
                         "Another AI request in this workspace is still finishing. "
-                        "Wait a moment and ask again."
+                        "Wait a moment and ask again.",
+                        response.status_code,
                     )
                 if message == "Included AI access is not configured yet.":
-                    raise RuntimeError(
+                    raise ServiceRefused(
                         "Your team’s AI service hasn’t been enabled yet. "
-                        "Ask your workspace owner to finish AI setup. Your chats still work."
+                        "Ask your workspace owner to finish AI setup. Your chats still work.",
+                        response.status_code,
                     )
-                raise RuntimeError(message[:350])
-            raise RuntimeError("Aedrova could not authorize this workspace’s included AI.")
+                raise ServiceRefused(message[:350], response.status_code)
+            raise ServiceRefused(
+                "Aedrova could not authorize this workspace’s included AI.", response.status_code
+            )
         return data
 
     def balance(self, workspace):

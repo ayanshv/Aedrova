@@ -167,17 +167,28 @@ def test_view_shows_approval_and_decide_calls_client(qtbot):
 
 
 def test_view_stops_polling_when_terminal_and_on_close(qtbot):
-    changes = []
+    changes, settled = [], []
     tasks = FakeTasks(
         [detail("running"), detail("running"), detail("blocked", error="GitHub needs access")]
         + [detail("completed")]
     )
     view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=20)
     view.changed.connect(changes.append)
+    view.settled_signal.connect(settled.append)
+    qtbot.addWidget(view)
+    qtbot.waitUntil(lambda: view.settled)
+    assert changes == ["running", "blocked"]
+    assert view.state_line.text() == "Blocked: GitHub needs access"
+    assert not view.terminal and len(settled) == 1
+    count = len(tasks.gets)
+    qtbot.wait(120)
+    assert len(tasks.gets) == count
+
+    tasks = FakeTasks([detail("running"), detail("completed")])
+    view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=20)
     qtbot.addWidget(view)
     qtbot.waitUntil(lambda: view.terminal)
-    assert changes == ["running", "blocked", "completed"]
-    assert view.state_line.text() == "Done"
+    assert view.settled and view.state_line.text() == "Done"
     count = len(tasks.gets)
     qtbot.wait(120)
     assert len(tasks.gets) == count
@@ -191,6 +202,140 @@ def test_view_stops_polling_when_terminal_and_on_close(qtbot):
     count = len(tasks.gets)
     qtbot.wait(120)
     assert len(tasks.gets) == count
+
+
+class Refused(RuntimeError):
+    def __init__(self, status):
+        super().__init__("Not Found")
+        self.status = status
+
+
+def test_view_ends_following_when_the_task_is_gone(qtbot):
+    tasks = FakeTasks([detail("running")])
+
+    def gone(task_id):
+        tasks.gets.append(task_id)
+        raise Refused(404)
+
+    tasks.get = gone
+    view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=20)
+    qtbot.addWidget(view)
+    qtbot.waitUntil(lambda: view.settled)
+    assert view.state_line.text() == "Couldn’t follow this task."
+    qtbot.wait(120)
+    assert len(tasks.gets) == 1
+
+
+def test_cancel_of_a_missing_task_ends_following(qtbot):
+    tasks = FakeTasks([detail("running")])
+
+    def missing(task_id):
+        raise Refused(404)
+
+    tasks.cancel = missing
+    view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=10**6)
+    qtbot.addWidget(view)
+    view.cancel()
+    qtbot.waitUntil(lambda: view.settled)
+    assert view.state_line.text() == "Couldn’t follow this task."
+
+
+def test_transient_poll_errors_show_a_note_and_back_off(qtbot):
+    from aedrova.desktop.bud_task_view import retry_delay
+
+    assert [retry_delay(2000, n) for n in (1, 2, 3, 4, 9)] == [4000, 8000, 16000, 30000, 30000]
+    tasks = FakeTasks([detail("running")])
+    real_get, failures = tasks.get, []
+
+    def flaky(task_id):
+        if len(failures) < 2:
+            failures.append(task_id)
+            raise RuntimeError("Could not reach the Bud connector service.")
+        return real_get(task_id)
+
+    tasks.get = flaky
+    view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=20)
+    qtbot.addWidget(view)
+    qtbot.waitUntil(lambda: len(failures) == 1 and not view.note.isHidden())
+    assert view.note.text() == "Couldn’t refresh. Trying again."
+    assert view.state_line.text() == "Working on it"
+    assert view.timer.interval() == 40
+    qtbot.waitUntil(lambda: len(failures) == 2)
+    qtbot.waitUntil(lambda: view.timer.interval() == 80)
+    qtbot.waitUntil(lambda: len(tasks.gets) >= 1 and view.note.isHidden(), timeout=3000)
+    assert not view.settled
+    view.stop()
+
+
+def test_duplicate_approve_sends_one_decision(qtbot):
+    approval = {"id": "a1", "preview": "Create issue", "state": "pending"}
+    tasks = FakeTasks([detail("awaiting_approval", approval=approval)])
+    view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=20)
+    qtbot.addWidget(view)
+    qtbot.waitUntil(lambda: not view.approval_card.isHidden())
+    view.approve.click()
+    view.approve.click()
+    view.decide(True)
+    view.decline.click()
+    qtbot.waitUntil(lambda: bool(tasks.decisions))
+    qtbot.wait(100)
+    assert tasks.decisions == [("a1", True)]
+    view.stop()
+
+
+def chat_with_tasks(qtbot, tmp_path, monkeypatch, tasks):
+    _, _, dialog, history, _ = ready_chat(qtbot, tmp_path)
+    monkeypatch.setattr("aedrova.desktop.bud_chat.task_client", lambda _service: tasks)
+    monkeypatch.setattr("aedrova.desktop.bud_chat.POLL_INTERVAL", 20)
+    return dialog, history
+
+
+def test_chat_composer_is_enabled_once_blocked_and_a_new_message_replaces_it(
+    qtbot, tmp_path, monkeypatch
+):
+    tasks = FakeTasks([detail("running"), detail("blocked", error="Reconnect GitHub")])
+    dialog, _ = chat_with_tasks(qtbot, tmp_path, monkeypatch, tasks)
+    dialog.send("Open an issue")
+    qtbot.waitUntil(lambda: dialog.task_view is not None and dialog.task_view.settled)
+    first = dialog.task_view
+    qtbot.waitUntil(lambda: dialog.composer.isEnabled() and not dialog.busy)
+    assert first.state_line.text() == "Blocked: Reconnect GitHub"
+    assert not dialog.retry.isHidden()
+    tasks.states = [detail("running")]
+    dialog.send("Try a different repository")
+    qtbot.waitUntil(lambda: len(tasks.created) == 2)
+    qtbot.waitUntil(lambda: dialog.task_view is not first and dialog.task_view is not None)
+    qtbot.waitUntil(lambda: len(dialog.feed.widget().findChildren(BudTaskView)) == 1)
+    assert dialog.feed.widget().findChildren(BudTaskView) == [dialog.task_view]
+    assert not dialog.composer.isEnabled() and not dialog.stop.isHidden()
+
+
+def test_chat_settles_when_the_task_cannot_be_followed(qtbot, tmp_path, monkeypatch):
+    tasks = FakeTasks([detail("running")])
+
+    def gone(task_id):
+        raise Refused(403)
+
+    tasks.get = gone
+    dialog, _ = chat_with_tasks(qtbot, tmp_path, monkeypatch, tasks)
+    dialog.send("Open an issue")
+    qtbot.waitUntil(lambda: dialog.task_view is not None and dialog.task_view.settled)
+    qtbot.waitUntil(lambda: dialog.composer.isEnabled() and not dialog.busy)
+    assert dialog.task_view.state_line.text() == "Couldn’t follow this task."
+    assert dialog.stop.isHidden()
+
+
+def test_closing_the_chat_mid_task_stops_polling(qtbot, tmp_path, monkeypatch):
+    tasks = FakeTasks([detail("running")])
+    dialog, _ = chat_with_tasks(qtbot, tmp_path, monkeypatch, tasks)
+    dialog.send("Open an issue")
+    qtbot.waitUntil(lambda: len(tasks.gets) >= 2)
+    dialog.reject()
+    qtbot.wait(60)
+    count = len(tasks.gets)
+    qtbot.wait(150)
+    assert len(tasks.gets) == count
+    assert tasks.cancelled == []
 
 
 def test_view_blocked_line_names_the_reason(qtbot):
@@ -229,3 +374,25 @@ def test_connector_row_shows_reconnect_for_actions(gallery, monkeypatch):  # noq
     assert dialog.oauth.text() == "Reconnect"
     dialog.oauth.click()
     assert started == [True, True]
+
+
+def test_reconnect_needs_account_sign_in_before_restarting_oauth(gallery, monkeypatch):  # noqa: F811
+    dialog, _, rows, providers = gallery
+    github = next(p for p in providers if p["id"] == "github")
+    rows[0]["connections"] = [
+        dict(
+            id="connection-1",
+            provider="github",
+            resource="team/project",
+            status="Connected",
+            actions="reconnect",
+            version="connection-1",
+        )
+    ]
+    dialog.refresh()
+    started = []
+    monkeypatch.setattr(dialog, "connect_oauth", lambda: started.append(True))
+    dialog.open_provider(github)
+    dialog.connection_action()
+    assert started == []
+    assert dialog.oauth.text() != "Reconnect"

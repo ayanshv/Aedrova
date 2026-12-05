@@ -8,6 +8,14 @@ POLL_TIMEOUT = 20
 CREATE_TIMEOUT = 25
 
 
+GONE = frozenset({401, 403, 404})
+
+
+def task_gone(error):
+    """True when the service refused for good: the task is missing or no longer ours to see."""
+    return getattr(error, "status", None) in GONE
+
+
 def _id(value):
     """A task or approval id, refused unless it is a UUID so it cannot change the path."""
     return str(UUID(str(value)))
