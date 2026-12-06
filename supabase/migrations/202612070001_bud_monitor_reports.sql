@@ -44,7 +44,8 @@ begin
 )$policy$, introductions);
 end $$;
 
--- Refusals: 42501 not a member, P0002 Bud unavailable, P0003 no #general conversation,
+-- Refusals: 42501 not a member (or a private #general the owner is not in), P0002 Bud
+-- unavailable, AB404 no #general conversation (a custom code: P0003 is too_many_rows),
 -- 22023 invalid post, 23505 the id was already used differently.
 create function public.post_bud_monitor_report(p_id uuid,p_workspace uuid,p_dot uuid,
  p_owner uuid,p_body text,p_avatar jsonb) returns uuid
@@ -70,7 +71,12 @@ begin
  select c.id into general from public.channels c
   where c.workspace_id=p_workspace and c.name='general';
  if not found then
-  raise exception 'This workspace has no general conversation' using errcode='P0003';
+  raise exception 'This workspace has no general conversation' using errcode='AB404';
+ end if;
+ if exists(select 1 from public.channels c where c.id=general and c.private)
+  and not exists(select 1 from public.channel_members cm
+   where cm.channel_id=general and cm.user_id=p_owner) then
+  raise exception 'This person cannot read the general conversation' using errcode='42501';
  end if;
  perform pg_advisory_xact_lock(hashtextextended('bud-monitor-report:'||p_id::text,0));
  select * into existing from public.agent_reply_history where id=p_id;

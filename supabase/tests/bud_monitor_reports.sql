@@ -81,7 +81,7 @@ select pg_temp.denied(pg_temp.post(gen_random_uuid()::text,current_setting('test
 select pg_temp.denied(pg_temp.post(gen_random_uuid()::text,current_setting('test.w2'),current_setting('test.b'),'f7000000-0000-0000-0000-000000000003','Wrong workspace'),'P0002');
 select pg_temp.denied(pg_temp.post(gen_random_uuid()::text,current_setting('test.w'),current_setting('test.b2'),'f7000000-0000-0000-0000-000000000001','Bud elsewhere'),'P0002');
 select pg_temp.denied(pg_temp.post(gen_random_uuid()::text,current_setting('test.w'),current_setting('test.b4'),'f7000000-0000-0000-0000-000000000001','Deleted Bud'),'P0002');
-select pg_temp.denied(pg_temp.post(gen_random_uuid()::text,current_setting('test.w2'),current_setting('test.b2'),'f7000000-0000-0000-0000-000000000003','No general'),'P0003');
+select pg_temp.denied(pg_temp.post(gen_random_uuid()::text,current_setting('test.w2'),current_setting('test.b2'),'f7000000-0000-0000-0000-000000000003','No general'),'AB404');
 -- Bounds and credentials (credential-looking text is built at runtime).
 select pg_temp.denied(pg_temp.post(gen_random_uuid()::text,current_setting('test.w'),current_setting('test.b'),'f7000000-0000-0000-0000-000000000002','   '),'22023');
 select pg_temp.denied(pg_temp.post(gen_random_uuid()::text,current_setting('test.w'),current_setting('test.b'),'f7000000-0000-0000-0000-000000000002',repeat('x',8001)),'22023');
@@ -124,5 +124,15 @@ set local role authenticated;
 set local request.jwt.claim.sub='f7000000-0000-0000-0000-000000000002';
 select pg_temp.check_true(not exists(select 1 from public.agent_reply_history where id=current_setting('test.answer')::uuid),'answer to an unsent prompt is hidden');
 select pg_temp.check_true(exists(select 1 from public.agent_reply_history where id=current_setting('test.r')::uuid),'report needs no prompt');
+reset role;
+-- A private #general is posted to only for an owner who belongs to it.
+update public.channels set private=true where id=current_setting('test.general')::uuid;
+set local role aedrova_website;
+select pg_temp.denied(pg_temp.post(gen_random_uuid()::text,current_setting('test.w'),current_setting('test.b'),'f7000000-0000-0000-0000-000000000002','Private general'),'42501');
+reset role;
+select pg_temp.check_true(not exists(select 1 from public.agent_reply_history where body='Private general'),'nothing posted into a private #general');
+insert into public.channel_members(workspace_id,channel_id,user_id) values(current_setting('test.w')::uuid,current_setting('test.general')::uuid,'f7000000-0000-0000-0000-000000000002');
+set local role aedrova_website;
+select pg_temp.check_true(public.post_bud_monitor_report(gen_random_uuid(),current_setting('test.w')::uuid,current_setting('test.b')::uuid,'f7000000-0000-0000-0000-000000000002','Private general','{}') is not null,'a channel member may post into a private #general');
 reset role;
 rollback;
