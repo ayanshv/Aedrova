@@ -7,8 +7,9 @@ in-between times such as 9:03 on the way to 9:30.
 """
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QRectF, QSize, Qt, QThreadPool, QTime, QTimer
+from PySide6.QtCore import QDate, QLocale, QRectF, QSize, Qt, QThreadPool, QTime, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -19,8 +20,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from aedrova.desktop import clock_picker
 from aedrova.desktop.bud_task_view import POLL_INTERVAL, Call, retry_delay
-from aedrova.desktop.clock_picker import ClockPicker, system_timezone, theme_of
+from aedrova.desktop.clock_picker import ClockPicker, theme_of
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.dialogs import button, label
 from aedrova.dots.monitors import clock
@@ -47,6 +49,10 @@ def local_now():
     return datetime.now().astimezone()
 
 
+def system_timezone():
+    return clock_picker.system_timezone()
+
+
 def clock_text(moment):
     hour = moment.hour % 12 or 12
     return f"{hour}:{moment.minute:02d} {'PM' if moment.hour >= 12 else 'AM'}"
@@ -67,7 +73,15 @@ def when_text(iso, now):
     return f"{day} at {clock_text(moment)}"
 
 
-def last_text(monitor):
+def day_text(day, locale=None):
+    """A month and day in the person's own order: "Dec 6" or "6 Dec"."""
+    locale = locale or QLocale.system()
+    pattern = locale.dateFormat(QLocale.FormatType.ShortFormat)
+    day_first = 0 <= pattern.find("d") < pattern.find("M")
+    return locale.toString(day, "d MMM" if day_first else "MMM d")
+
+
+def last_text(monitor, locale=None):
     status, state = monitor.get("last_status"), monitor.get("last_task_state")
     if status == "created":
         text = {
@@ -84,13 +98,35 @@ def last_text(monitor):
         text = "Couldn’t start"
     else:
         return "No updates yet."
-    day = str(monitor.get("last_local_date") or "")
-    try:
-        when = datetime.strptime(day, "%Y-%m-%d")
-        text += f" · {MONTHS[when.month - 1]} {when.day}"
-    except ValueError:
-        pass
+    day = QDate.fromString(str(monitor.get("last_local_date") or ""), "yyyy-MM-dd")
+    if day.isValid():
+        return f"Last update: {day_text(day, locale)}, {text[0].lower()}{text[1:]}"
     return "Last update: " + text
+
+
+def zone_city(name):
+    return name.rsplit("/", 1)[-1].replace("_", " ")
+
+
+def next_text(monitor, now, home):
+    """When the next update posts, in local time; with the zone's own time when it differs."""
+    paused = monitor.get("paused_reason")
+    if paused:
+        return "Paused: " + " ".join(str(paused).split())
+    if not monitor.get("enabled"):
+        return "Updates are off."
+    if not monitor.get("next_run"):
+        return "Updates are on."
+    text = "Next update: " + when_text(monitor["next_run"], now)
+    zone = str(monitor.get("tz") or "")
+    if zone and zone != home:
+        try:
+            moment = datetime.fromisoformat(str(monitor["next_run"]).replace("Z", "+00:00"))
+            there = moment.astimezone(ZoneInfo(zone))
+        except (ValueError, KeyError, OSError):
+            return text
+        text += f" your time · {clock_text(there)} in {zone_city(zone)}"
+    return text
 
 
 def plain(error):
@@ -154,6 +190,37 @@ class Switch(QAbstractButton):
         painter.drawEllipse(QRectF(x, track.top() + 2, knob, knob))
 
 
+class TeammateUpdate(QWidget):
+    """A teammate's daily update, as an admin sees it: a summary and Stop updates, no edits."""
+
+    def __init__(self, monitor, stop):
+        super().__init__()
+        self.monitor = dict(monitor)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
+        self.heading = label("Set up by a teammate", "section")
+        self.goals = label(str(monitor.get("goals") or ""), wrap=True)
+        self.goals.setAccessibleName("What the teammate’s daily update watches")
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.next_line = label("", "muted", wrap=True)
+        self.stop = button("Stop updates", "Stop your teammate’s daily update", "outline")
+        self.stop.clicked.connect(lambda: stop(self))
+        row.addWidget(self.next_line, 1)
+        row.addWidget(self.stop, 0, Qt.AlignmentFlag.AlignTop)
+        column.addWidget(self.heading)
+        column.addWidget(self.goals)
+        column.addLayout(row)
+        self.show_monitor(monitor)
+
+    def show_monitor(self, monitor):
+        self.monitor = dict(monitor)
+        self.goals.setText(str(monitor.get("goals") or ""))
+        self.next_line.setText(next_text(self.monitor, local_now(), system_timezone()))
+        self.stop.setVisible(bool(monitor.get("enabled")))
+
+
 class BudMonitorDialog(AppDialog):
     def __init__(self, parent, bud, workspace, monitors, tasks, *, interval=POLL_INTERVAL):
         super().__init__(parent)
@@ -166,6 +233,7 @@ class BudMonitorDialog(AppDialog):
         self.jobs = []
         self.run_task, self.failures = None, 0
         self.sources, self.reasons, self.blocked = {}, {}, set()
+        self.teammate_blocks, self.teammate_target = [], None
         self.setWindowTitle("Aedrova · Daily update")
         self.setMinimumSize(600, 560)
         self.resize(700, 660)
@@ -254,6 +322,13 @@ class BudMonitorDialog(AppDialog):
         right.addStretch()
         columns.addLayout(right)
         layout.addWidget(self.details, 1)
+        # An admin also sees teammates' daily updates for this Bud, read only.
+        self.teammates = QWidget()
+        self.teammate_rows = QVBoxLayout(self.teammates)
+        self.teammate_rows.setContentsMargins(0, 0, 0, 0)
+        self.teammate_rows.setSpacing(12)
+        self.teammates.hide()
+        layout.addWidget(self.teammates)
         layout.addStretch()
 
         self.status = label("", "muted", wrap=True)
@@ -334,14 +409,24 @@ class BudMonitorDialog(AppDialog):
 
     def refused(self, kind, result):
         status = result.get("status")
+        if kind == "teammate":
+            if status == 404 and self.teammate_target is not None:
+                self.show_teammates(
+                    [b.monitor for b in self.teammate_blocks if b is not self.teammate_target]
+                )
+                self.set_status(GONE, error=True)
+            else:
+                self.set_status(result["error"], error=True)
+            return
         if status == 404 and self.monitor is not None and kind != "load":
             self.reset()
             self.set_status(GONE, error=True)
             return
         if status == 409 and kind == "save" and self.monitor is None:
-            # One daily update per Bud and person: show the one that already exists.
+            # One daily update per Bud and person: show the one that already exists, keeping
+            # what the person typed. Nothing is saved on its own.
             self.set_status(result["error"], error=True)
-            self.load(keep_status=True)
+            self.load(keep_status=True, typed=self.goals.toPlainText())
             return
         if kind == "load":
             self.retry.show()
@@ -350,7 +435,7 @@ class BudMonitorDialog(AppDialog):
                 return
         self.set_status(result["error"], error=True)
 
-    def load(self, *, keep_status=False):
+    def load(self, *, keep_status=False, typed=None):
         monitors, workspace, dot = self.monitors, self.workspace, self.bud["id"]
         self.retry.hide()
         note = self.status.text() if keep_status else ""
@@ -358,9 +443,15 @@ class BudMonitorDialog(AppDialog):
 
         def loaded(items):
             self.loaded = True
-            mine = next((i for i in items if i.get("dot") == dot), items[0] if items else None)
+            # Only the caller's own daily update is edited here; an admin also gets teammates'.
+            here = list(items)  # the listing is already for this Bud only
+            mine = next((i for i in here if i.get("mine") is True), None)
             self.show_monitor(mine)
-            if note:
+            self.show_teammates([i for i in here if i.get("mine") is not True])
+            if typed is not None and mine and typed.strip() != str(mine.get("goals") or ""):
+                self.goals.setPlainText(typed)
+                self.set_status("Loaded your existing daily update. Your typed text is kept.")
+            elif note:
                 self.set_status(note, error=error)
             self.focus_first()
 
@@ -372,7 +463,8 @@ class BudMonitorDialog(AppDialog):
         """Show the server's daily update. `fields=False` keeps the person's unsaved edits."""
         self.monitor = dict(monitor) if monitor else None
         m = self.monitor or {}
-        self.switch.setChecked(bool(m.get("enabled")))
+        # A paused daily update looks off until it is turned back on.
+        self.switch.setChecked(self.running_state())
         if fields:
             self.goals.setPlainText(str(m.get("goals") or ""))
             when = QTime.fromString(str(m.get("local_time") or ""), "HH:mm")
@@ -380,19 +472,42 @@ class BudMonitorDialog(AppDialog):
             self.clock.setTimezone(str(m.get("tz") or system_timezone()))
             self.weekdays.setChecked(m.get("days") == "weekdays")
             self.build_sources(m.get("sources") or [])
-        paused = str(m.get("paused_reason") or "")
+        paused = " ".join(str(m.get("paused_reason") or "").split())
         self.paused_line.setText("Paused: " + paused if paused else "")
-        if m.get("enabled") and m.get("next_run") and not paused:
-            self.next_line.setText("Next update: " + when_text(m["next_run"], local_now()))
-        elif m.get("enabled") and not paused:
-            self.next_line.setText("Updates are on.")
-        else:
-            self.next_line.setText("Updates are off.")
+        self.next_line.setText(next_text(m, local_now(), system_timezone()) if m else "")
         self.last_line.setText(last_text(m))
         self.refresh()
 
+    def running_state(self):
+        """On as the server sees it: turned on and not paused."""
+        m = self.monitor or {}
+        return bool(m.get("enabled") and not m.get("paused_reason"))
+
     def reset(self):
         self.show_monitor(None)
+
+    def show_teammates(self, monitors):
+        while self.teammate_rows.count():
+            item = self.teammate_rows.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self.teammate_blocks = [TeammateUpdate(m, self.stop_teammate) for m in monitors]
+        for block in self.teammate_blocks:
+            self.teammate_rows.addWidget(block)
+        self.teammates.setVisible(bool(self.teammate_blocks))
+        self.refresh()
+
+    def stop_teammate(self, block):
+        if self.busy or block not in self.teammate_blocks:
+            return
+        monitors, monitor_id = self.monitors, block.monitor["id"]
+        self.teammate_target = block
+
+        def stopped(monitor):
+            block.show_monitor(monitor)
+            self.set_status("Stopped your teammate’s daily update.")
+
+        self.request("teammate", lambda: monitors.update(monitor_id, enabled=False), stopped)
 
     def build_sources(self, saved):
         """The Bud's apps, plus any app already in the daily update, as checkable rows."""
@@ -466,6 +581,8 @@ class BudMonitorDialog(AppDialog):
         self.stop_updates.setEnabled(idle)
         self.run_now.setVisible(bool(m) and not paused)
         self.run_now.setEnabled(idle and not self.running)
+        for block in self.teammate_blocks:
+            block.stop.setEnabled(idle)
 
     def set_status(self, text, *, error=False):
         self.status.setText(text)
@@ -500,6 +617,11 @@ class BudMonitorDialog(AppDialog):
     def save_changes(self):
         if self.busy or not self.loaded:
             return
+        if not self.time_finished():
+            self.set_status("Finish the time first.", error=True)
+            return
+        # Show exactly the time that is sent, even when a field is still being typed in.
+        self.clock.refresh()
         goals = self.goals.toPlainText().strip()
         if not goals:
             self.set_status("Tell " + self.name + " what to watch.", error=True)
@@ -533,7 +655,10 @@ class BudMonitorDialog(AppDialog):
                 )  # fmt: skip
         else:
             monitor_id = self.monitor["id"]
-            fields["enabled"] = self.switch.isChecked()
+            # On/off is sent only when the switch was changed: saving an edit to a paused
+            # daily update leaves it paused until "Turn back on".
+            if self.switch.isChecked() != self.running_state():
+                fields["enabled"] = self.switch.isChecked()
 
             def operation():
                 return monitors.update(monitor_id, **fields)
@@ -544,8 +669,14 @@ class BudMonitorDialog(AppDialog):
 
         self.request("save", operation, saved)
 
+    def time_finished(self):
+        hour, minute = self.clock.hour_field.text(), self.clock.minute_field.text()
+        return hour.isdigit() and 1 <= int(hour) <= 12 and minute.isdigit() and int(minute) <= 59
+
     def stop(self):
-        self.change_enabled(False, "stop", "Daily updates stopped.")
+        self.change_enabled(
+            False, "stop", "Daily updates stopped. Turn the switch on and save to start again."
+        )
 
     def turn_back_on(self):
         self.change_enabled(True, "turn_on", "Daily updates are back on.")

@@ -43,12 +43,15 @@ def monitor(**changes):
         ],
         "days": "weekdays",
         "local_time": "17:30",
-        "tz": "Asia/Tokyo",
+        "tz": "UTC",
         "enabled": True,
         "next_run": "2026-12-07T09:00:00Z",
         "last_status": "created",
         "last_task_state": "completed",
         "paused_reason": None,
+        "owner": "me",
+        "mine": True,
+        "last_local_date": None,
     }
     value.update(changes)
     return value
@@ -119,6 +122,7 @@ class FakeTasks:
 @pytest.fixture(autouse=True)
 def fixed_now(monkeypatch):
     monkeypatch.setattr(module, "local_now", lambda: NOW)
+    monkeypatch.setattr(module, "system_timezone", lambda: "UTC")
 
 
 def opened(qtbot, monitors, tasks=None, the_bud=None):
@@ -133,7 +137,7 @@ def opened(qtbot, monitors, tasks=None, the_bud=None):
 
 
 def test_dialog_loads_existing_monitor_into_controls(qtbot):
-    saved = monitor()
+    saved = monitor(tz="Asia/Tokyo")
     dialog = opened(qtbot, FakeMonitors([saved]))
     assert dialog.monitor["id"] == saved["id"]
     assert dialog.switch.isChecked() and not dialog.details.isHidden()
@@ -144,7 +148,10 @@ def test_dialog_loads_existing_monitor_into_controls(qtbot):
     assert dialog.clock.time() == QTime(17, 30)
     assert dialog.clock.timezone() == "Asia/Tokyo"
     assert dialog.weekdays.isChecked()
-    assert dialog.next_line.text() == "Next update: tomorrow at 9:00 AM"
+    # Another zone than this computer's: say whose time, and the time where it is set.
+    assert (
+        dialog.next_line.text() == "Next update: tomorrow at 9:00 AM your time · 6:00 PM in Tokyo"
+    )
     assert dialog.last_line.text() == "Last update: Posted in #general"
     assert dialog.paused.isHidden()
     assert not dialog.stop_updates.isHidden() and not dialog.run_now.isHidden()
@@ -189,8 +196,10 @@ def test_save_sends_goals_sources_time_tz_days(qtbot):
     assert dialog.status.text() == "Saved."
     assert dialog.monitor["id"] == monitors.items[0]["id"]
     assert not dialog.stop_updates.isHidden()
-    assert dialog.next_line.text() == "Next update: tomorrow at 9:00 AM"
-    # A later Save edits the same daily update.
+    assert dialog.next_line.text() == (
+        "Next update: tomorrow at 9:00 AM your time · 10:00 AM in Paris"
+    )
+    # A later Save edits the same daily update, and leaves on/off alone when unchanged.
     dialog.clock.setTime(QTime(9, 0))
     dialog.weekdays.click()
     dialog.save.click()
@@ -203,8 +212,12 @@ def test_save_sends_goals_sources_time_tz_days(qtbot):
         "local_time": "09:00",
         "tz": "Europe/Paris",
         "days": "daily",
-        "enabled": True,
     }
+    # Turning the switch off and saving sends that change.
+    dialog.switch.click()
+    dialog.save.click()
+    qtbot.waitUntil(lambda: len(monitors.updates) == 2 and not dialog.busy)
+    assert monitors.updates[1][1]["enabled"] is False
 
 
 def test_goals_are_required_and_counted_near_the_limit(qtbot):
@@ -279,6 +292,7 @@ def test_paused_monitor_shows_reason_and_turn_back_on(qtbot):
     assert dialog.paused_line.textFormat() == Qt.TextFormat.PlainText
     assert dialog.next_line.isHidden()
     assert dialog.run_now.isHidden()  # the server refuses a paused run
+    assert not dialog.switch.isChecked()  # paused looks off until turned back on
     dialog.turn_on.click()
     qtbot.waitUntil(lambda: bool(monitors.updates) and not dialog.busy)
     assert monitors.updates == [(paused["id"], {"enabled": True})]
@@ -333,7 +347,9 @@ def test_stop_updates_disables(qtbot):
     assert dialog.next_line.text() == "Updates are off."
     assert dialog.stop_updates.isHidden()
     assert not dialog.details.isHidden()  # still editable, and Save turns it back on
-    assert dialog.status.text() == "Daily updates stopped."
+    assert dialog.status.text() == (
+        "Daily updates stopped. Turn the switch on and save to start again."
+    )
 
 
 def test_server_error_shown_plainly(qtbot):
@@ -380,8 +396,11 @@ def test_a_duplicate_loads_the_existing_one(qtbot):
     dialog.save.click()
     qtbot.waitUntil(lambda: dialog.monitor is not None and not dialog.busy)
     assert dialog.monitor["id"] == existing["id"]
-    assert dialog.goals.toPlainText() == "Made on another computer"
-    assert dialog.status.text() == "This Bud already has a daily update. Edit it instead."
+    # The typed text stays; nothing is saved on its own.
+    assert dialog.goals.toPlainText() == "Something else"
+    assert dialog.status.text() == "Loaded your existing daily update. Your typed text is kept."
+    assert monitors.updates == [] and len(monitors.created) == 1
+    assert dialog.next_line.text() == "Next update: tomorrow at 9:00 AM"
 
 
 def test_load_failure_is_plain_and_retried(qtbot):
@@ -436,3 +455,84 @@ def test_entry_hidden_when_tasks_off(qtbot, tmp_path, monkeypatch):
     qtbot.waitUntil(lambda: chat.monitor_dialog is not None and chat.monitor_dialog.loaded)
     assert chat.monitor_dialog.bud["id"] == chat.bud["id"]
     assert monitors.listings == 1
+
+
+def test_saving_a_paused_daily_update_keeps_it_paused(qtbot):
+    paused = monitor(paused_reason="Ruby can’t post in #general right now.", next_run=None)
+    monitors = FakeMonitors([paused])
+    dialog = opened(qtbot, monitors)
+    dialog.goals.setPlainText("Only failed deploys")
+    dialog.save.click()
+    qtbot.waitUntil(lambda: bool(monitors.updates) and not dialog.busy)
+    [(_, fields)] = monitors.updates
+    assert "enabled" not in fields and fields["goals"] == "Only failed deploys"
+    assert not dialog.paused.isHidden() and not dialog.switch.isChecked()
+
+
+@pytest.mark.parametrize(
+    ("locale", "text"),
+    [
+        ("en_US", "Last update: Dec 6, posted in #general"),
+        ("en_GB", "Last update: 6 Dec, posted in #general"),
+    ],
+)
+def test_last_update_says_when(locale, text):
+    from PySide6.QtCore import QLocale
+
+    shown = module.last_text(monitor(last_local_date="2026-12-06"), QLocale(locale))
+    assert shown == text
+    assert module.last_text(monitor(), QLocale(locale)) == "Last update: Posted in #general"
+    assert module.last_text(monitor(last_status=None)) == "No updates yet."
+
+
+def test_a_half_typed_time_is_not_saved(qtbot):
+    saved = monitor(local_time="11:30")
+    monitors = FakeMonitors([saved])
+    dialog = opened(qtbot, monitors)
+    dialog.clock.hour_field.setText("")
+    dialog.save.click()
+    assert dialog.status.text() == "Finish the time first."
+    assert monitors.updates == []
+    # "1" on the way to "11": what is shown is what is sent.
+    dialog.clock.hour_field.setFocus()
+    dialog.clock.hour_field.selectAll()
+    qtbot.keyClicks(dialog.clock.hour_field, "1")
+    dialog.save.click()
+    qtbot.waitUntil(lambda: bool(monitors.updates) and not dialog.busy)
+    assert monitors.updates[0][1]["local_time"] == "01:30"
+    assert dialog.clock.hour_field.text() == "1" and dialog.clock.minute_field.text() == "30"
+
+
+def test_a_teammates_daily_update_is_read_only_and_can_be_stopped(qtbot):
+    theirs = monitor(owner="teammate", mine=False, goals="Failing builds <b>now</b>")
+    monitors = FakeMonitors([theirs])
+    dialog = opened(qtbot, monitors)
+    # The caller's own daily update starts empty.
+    assert dialog.monitor is None and not dialog.switch.isChecked()
+    assert dialog.details.isHidden() and dialog.status_block.isHidden()
+    [block] = dialog.teammate_blocks
+    assert not dialog.teammates.isHidden()
+    assert block.heading.text() == "Set up by a teammate"
+    assert block.goals.text() == "Failing builds <b>now</b>"
+    assert block.goals.textFormat() == Qt.TextFormat.PlainText
+    assert block.next_line.text() == "Next update: tomorrow at 9:00 AM"
+    from PySide6.QtWidgets import QCheckBox, QLineEdit, QPlainTextEdit
+
+    assert not block.findChildren(QPlainTextEdit) and not block.findChildren(QLineEdit)
+    assert not block.findChildren(QCheckBox)
+    block.stop.click()
+    qtbot.waitUntil(lambda: bool(monitors.updates) and not dialog.busy)
+    assert monitors.updates == [(theirs["id"], {"enabled": False})]
+    [block] = dialog.teammate_blocks
+    assert block.next_line.text() == "Updates are off." and block.stop.isHidden()
+    assert dialog.status.text() == "Stopped your teammate’s daily update."
+    assert dialog.monitor is None
+
+
+def test_the_callers_own_daily_update_is_chosen(qtbot):
+    theirs = monitor(owner="teammate", mine=False, goals="Theirs")
+    mine = monitor(goals="Mine")
+    dialog = opened(qtbot, FakeMonitors([theirs, mine]))
+    assert dialog.monitor["id"] == mine["id"]
+    assert dialog.goals.toPlainText() == "Mine"
+    assert [b.monitor["id"] for b in dialog.teammate_blocks] == [theirs["id"]]
