@@ -32,6 +32,13 @@ class FakeTasks:
         self.created.append((workspace, dot, request, question))
         return {"id": "t", "state": "assigned"}
 
+    def listing(self, workspace, dot):
+        """Task "t" answers the newest created question, in its current state."""
+        if not self.created:
+            return []
+        state = self.states[0]["task"]["state"]
+        return [{"id": "t", "reply_to": self.created[-1][3], "state": state}]
+
     def get(self, task_id):
         self.gets.append(task_id)
         value = self.states.pop(0) if len(self.states) > 1 else self.states[0]
@@ -396,3 +403,91 @@ def test_reconnect_needs_account_sign_in_before_restarting_oauth(gallery, monkey
     dialog.connection_action()
     assert started == []
     assert dialog.oauth.text() != "Reconnect"
+
+
+APPROVAL = {"id": "a", "step": 1, "preview": "Create issue in GitHub", "state": "pending"}
+
+
+def test_reopening_the_chat_reattaches_the_task_and_its_approval(qtbot, tmp_path, monkeypatch):
+    from test_dots import dot
+
+    from aedrova.desktop.bud_chat import BudChat
+
+    window, _, dialog, history, _ = ready_chat(qtbot, tmp_path)
+    tasks = FakeTasks([detail("awaiting_approval", approval=APPROVAL)])
+    monkeypatch.setattr("aedrova.desktop.bud_chat.task_client", lambda _service: tasks)
+    monkeypatch.setattr("aedrova.desktop.bud_chat.POLL_INTERVAL", 20)
+    dialog.send("Open an issue for the crash")
+    qtbot.waitUntil(
+        lambda: dialog.task_view is not None and not dialog.task_view.approval_card.isHidden()
+    )
+    dialog.reject()
+
+    reopened = BudChat(window, dot())
+    qtbot.addWidget(reopened)
+    qtbot.waitUntil(
+        lambda: reopened.task_view is not None and not reopened.task_view.approval_card.isHidden()
+    )
+    assert reopened.task_question == history[0]["id"]
+    assert reopened.task_view.state_line.text() == "Waiting for your approval"
+    assert reopened.retry.isHidden()
+    assert "Retry" not in reopened.status.text()
+    assert not reopened.stop.isHidden()
+    assert len(tasks.created) == 1
+    reopened.task_view.approve.click()
+    qtbot.waitUntil(lambda: tasks.decisions == [("a", True)])
+    assert len(tasks.created) == 1
+
+
+def test_reopening_with_no_open_task_offers_retry(qtbot, tmp_path, monkeypatch):
+    from test_dots import dot
+
+    from aedrova.desktop.bud_chat import BudChat
+
+    window, _, dialog, history, _ = ready_chat(qtbot, tmp_path)
+    tasks = FakeTasks([detail("failed", error="Not approved.")])
+    monkeypatch.setattr("aedrova.desktop.bud_chat.task_client", lambda _service: tasks)
+    monkeypatch.setattr("aedrova.desktop.bud_chat.POLL_INTERVAL", 20)
+    dialog.send("Open an issue for the crash")
+    qtbot.waitUntil(lambda: dialog.task_view is not None and dialog.task_view.settled)
+    dialog.reject()
+
+    reopened = BudChat(window, dot())
+    qtbot.addWidget(reopened)
+    qtbot.waitUntil(lambda: not reopened.retry.isHidden() and not reopened.busy)
+    assert reopened.task_view is None
+    assert reopened.status.text() == "Your last question is saved. Retry to get a reply."
+
+
+def test_a_404_on_create_answers_on_this_computer(qtbot, tmp_path, monkeypatch):
+    from test_connected import snapshot
+
+    from aedrova.agents.managed import ServiceRefused
+
+    _, service, dialog, history, _ = ready_chat(qtbot, tmp_path)
+    tasks = FakeTasks([detail("running")])
+
+    def refused(*_args):
+        tasks.on = False  # the server switched tasks off
+        raise ServiceRefused("Not found", 404)
+
+    tasks.create = refused
+    monkeypatch.setattr("aedrova.desktop.bud_chat.task_client", lambda _service: tasks)
+    service.fork_for_context = lambda: SimpleNamespace(
+        user=SimpleNamespace(id="u"),
+        context_snapshot=lambda _: snapshot(),
+        close_context=lambda: None,
+    )
+    monkeypatch.setattr("aedrova.desktop.dot_analysis.application_ai_origin", lambda: "")
+    monkeypatch.setattr(
+        "aedrova.desktop.dot_analysis.client",
+        lambda _: SimpleNamespace(request=lambda *_: {"items": [dialog.bud]}),
+    )
+    monkeypatch.setattr(
+        "aedrova.desktop.dot_analysis.retrieve", lambda api, context, *a, **k: context
+    )
+    monkeypatch.setattr("aedrova.agents.runtime.LocalRunner.run", lambda *a, **k: "Local draft.")
+    dialog.send("Please help")
+    qtbot.waitUntil(lambda: len(dialog.history) == 2 and not dialog.busy)
+    assert history[-1]["body"] == "Local draft."
+    assert dialog.task_view is None and dialog.tasks is False

@@ -15,7 +15,7 @@ from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.dot_analysis import QueryJob
 from aedrova.desktop.dots import shelf_rows
 from aedrova.desktop.projects import binding
-from aedrova.dots.tasks import REQUEST_LIMIT
+from aedrova.dots.tasks import REQUEST_LIMIT, TERMINAL
 
 
 def task_client(service):
@@ -233,12 +233,55 @@ class BudChat(AppDialog):
             self.composer.setEnabled(True)
             self.composer.editor.setFocus()
             if self.history and self.history[-1]["role"] == "user":
-                self.status.setText("Your last question is saved. Retry to get a reply.")
-                self.retry.show()
+                self.reattach(self.history[-1])
 
         self.request(
             lambda: self.service.rpc("bud_conversation", {"p_bud": self.bud["id"]}), loaded
         )
+
+    def offer_retry(self):
+        self.status.setText("Your last question is saved. Retry to get a reply.")
+        self.retry.show()
+
+    def reattach(self, question):
+        """Follow the server task still working on an unanswered question, if there is one.
+
+        Closing the chat only stops following a task, so on reopening its state and any
+        pending approval come back instead of a Retry that would assign it a second time."""
+        if self.tasks is None:
+
+            def checked(tasks):
+                self.tasks = tasks or False
+                self.reattach(question)
+
+            self.request(lambda: task_client(self.service), checked)
+            return
+        if not self.tasks:
+            self.offer_retry()
+            return
+        tasks, workspace, bud = self.tasks, self.workspace, self.bud["id"]
+
+        def find():
+            try:
+                for task in tasks.listing(workspace, bud):
+                    if task.get("reply_to") == question["id"]:
+                        if task.get("state") in TERMINAL:
+                            return None
+                        return tasks.get(task["id"])
+            except Exception:  # noqa: BLE001 - Retry stays safe: the server reuses the task
+                return None
+            return None
+
+        def found(detail):
+            if not detail or not isinstance(detail.get("task"), dict):
+                self.offer_retry()
+                return
+            self.follow(detail["task"], question)
+            if self.task_view and not self.task_view.settled:
+                self.task_view.apply(detail)
+                self.stop.setVisible(self.task_view.cancellable())
+
+        self.request(find, found)
 
     def render(self):
         while self.rows.count():
@@ -388,9 +431,15 @@ class BudChat(AppDialog):
                 task = tasks.create(self.workspace, bud, question["body"], question["id"])
                 return {"task": task}
             except Exception as error:
+                if getattr(error, "status", None) == 404 and not tasks.enabled():
+                    return {"off": True}  # the server switched tasks off: answer here
                 return {"error": str(error)}
 
         def created(result):
+            if result.get("off"):
+                self.tasks = False
+                self.answer_locally(question, False)
+                return
             if "error" in result:
                 self.status.setText(
                     result["error"]

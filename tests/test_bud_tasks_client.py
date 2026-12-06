@@ -97,3 +97,82 @@ def test_refused_requests_carry_their_status(monkeypatch):
         api.request("/api/buds/tasks/busy")
     assert busy.value.status == 503 and not task_gone(busy.value)
     assert not task_gone(RuntimeError("offline"))
+
+
+class Refusing(FakeBudClient):
+    """Answers task routes with 404, as a server whose task flag was switched off."""
+
+    def __init__(self):
+        super().__init__()
+        self._catalog_cache = {}
+
+    def request(self, path, body=None, **kwargs):
+        from aedrova.agents.managed import ServiceRefused
+
+        if path != "/api/buds/features":
+            self.calls.append((path, body))
+            raise ServiceRefused("Not found", 404)
+        return super().request(path, body, **kwargs)
+
+
+def test_a_404_from_a_task_route_forgets_that_tasks_are_on():
+    from aedrova.agents.managed import ServiceRefused
+
+    api = Refusing()
+    tasks = TaskClient(api)
+    assert tasks.enabled() is True
+    api.features = {"tasks": False}
+    with pytest.raises(ServiceRefused):
+        tasks.create(str(uuid4()), str(uuid4()), "Hi", str(uuid4()))
+    assert tasks.enabled() is False
+    api.features = {"tasks": True}
+    tasks = TaskClient(api)
+    assert tasks.enabled() is False  # a no is trusted for a while, across clients
+    api._catalog_cache.clear()
+    assert tasks.enabled() is True
+    api.features = {"tasks": False}
+    with pytest.raises(ServiceRefused):
+        tasks.get(str(uuid4()))
+    assert tasks.enabled() is False
+
+
+def test_enabled_is_shared_by_clients_of_one_account():
+    api = FakeBudClient()
+    api._catalog_cache = {}
+    assert TaskClient(api).enabled() is True
+    assert TaskClient(api).enabled() is True
+    assert [c for c in api.calls if c[0] == "/api/buds/features"] == [("/api/buds/features", None)]
+
+
+def test_a_no_is_asked_again_later(monkeypatch):
+    from aedrova.dots import tasks as module
+
+    api = FakeBudClient({"tasks": False})
+    api._catalog_cache = {}
+    assert TaskClient(api).enabled() is False
+    api.features = {"tasks": True}
+    assert TaskClient(api).enabled() is False
+    later = module.time.monotonic() + module.OFF_RECHECK + 1
+    monkeypatch.setattr(module.time, "monotonic", lambda: later)
+    assert TaskClient(api).enabled() is True
+
+
+def test_listing_finds_tasks_for_one_bud():
+    from urllib.parse import parse_qs, urlsplit
+
+    class Listing(FakeBudClient):
+        def request(self, path, body=None, **kwargs):
+            self.calls.append((path, body))
+            return {"items": [{"id": "t", "reply_to": "q", "state": "awaiting_approval"}]}
+
+    api = Listing()
+    workspace, dot = str(uuid4()), str(uuid4())
+    assert TaskClient(api).listing(workspace, dot) == [
+        {"id": "t", "reply_to": "q", "state": "awaiting_approval"}
+    ]
+    [(path, body)] = api.calls
+    parts = urlsplit(path)
+    assert parts.path == "/api/buds/tasks" and body is None
+    assert parse_qs(parts.query) == {"workspace": [workspace], "dot": [dot]}
+    with pytest.raises(ValueError):
+        TaskClient(api).listing("../x", dot)
