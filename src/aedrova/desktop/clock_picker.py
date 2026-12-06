@@ -2,9 +2,10 @@
 
 The face is a 12-hour dial. AM and PM sit beside it as their own choice, so a hand
 crossing 12 never changes the half of the day, and switching AM and PM never moves a
-hand. Pressing the face moves the hand whose ring is nearest: inside 62% of the radius
-is the hour hand's ring, outside it the minute hand's. The very centre has no direction
-and changes nothing. A press holds that hand until release, wherever the pointer goes.
+hand. Pressing the face moves the hand whose ring is nearest: inside half the radius
+(midway between the two tips) is the hour hand's ring, outside it the minute hand's.
+The very centre has no direction and changes nothing. A press holds that hand until
+release, wherever the pointer goes.
 
 The hands follow the pointer directly: no easing, no lag, no settle on release. Nothing
 here animates, so Reduce Motion has nothing to turn off. Every change the face makes can
@@ -16,11 +17,21 @@ import os
 import zoneinfo
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QPointF, QRegularExpression, Qt, QTime, QTimeZone, Signal
+from PySide6.QtCore import (
+    QByteArray,
+    QEvent,
+    QPointF,
+    QRegularExpression,
+    Qt,
+    QTime,
+    QTimeZone,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
+    QFontMetricsF,
     QPainter,
     QPalette,
     QPen,
@@ -41,10 +52,16 @@ from shiboken6 import isValid
 from aedrova.desktop.controls import ChoiceBox
 from aedrova.desktop.theme import DARK, LIGHT, title_font_family
 
-HOUR_RING = 0.62  # presses closer to the centre than this move the hour hand
+# Fractions of the radius. Both hands stop inside the numerals, so none is ever covered.
+NUMERAL_RING = 0.76  # where the numerals' centres sit
+NUMERAL_SIZE = 0.12  # numeral height
+MINUTE_LENGTH = 0.6
+HOUR_LENGTH = 0.4
+HOUR_RING = (HOUR_LENGTH + MINUTE_LENGTH) / 2  # nearer the centre: the hour hand's ring
 DEAD_CENTRE = 0.12  # too close to the centre to have a direction
-HOUR_LENGTH = 0.5
-MINUTE_LENGTH = 0.8
+WIDTHS = {"hour": 4.5, "minute": 2.5}  # pixels: the hour hand is shorter and heavier
+GRIP = 5.0  # radius of the dot at the tip of a held hand
+PART_MARGIN = 2  # QLineEdit's own space either side of its text
 SNAP = 5  # minutes, with Shift held it is 1
 REGIONS = (
     "Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic",
@@ -123,6 +140,11 @@ def zone_label(name):
     return name.rsplit("/", 1)[-1].replace("_", " ")
 
 
+def theme_of(widget):
+    dark = widget.palette().color(QPalette.ColorRole.Window).lightness() < 128
+    return DARK if dark else LIGHT
+
+
 def rounded(color, width):
     pen = QPen(color, width)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -163,6 +185,36 @@ class ClockFace(QWidget):
 
     def radius(self):
         return max(1.0, min(self.width(), self.height()) / 2 - 2)
+
+    def spot(self, degrees, fraction):
+        centre, radius, angle = self.centre(), self.radius(), math.radians(degrees)
+        return QPointF(
+            centre.x() + math.sin(angle) * radius * fraction,
+            centre.y() - math.cos(angle) * radius * fraction,
+        )
+
+    def numeral_font(self):
+        font = QFont(self.font())
+        font.setPixelSize(max(10, round(self.radius() * NUMERAL_SIZE)))
+        return font
+
+    def numeral_rects(self):
+        """The ink of each numeral 1 to 12, centred on its place on the numeral ring."""
+        metrics = QFontMetricsF(self.numeral_font())
+        rects = []
+        for hour in range(1, 13):
+            ink = metrics.tightBoundingRect(str(hour))
+            ink.moveCenter(self.spot(hour * 30, NUMERAL_RING))
+            rects.append(ink)
+        return rects
+
+    def hand_width(self, hand):
+        return WIDTHS[hand]
+
+    def reach(self, hand):
+        """How far from the centre a hand draws, counting the grip shown while it is held."""
+        length = HOUR_LENGTH if hand == "hour" else MINUTE_LENGTH
+        return length * self.radius() + max(WIDTHS[hand] / 2, GRIP)
 
     def hour_angle(self):
         value = self.picker.time()
@@ -215,8 +267,7 @@ class ClockFace(QWidget):
             self.picker.set_parts(hour + (12 if value.hour() >= 12 else 0), value.minute())
 
     def paintEvent(self, event):  # noqa: N802
-        dark = self.palette().color(QPalette.ColorRole.Window).lightness() < 128
-        theme = DARK if dark else LIGHT
+        theme = theme_of(self)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         centre, radius = self.centre(), self.radius()
@@ -224,12 +275,7 @@ class ClockFace(QWidget):
         p.setBrush(QColor(theme.surface))
         p.drawEllipse(centre, radius - 0.5, radius - 0.5)
 
-        def spot(degrees, fraction):
-            angle = math.radians(degrees)
-            return QPointF(
-                centre.x() + math.sin(angle) * radius * fraction,
-                centre.y() - math.cos(angle) * radius * fraction,
-            )
+        spot = self.spot
 
         p.setPen(Qt.PenStyle.NoPen)
         minor = QColor(theme.muted)
@@ -243,22 +289,19 @@ class ClockFace(QWidget):
         for hour in range(12):
             p.drawLine(spot(hour * 30, 0.87), spot(hour * 30, 0.94))
 
-        font = QFont(self.font())
-        font.setPixelSize(max(10, round(radius * 0.13)))
+        font = self.numeral_font()
+        metrics = QFontMetricsF(font)
         p.setFont(font)
         p.setPen(QColor(theme.muted))
-        size = radius * 0.24
-        for hour in range(1, 13):
-            at = spot(hour * 30, 0.72)
-            p.drawText(
-                int(at.x() - size / 2), int(at.y() - size / 2), int(size), int(size),
-                Qt.AlignmentFlag.AlignCenter, str(hour),
-            )  # fmt: skip
+        for hour, ink in enumerate(self.numeral_rects(), start=1):
+            # Place the baseline so the numeral's ink lands exactly on its rect.
+            bounds = metrics.tightBoundingRect(str(hour))
+            p.drawText(QPointF(ink.left() - bounds.left(), ink.top() - bounds.top()), str(hour))
 
         focus = self.held or self.active
         for hand, angle, length, width in (
-            ("hour", self.hour_angle(), HOUR_LENGTH, 4.5),
-            ("minute", self.minute_angle(), MINUTE_LENGTH, 3.0),
+            ("hour", self.hour_angle(), HOUR_LENGTH, WIDTHS["hour"]),
+            ("minute", self.minute_angle(), MINUTE_LENGTH, WIDTHS["minute"]),
         ):
             lit = hand == focus
             color = QColor(theme.accent if lit else theme.text)
@@ -268,7 +311,7 @@ class ClockFace(QWidget):
             if hand == self.held:  # the grip under the pointer
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(color)
-                p.drawEllipse(tip, 5.0, 5.0)
+                p.drawEllipse(tip, GRIP, GRIP)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(theme.accent if focus else theme.text))
         p.drawEllipse(centre, 4.0, 4.0)
@@ -384,36 +427,41 @@ class ClockPicker(QWidget):
         self.face.setAccessibleName(label)
         column.addWidget(self.face, 0, Qt.AlignmentFlag.AlignHCenter)
 
+        # "9:30 AM" set as one time: the hour, colon and minutes sit tight together.
         row = QHBoxLayout()
         row.setSpacing(0)
         row.addStretch()
         self.hour_field = TimePart(self, "hour")
-        colon = QLabel(":")
-        colon.setObjectName("ClockColon")
+        self.colon = QLabel(":")
+        self.colon.setObjectName("ClockColon")
         self.minute_field = TimePart(self, "minute")
         self.meridiem = Meridiem(self)
-        # The app style sheet sets every widget's font size, so the digits set theirs there too.
+        # The app style sheet sets every widget's font size, so the digits set theirs there
+        # too. Tabular figures keep every digit the same width, so the time never shifts.
         family = title_font_family()
         digits = f"font-family: '{family}'; font-size: 24px; font-weight: 600;"
-        colon.setStyleSheet(f"QLabel {{ {digits} padding: 0 0 2px 0; }}")
-        font = QFont(family)
-        font.setPixelSize(24)
-        font.setWeight(QFont.Weight.DemiBold)
-        metrics = QFontMetrics(font)
-        width = metrics.horizontalAdvance("00") + 12
-        colon.setFixedWidth(metrics.horizontalAdvance(":") + 4)
-        colon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.hour_field.setFixedWidth(width)
-        self.minute_field.setFixedWidth(width)
+        self.digits = QFont(family)
+        self.digits.setPixelSize(24)
+        self.digits.setWeight(QFont.Weight.DemiBold)
+        self.digits.setFeature(QFont.Tag("tnum"), 1)
+        for part in (self.hour_field, self.colon, self.minute_field):
+            part.setFont(self.digits)
+        self.colon.setStyleSheet(f"QLabel {{ {digits} padding: 0 0 2px 0; }}")
+        metrics = QFontMetrics(self.digits)
+        self.colon.setFixedWidth(metrics.horizontalAdvance(":") + 2)
+        self.colon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.minute_field.setFixedWidth(metrics.horizontalAdvance("00") + 2 * PART_MARGIN)
         row.addWidget(self.hour_field)
-        row.addWidget(colon)
+        row.addWidget(self.colon)
         row.addWidget(self.minute_field)
-        row.addSpacing(8)
+        row.addSpacing(4)
         row.addWidget(self.meridiem)
         row.addStretch()
         column.addLayout(row)
 
         self.zone = ChoiceBox(self)
+        self.zone.setObjectName("ClockZone")
+        self.zone.setFixedHeight(44)
         self.zone.setEditable(True)
         self.zone.setInsertPolicy(ChoiceBox.InsertPolicy.NoInsert)
         self.zone.setAccessibleName("Time zone")
@@ -437,7 +485,7 @@ class ClockPicker(QWidget):
         for part in (self.hour_field, self.minute_field):
             part.setStyleSheet(
                 f"QLineEdit {{ {digits} background: transparent; border: none;"
-                " border-radius: 8px; padding: 0 3px; }"
+                " border-radius: 8px; padding: 0; }"
                 " QLineEdit:focus { background: palette(highlight); }"
             )
         self.meridiem.setStyleSheet(
@@ -446,7 +494,27 @@ class ClockPicker(QWidget):
             " QToolButton:hover { background: palette(midlight); }"
             " QToolButton:focus { background: palette(highlight); }"
         )
+        self.restyle()
         self.refresh()
+
+    def changeEvent(self, event):  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self.restyle()
+
+    def restyle(self):
+        """The time zone field: the same filled field in light and dark, from theme tokens."""
+        t = theme_of(self)
+        self.zone.setStyleSheet(
+            f"QComboBox#ClockZone {{ background: {t.surface}; color: {t.text};"
+            f" border: 1px solid {t.border}; border-radius: 8px; padding: 0 12px;"
+            " }"
+            f" QComboBox#ClockZone:focus {{ border: 1px solid {t.accent}; }}"
+            " QComboBox#ClockZone::drop-down { border: none; width: 30px;"
+            " background: transparent; }"
+            f" QComboBox#ClockZone QLineEdit {{ background: transparent; color: {t.text};"
+            " border: none; border-radius: 0; padding: 0; }"
+        )
 
     def part(self, kind):
         return self.hour_field if kind == "hour" else self.minute_field
@@ -503,6 +571,10 @@ class ClockPicker(QWidget):
         if keep is not self.minute_field:
             self.minute_field.setText(f"{value.minute():02d}")
         self.meridiem.setText("PM" if value.hour() >= 12 else "AM")
+        # The hour takes only the room its digits need, so "9:30" reads as one time.
+        metrics = QFontMetrics(self.digits)
+        shown = self.hour_field.text() or "0"
+        self.hour_field.setFixedWidth(metrics.horizontalAdvance(shown) + 2 * PART_MARGIN)
         description = f"{self.label}: {self.text()}, {zone_label(self._zone)}"
         for widget in (self, self.face):
             widget.setAccessibleDescription(description)

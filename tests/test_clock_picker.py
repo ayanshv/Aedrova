@@ -276,3 +276,54 @@ def test_paints_in_light_and_dark_without_error(qtbot):
         assert picker.grab().toImage().width() > 0
     assert shades[0].lightness() > 128 > shades[1].lightness()
     assert picker.palette().color(QPalette.ColorRole.Window).lightness() < 128
+
+
+def test_hands_stop_short_of_every_numeral(qtbot):
+    picker = make(qtbot)
+    face = picker.face
+    centre = face.centre()
+    numerals = face.numeral_rects()
+    assert len(numerals) == 12
+
+    def nearest(rect):
+        x = min(max(centre.x(), rect.left()), rect.right())
+        y = min(max(centre.y(), rect.top()), rect.bottom())
+        return math.hypot(x - centre.x(), y - centre.y())
+
+    inner = min(nearest(rect) for rect in numerals)
+    # The grip shown while a hand is held counts too: no numeral is ever covered.
+    for hour in range(12):
+        picker.setTime(QTime(hour, hour * 5))
+        assert face.reach("minute") < inner
+    assert face.reach("hour") < face.reach("minute")
+    assert face.hand_width("hour") > face.hand_width("minute")
+
+
+def test_digital_time_reads_as_one_time(qtbot):
+    picker = make(qtbot, 9, 30)
+    hour, minute = picker.hour_field, picker.minute_field
+    assert hour.text() + picker.colon.text() + minute.text() == "9:30"
+    # The digits sit tight around the colon: no wide gaps.
+    hour_right = hour.mapTo(picker, hour.rect().topLeft()).x() + hour.width()
+    minute_left = minute.mapTo(picker, minute.rect().topLeft()).x()
+    colon = picker.colon.fontMetrics().horizontalAdvance(":")
+    assert minute_left - hour_right <= colon + 8
+    # AM/PM sits close after the minutes.
+    meridiem_left = picker.meridiem.mapTo(picker, picker.meridiem.rect().topLeft()).x()
+    assert meridiem_left - (minute_left + minute.width()) <= 8
+    # Tabular digits: the time keeps its width as the minutes change.
+    metrics = minute.fontMetrics()
+    assert metrics.horizontalAdvance("11") == metrics.horizontalAdvance("00")
+
+
+def test_time_zone_field_looks_the_same_in_both_themes(qtbot):
+    picker = make(qtbot)
+    styles = []
+    for theme in (LIGHT, DARK):
+        picker.setPalette(palette(theme))
+        sheet = picker.zone.styleSheet()
+        assert theme.surface in sheet and theme.border in sheet
+        styles.append(sheet.replace(theme.surface, "S").replace(theme.border, "B"))
+        styles[-1] = styles[-1].replace(theme.accent, "A").replace(theme.text, "T")
+    assert styles[0] == styles[1]
+    assert picker.zone.minimumHeight() == picker.zone.maximumHeight()
