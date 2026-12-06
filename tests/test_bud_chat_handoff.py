@@ -302,3 +302,68 @@ def test_ask_a_removed_bud_shows_a_notice_and_prefills_nothing(qtbot, tmp_path):
     assert window.notice.text() == "This Bud is no longer available in your workspace."
     assert getattr(window, "bud_chat", None) in (None, dialog)
     assert dialog.composer.editor.toPlainText() == ""
+
+
+def part_asking(state="awaiting_approval"):
+    value = detail("waiting_for_children")
+    value["children"] = [
+        {"id": "c1", "dot": "n", "title": "Write copy", "state": state, "name": "Nova"},
+        {"id": "c2", "dot": "x", "title": "Check links", "state": "running", "name": "Atlas"},
+    ]
+    if state == "awaiting_approval":
+        value["approval"] = {
+            "id": "a2",
+            "step": 1,
+            "preview": "Comment on the PR",
+            "state": "pending",
+            "task": "c1",
+            "name": "Nova",
+        }
+    return value
+
+
+def test_a_part_approval_shows_on_the_waiting_parent_and_is_decided_once(qtbot):
+    tasks = FakeTasks([part_asking()])
+
+    def decide(approval_id, approve):
+        tasks.decisions.append((approval_id, approve))
+        tasks.states = [part_asking("running")]
+        # The server answers with the part's own detail; the parent view must not adopt it.
+        return detail("running", task_id="c1")
+
+    tasks.decide = decide
+    view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=20)
+    qtbot.addWidget(view)
+    qtbot.waitUntil(lambda: not view.approval_card.isHidden())
+    assert view.state == "waiting_for_children"
+    assert view.preview.text() == "Nova wants to: Comment on the PR"
+    assert view.state_line.text() == "Waiting for Nova and Atlas"
+    view.approve.click()
+    view.approve.click()
+    view.decline.click()
+    qtbot.waitUntil(lambda: bool(tasks.decisions))
+    qtbot.waitUntil(lambda: view.approval_card.isHidden())
+    qtbot.wait(60)
+    assert tasks.decisions == [("a2", True)]
+    assert view.task["id"] == "t" and view.state == "waiting_for_children"
+    assert not view.settled
+    view.stop()
+
+
+def test_not_now_on_a_part_approval_sends_a_decline(qtbot):
+    tasks = FakeTasks([part_asking()])
+
+    def decide(approval_id, approve):
+        tasks.decisions.append((approval_id, approve))
+        tasks.states = [part_asking("failed")]
+        return detail("failed", task_id="c1", error="Not approved.")
+
+    tasks.decide = decide
+    view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=20)
+    qtbot.addWidget(view)
+    qtbot.waitUntil(lambda: not view.approval_card.isHidden())
+    view.decline.click()
+    qtbot.waitUntil(lambda: tasks.decisions == [("a2", False)])
+    qtbot.waitUntil(lambda: view.approval_card.isHidden())
+    assert view.task["id"] == "t" and not view.terminal
+    view.stop()

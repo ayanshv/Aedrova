@@ -66,6 +66,32 @@ def waiting_text(children):
     return "Waiting for " + ", ".join(shown[:-1]) + " and " + shown[-1]
 
 
+def part_approval(approval, task_id):
+    """True when the approval belongs to one of this task's delegated parts."""
+    owner = approval.get("task")
+    return bool(owner) and owner != task_id
+
+
+def approval_shown(state, approval, task_id):
+    """The card shows the task's own pending approval, or a part's while the task waits."""
+    if not isinstance(approval, dict) or not approval.get("id"):
+        return False
+    if state == "awaiting_approval":
+        return True
+    return state == WAITING and part_approval(approval, task_id)
+
+
+def approval_text(approval, task_id):
+    """The action to approve; a part's approval says which Bud is asking."""
+    preview = str(approval.get("preview") or "")
+    if not part_approval(approval, task_id):
+        return preview
+    name = " ".join(str(approval.get("name") or "").split()) or "A Bud"
+    if len(name) > NAME_LIMIT:
+        name = name[:NAME_LIMIT] + "…"
+    return name + " wants to: " + preview
+
+
 def handoff_request(handoff, heading):
     """The hand-off request, with its context under a short heading when there is any."""
     request = str(handoff.get("request") or "").strip()
@@ -271,9 +297,9 @@ class BudTaskView(QWidget):
             self.steps.addWidget(row)
         approval = detail.get("approval")
         state = self.task.get("state")
-        if state == "awaiting_approval" and approval and approval.get("id"):
+        if approval_shown(state, approval, self.task.get("id")):
             self.approval = approval
-            self.preview.setText(str(approval.get("preview") or ""))
+            self.preview.setText(approval_text(approval, self.task.get("id")))
             self.approval_card.show()
         else:
             self.approval = None
@@ -368,7 +394,15 @@ class BudTaskView(QWidget):
                 self.decline.setEnabled(True)
                 return
             self.note.hide()
-            self.apply(result["value"])
+            value = result["value"] or {}
+            if (value.get("task") or {}).get("id", self.task["id"]) != self.task["id"]:
+                # A part's approval answers with the part's detail; refresh this task instead.
+                self.approval = None
+                self.approval_card.hide()
+                if not self.settled:
+                    self.timer.start(0)
+                return
+            self.apply(value)
 
         self.run(lambda: self.tasks.decide(approval_id, approve), done)
 
