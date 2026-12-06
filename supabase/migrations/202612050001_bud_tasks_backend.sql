@@ -64,7 +64,11 @@ end $$;
 
 revoke all on function public.bud_task_authority(uuid,uuid,uuid),
  public.post_bud_task_reply(uuid,uuid,uuid,uuid,uuid,text) from public,anon,authenticated;
-grant execute on function public.bud_task_authority(uuid,uuid,uuid),
- public.post_bud_task_reply(uuid,uuid,uuid,uuid,uuid,text) to aedrova_website;
+do $$ begin
+ if exists(select 1 from pg_roles where rolname='aedrova_website') then
+  grant execute on function public.bud_task_authority(uuid,uuid,uuid),
+   public.post_bud_task_reply(uuid,uuid,uuid,uuid,uuid,text) to aedrova_website;
+ end if;
+end $$;
 notify pgrst, 'reload schema';
 commit;
