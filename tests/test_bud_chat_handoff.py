@@ -1,0 +1,177 @@
+"""Finished Bud tasks offer their hand-off; delegated parts show while the parent waits."""
+
+from test_bud_chat import ready_chat
+from test_bud_chat_tasks import FakeTasks, detail
+from test_connected import setup
+from test_dots import dot
+
+from aedrova.desktop.bud_task_view import BudTaskView
+from aedrova.desktop.builds import BuildDialog
+from aedrova.desktop.projects import save_binding
+
+
+def finished(handoff=None, **extra):
+    value = detail("completed")
+    value["task"].update({"handoff": handoff, **extra})
+    return value
+
+
+def view_for(qtbot, value, interval=10**6):
+    tasks = FakeTasks([value])
+    view = BudTaskView(tasks, value["task"], {"name": "Orbit"}, interval=interval)
+    qtbot.addWidget(view)
+    view.apply(value)
+    return tasks, view
+
+
+def test_main_handoff_button_prefills_build_dialog_without_starting(qtbot, tmp_path, monkeypatch):
+    handoff = {"target": "main", "request": "Fix the login crash", "context": "Seen on 2.3."}
+    _, view = view_for(qtbot, finished(handoff))
+    assert not view.handoff_button.isHidden()
+    assert view.handoff_button.text() == "Build with Aedrova"
+    assert view.handoff_note.isHidden()
+    asked = []
+    view.build_requested.connect(asked.append)
+    view.handoff_button.click()
+    assert asked == ["Fix the login crash\n\nContext:\nSeen on 2.3."]
+
+    window, _ = setup(qtbot, tmp_path)
+    started = []
+    monkeypatch.setattr(BuildDialog, "start", lambda self, plan: started.append(plan))
+    monkeypatch.setattr(
+        "aedrova.desktop.builds.start_background_build",
+        lambda *a, **k: started.append("background"),
+    )
+    from aedrova.desktop.bud_chat import build_handoff
+
+    build_handoff(window, asked[0])
+    qtbot.wait(30)
+    assert window.build_dialog.request.toPlainText() == asked[0]
+    assert started == []
+    # Background builds would start a run for a named request; the hand-off still only prefills.
+    save_binding(window, {"folder": str(tmp_path), "background_build": True})
+    build_handoff(window, "Second request")
+    qtbot.wait(30)
+    assert window.build_dialog.request.toPlainText() == "Second request"
+    assert started == []
+
+
+def test_bud_handoff_button_opens_target_chat_with_prefilled_request(qtbot, tmp_path, monkeypatch):
+    window, _, dialog, history, calls = ready_chat(qtbot, tmp_path)
+    target = dot("Nova")
+    handoff = {
+        "target": target["id"],
+        "request": "Draft the launch post",
+        "context": "Ship Friday.",
+    }
+    tasks = FakeTasks([finished(handoff, handoff_name="Nova")])
+    monkeypatch.setattr("aedrova.desktop.bud_chat.task_client", lambda _service: tasks)
+    monkeypatch.setattr("aedrova.desktop.bud_chat.POLL_INTERVAL", 20)
+    dialog.send("Plan the launch")
+    qtbot.waitUntil(lambda: bool(dialog.task_view and dialog.task_view.settled), timeout=5000)
+    qtbot.waitUntil(lambda: not dialog.busy)
+    view = dialog.task_view
+    assert not view.handoff_button.isHidden()
+    assert view.handoff_button.text() == "Ask Nova"
+    sent = len(calls)
+    window.account_dialog.snapshot["dots"] = [dialog.bud, target]
+    view.handoff_button.click()
+    chat = window.bud_chat
+    qtbot.addWidget(chat)
+    assert chat is not dialog and chat.bud["id"] == target["id"]
+    qtbot.waitUntil(lambda: chat.loaded)
+    expected = "Draft the launch post\n\nFrom " + dialog.bud["name"] + ":\nShip Friday."
+    assert chat.composer.editor.toPlainText() == expected
+    qtbot.wait(30)
+    # Nothing is sent until the person presses send.
+    assert [c for c in calls[sent:] if c[0] == "append_bud_message"] == []
+    assert len(tasks.created) == 1
+
+
+def test_handoff_note_shows_text_without_button(qtbot):
+    handoff = {"target": None, "request": "Draft the post", "context": ""}
+    note = "That Bud is no longer in this workspace."
+    _, view = view_for(qtbot, finished(handoff, handoff_note=note))
+    assert view.handoff_button.isHidden()
+    assert not view.handoff_note.isHidden()
+    assert view.handoff_note.text() == note
+
+
+def test_delegation_card_and_waiting_line_with_child_rows(qtbot):
+    approval = {"id": "a", "preview": "Ask Nova and Atlas to each take a part."}
+    tasks = FakeTasks([detail("awaiting_approval", approval=approval)])
+    view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=20)
+    qtbot.addWidget(view)
+    qtbot.waitUntil(lambda: not view.approval_card.isHidden())
+    assert view.preview.text() == approval["preview"]
+    assert view.approve.text() == "Approve" and view.decline.text() == "Not now"
+
+    def waiting(*states):
+        value = detail("waiting_for_children")
+        value["children"] = [
+            {"id": "c1", "dot": "n", "title": "Write copy", "state": states[0], "name": "Nova"},
+            {"id": "c2", "dot": "x", "title": "Check links", "state": states[1], "name": None},
+        ]
+        return value
+
+    def decide(approval_id, approve):
+        tasks.decisions.append((approval_id, approve))
+        tasks.states = [waiting("running", "running")]
+        return tasks.states[0]
+
+    tasks.decide = decide
+    view.approve.click()
+    qtbot.waitUntil(lambda: view.state == "waiting_for_children")
+    assert view.approval_card.isHidden()
+    assert view.state_line.text() == "Waiting for Nova and Check links"
+    assert [row.text() for row in view.visible_parts()] == [
+        "Nova · Working on it",
+        "Check links · Working on it",
+    ]
+    assert not view.settled and not view.terminal
+    tasks.states = [waiting("completed", "running")]
+    qtbot.waitUntil(lambda: view.visible_parts()[0].text() == "Nova · Done")
+    assert view.state_line.text() == "Waiting for Check links"
+    assert len(view.visible_parts()) == 2
+    assert not view.settled
+
+    many = detail("waiting_for_children")
+    many["children"] = [
+        {"id": str(i), "dot": "d", "title": "Part " + str(i), "state": "running", "name": None}
+        for i in range(6)
+    ]
+    view.apply(many)
+    assert len(view.visible_parts()) == 4
+    assert view.state_line.text() == "Waiting for Part 0, Part 1, Part 2, Part 3 and 2 more"
+    tasks.states = [detail("completed")]
+    qtbot.waitUntil(lambda: view.terminal)
+    assert view.visible_parts() == []
+    assert view.state_line.text() == "Done"
+
+
+def test_waiting_for_parts_keeps_the_chat_composer_locked(qtbot, tmp_path, monkeypatch):
+    _, _, dialog, _, _ = ready_chat(qtbot, tmp_path)
+    value = detail("waiting_for_children")
+    value["children"] = [
+        {"id": "c1", "dot": "n", "title": "Write copy", "state": "running", "name": "Nova"}
+    ]
+    tasks = FakeTasks([value])
+    monkeypatch.setattr("aedrova.desktop.bud_chat.task_client", lambda _service: tasks)
+    monkeypatch.setattr("aedrova.desktop.bud_chat.POLL_INTERVAL", 20)
+    dialog.send("Plan the launch")
+    qtbot.waitUntil(lambda: bool(dialog.task_view) and dialog.task_view.state_line.text() != "")
+    qtbot.waitUntil(lambda: len(tasks.gets) >= 2)
+    assert dialog.task_view.state_line.text() == "Waiting for Nova"
+    assert not dialog.task_view.settled
+    assert not dialog.composer.isEnabled()
+    assert not dialog.stop.isHidden()
+
+
+def test_buttons_absent_without_handoff(qtbot):
+    _, view = view_for(qtbot, finished())
+    assert view.handoff_button.isHidden() and view.handoff_note.isHidden()
+    handoff = {"target": "main", "request": "Fix it", "context": ""}
+    running = detail("running")
+    running["task"]["handoff"] = handoff
+    _, view = view_for(qtbot, running)
+    assert view.handoff_button.isHidden() and view.handoff_note.isHidden()

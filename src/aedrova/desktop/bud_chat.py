@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from PySide6.QtCore import Qt, QThreadPool, QTimer
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from aedrova.desktop.agent_activity import WorkNotes
@@ -460,6 +461,8 @@ class BudChat(AppDialog):
         self.task_view, self.task_question = view, question["id"]
         view.settled_signal.connect(lambda task, v=view: self.task_settled(v, task))
         view.changed.connect(lambda _state, v=view: self.task_changed(v))
+        view.build_requested.connect(lambda text: build_handoff(self.host, text))
+        view.ask_requested.connect(self.ask_handoff)
         self.status.setText("")
         self.stop.setEnabled(True)
         self.stop.setVisible(view.cancellable())
@@ -467,6 +470,17 @@ class BudChat(AppDialog):
         self.render()
         if view.settled:
             self.task_settled(view, view.task)
+
+    def ask_handoff(self, bud_id, text):
+        """Open the other Bud's chat with the request in its composer; the person sends it."""
+        if not self.current():
+            return
+        open_bud_chat(self.host, bud_id)
+        chat = getattr(self.host, "bud_chat", None)
+        if chat is self or not chat or chat.closed or chat.bud["id"] != bud_id:
+            return
+        chat.composer.editor.setPlainText(text)
+        chat.composer.editor.moveCursor(QTextCursor.MoveOperation.End)
 
     def task_changed(self, view):
         if view is not self.task_view or not self.current():
@@ -607,6 +621,24 @@ class BudChat(AppDialog):
         self.unsaved_reply = None
         self.pending_message = None
         self.render()
+
+
+def build_handoff(window, text):
+    """Open the build dialog with a Bud's hand-off request. It never starts a build.
+
+    With background builds on, a named request would start a run at once, so the dialog
+    opens without one and the request is placed in it for the person to review."""
+    from aedrova.desktop import builds
+
+    if not binding(window).get("background_build"):
+        builds.open_build(window, task=text)
+        return
+    if not builds.open_build(window):
+        return
+    dialog = getattr(window, "build_dialog", None)
+    if dialog and not dialog.pending and not dialog.clarification:
+        dialog.request.setPlainText(text)
+        dialog.request_toggle.setChecked(True)
 
 
 def open_bud_chat(window, bud_id):
