@@ -18,10 +18,14 @@ SECRET = "gh" + "p_" + "A1b2C3d4" * 5
 
 
 class FakeApi:
-    def __init__(self, fail=False, slow_first=False):
+    def __init__(self, fail=False, slow_first=False, tasks=True):
         self.calls, self.fail, self.slow_first = [], fail, slow_first
+        self.tasks, self.features = tasks, 0
 
     def request(self, path, body=None, *, timeout=90):
+        if path == "/api/buds/features":
+            self.features += 1
+            return {"tasks": self.tasks}
         if self.slow_first and not self.calls:
             self.slow_first = False
             time.sleep(0.3)
@@ -304,3 +308,17 @@ def test_failed_post_logs_the_status_not_the_body(monkeypatch, caplog):
     settled()
     [record] = caplog.records
     assert "404" in record.getMessage() and "Not found" not in record.getMessage()
+
+
+def test_activity_is_not_posted_while_the_server_has_tasks_off(monkeypatch):
+    api = FakeApi(tasks=False)
+    use_api(monkeypatch, api)
+    post_build_activity(object(), "w", "build_started", "Build hello")
+    settled()
+    assert api.calls == [] and api.features == 1
+    api.tasks = True
+    api_on = FakeApi()
+    use_api(monkeypatch, api_on)
+    post_build_activity(object(), "w", "build_started", "Build hello")
+    settled()
+    assert [path for path, _ in api_on.calls] == ["/api/activity"]

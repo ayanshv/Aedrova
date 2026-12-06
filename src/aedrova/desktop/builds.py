@@ -215,10 +215,14 @@ class ActivityPost(QRunnable):
     def run(self):
         try:
             from aedrova.dots import client
+            from aedrova.dots.tasks import TaskClient
 
-            client.client(self.service).request(
-                "/api/activity", self.body, timeout=ACTIVITY_TIMEOUT
-            )
+            tasks = TaskClient(client.client(self.service))
+            # A server with Bud tasks off has no activity route; the cached check spares it
+            # a 404 on every build, and a 404 here forgets the cached yes.
+            if not tasks.enabled():
+                return
+            tasks.call("/api/activity", self.body, timeout=ACTIVITY_TIMEOUT)
         except Exception as exc:  # noqa: BLE001 - activity is best effort; the build goes on
             # The reply body could echo the request, so only the type and status are logged.
             logger.info(
