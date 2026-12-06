@@ -1,5 +1,7 @@
 """Finished Bud tasks offer their hand-off; delegated parts show while the parent waits."""
 
+from types import SimpleNamespace
+
 from test_bud_chat import ready_chat
 from test_bud_chat_tasks import FakeTasks, detail
 from test_connected import setup
@@ -175,3 +177,128 @@ def test_buttons_absent_without_handoff(qtbot):
     running["task"]["handoff"] = handoff
     _, view = view_for(qtbot, running)
     assert view.handoff_button.isHidden() and view.handoff_note.isHidden()
+
+
+class ListedTasks(FakeTasks):
+    """Listing rows carry the task's own fields, as the server's do."""
+
+    def listing(self, workspace, dot):
+        if not self.created:
+            return []
+        return [{**self.states[0]["task"], "reply_to": self.created[-1][3]}]
+
+
+def test_reopened_chat_shows_finished_task_handoff(qtbot, tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from aedrova.desktop.bud_chat import BudChat
+
+    window, _, dialog, history, _ = ready_chat(qtbot, tmp_path)
+    handoff = {"target": "main", "request": "Fix the crash", "context": ""}
+    tasks = ListedTasks([finished(handoff)])
+
+    def worker_replies(_value):
+        if history[-1]["role"] == "user":
+            history.append(
+                {
+                    "id": str(uuid4()),
+                    "body": "Aedrova should build this.",
+                    "role": "assistant",
+                    "created_at": datetime.now(UTC).isoformat(),
+                }
+            )
+
+    tasks.on_get = worker_replies
+    monkeypatch.setattr("aedrova.desktop.bud_chat.task_client", lambda _service: tasks)
+    monkeypatch.setattr("aedrova.desktop.bud_chat.POLL_INTERVAL", 20)
+    dialog.send("Plan the fix")
+    qtbot.waitUntil(lambda: len(dialog.history) == 2 and not dialog.busy, timeout=5000)
+    dialog.reject()
+    bud = dict(dialog.bud)
+    reopened = BudChat(window, bud)
+    qtbot.addWidget(reopened)
+    qtbot.waitUntil(lambda: reopened.loaded)
+    qtbot.waitUntil(lambda: bool(reopened.task_view), timeout=5000)
+    qtbot.waitUntil(lambda: not reopened.busy)
+    view = reopened.task_view
+    assert view.settled
+    assert not view.handoff_button.isHidden()
+    assert view.handoff_button.text() == "Build with Aedrova"
+    assert view.handoff["target"] == "main"
+    assert reopened.composer.isEnabled()
+    assert reopened.retry.isHidden() and reopened.stop.isHidden()
+    gets, loads = len(tasks.gets), []
+    reopened.load = lambda: loads.append(True)
+    qtbot.wait(100)
+    assert loads == [] and len(tasks.gets) == gets
+    assert len(reopened.history) == 2
+    bodies = [
+        reopened.rows.itemAt(i).widget()
+        for i in range(reopened.rows.count())
+        if reopened.rows.itemAt(i).widget() is not view
+    ]
+    assert len(bodies) == 2
+
+    note = "That Bud is no longer in this workspace."
+    tasks.states = [finished({"target": None, "request": "x", "context": ""}, handoff_note=note)]
+    reopened.reject()
+    again = BudChat(window, bud)
+    qtbot.addWidget(again)
+    qtbot.waitUntil(lambda: bool(again.task_view) and not again.busy, timeout=5000)
+    assert again.task_view.handoff_button.isHidden()
+    assert again.task_view.handoff_note.text() == note
+
+
+def test_ask_button_escapes_and_elides_the_bud_name(qtbot):
+    handoff = {"target": "b", "request": "Draft", "context": ""}
+    _, view = view_for(qtbot, finished(handoff, handoff_name="Sales & Support"))
+    assert view.handoff_button.text() == "Ask Sales && Support"
+    assert view.handoff_button.accessibleName() == "Open Sales & Support with this request"
+    long_name = "N" * 60
+    _, view = view_for(qtbot, finished(handoff, handoff_name=long_name))
+    assert view.handoff_button.text() == "Ask " + "N" * 40 + "…"
+
+
+def test_build_handoff_caps_the_request_and_explains_an_open_clarification(
+    qtbot, tmp_path, monkeypatch
+):
+    from aedrova.desktop.bud_chat import build_handoff
+
+    window, _ = setup(qtbot, tmp_path)
+    monkeypatch.setattr(BuildDialog, "start", lambda self, plan: None)
+    build_handoff(window, "x" * 5000)
+    assert window.build_dialog.request.toPlainText() == "x" * 4000
+    window.build_dialog.clarification = {"question": "Which folder?"}
+    window.build_dialog.question_form = SimpleNamespace(focus_first=lambda: None)
+    window.notice.setText("")
+    build_handoff(window, "Another request")
+    assert window.build_dialog.request.toPlainText() == "x" * 4000
+    assert window.notice.text() == "Finish the open build first, then try again."
+
+
+def test_background_builds_with_no_dialog_open_it_empty_then_fill_it(qtbot, tmp_path, monkeypatch):
+    from aedrova.desktop.bud_chat import build_handoff
+
+    window, _ = setup(qtbot, tmp_path)
+    started = []
+    monkeypatch.setattr(BuildDialog, "start", lambda self, plan: started.append(plan))
+    monkeypatch.setattr(
+        "aedrova.desktop.builds.start_background_build",
+        lambda *a, **k: started.append("background"),
+    )
+    save_binding(window, {"folder": str(tmp_path), "background_build": True})
+    assert getattr(window, "build_dialog", None) is None
+    build_handoff(window, "Fix the crash")
+    qtbot.wait(100)
+    assert window.build_dialog.request.toPlainText() == "Fix the crash"
+    assert started == []
+
+
+def test_ask_a_removed_bud_shows_a_notice_and_prefills_nothing(qtbot, tmp_path):
+    window, _, dialog, _, _ = ready_chat(qtbot, tmp_path)
+    window.account_dialog.snapshot["dots"] = [dialog.bud]
+    dialog.ask_handoff(dot("Gone")["id"], "Draft the launch post")
+    assert window.notice.text() == "This Bud is no longer available in your workspace."
+    assert getattr(window, "bud_chat", None) in (None, dialog)
+    assert dialog.composer.editor.toPlainText() == ""

@@ -19,6 +19,7 @@ MAX_BACKOFF = 30000
 LOST = "Couldn’t follow this task."
 WAITING = "waiting_for_children"
 MAX_PARTS = 4
+NAME_LIMIT = 40
 
 
 def retry_delay(interval, failures):
@@ -327,7 +328,8 @@ class BudTaskView(QWidget):
             self.handoff_button.setText("Build with Aedrova")
             self.handoff_button.setAccessibleName("Open the build dialog with this request")
         elif done and target and name:
-            self.handoff_button.setText("Ask " + name)
+            shown = name if len(name) <= NAME_LIMIT else name[:NAME_LIMIT] + "…"
+            self.handoff_button.setText("Ask " + shown.replace("&", "&&"))
             self.handoff_button.setAccessibleName("Open " + name + " with this request")
         else:
             target = None

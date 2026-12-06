@@ -235,6 +235,8 @@ class BudChat(AppDialog):
             self.composer.editor.setFocus()
             if self.history and self.history[-1]["role"] == "user":
                 self.reattach(self.history[-1])
+            elif self.history and not self.task_view:
+                self.restore_handoff()
 
         self.request(
             lambda: self.service.rpc("bud_conversation", {"p_bud": self.bud["id"]}), loaded
@@ -281,6 +283,55 @@ class BudChat(AppDialog):
             if self.task_view and not self.task_view.settled:
                 self.task_view.apply(detail)
                 self.stop.setVisible(self.task_view.cancellable())
+
+        self.request(find, found)
+
+    def restore_handoff(self):
+        """On reopening, show the last answered task's hand-off again, already finished.
+
+        Only a completed task with a hand-off or a note comes back; its reply is already in
+        the history, so nothing reloads."""
+        question = next((row for row in reversed(self.history) if row["role"] == "user"), None)
+        if not question:
+            return
+        if self.tasks is None:
+
+            def checked(tasks):
+                self.tasks = tasks or False
+                self.restore_handoff()
+
+            self.request(lambda: task_client(self.service), checked)
+            return
+        if not self.tasks:
+            return
+        tasks, workspace, bud = self.tasks, self.workspace, self.bud["id"]
+
+        def find():
+            try:
+                for task in tasks.listing(workspace, bud):
+                    if task.get("reply_to") != question["id"]:
+                        continue
+                    if task.get("state") == "completed" and (
+                        task.get("handoff") or task.get("handoff_note")
+                    ):
+                        return tasks.get(task["id"])
+                    return None
+            except Exception:  # noqa: BLE001 - the hand-off is optional; the chat still works
+                return None
+            return None
+
+        def found(detail):
+            task = detail.get("task") if isinstance(detail, dict) else None
+            if (
+                not isinstance(task, dict)
+                or task.get("state") != "completed"
+                or self.task_view
+                or not self.history
+                or self.history[-1]["role"] == "user"
+            ):
+                return
+            self.follow(task, question, restored=True)
+            self.task_view.apply(detail)
 
         self.request(find, found)
 
@@ -452,7 +503,7 @@ class BudChat(AppDialog):
 
         self.request(create, created)
 
-    def follow(self, task, question):
+    def follow(self, task, question, *, restored=False):
         if self.task_view:
             self.task_view.stop()
             self.rows.removeWidget(self.task_view)
@@ -468,7 +519,7 @@ class BudChat(AppDialog):
         self.stop.setVisible(view.cancellable())
         self.waiting(False)
         self.render()
-        if view.settled:
+        if view.settled and not restored:
             self.task_settled(view, view.task)
 
     def ask_handoff(self, bud_id, text):
@@ -630,6 +681,13 @@ def build_handoff(window, text):
     opens without one and the request is placed in it for the person to review."""
     from aedrova.desktop import builds
 
+    text = text[:REQUEST_LIMIT]
+    existing = getattr(window, "build_dialog", None)
+    if existing and existing.clarification and existing.workspace == window.workspace_id:
+        # The open build is asking a question; the request would be dropped, so say so.
+        builds.open_build(window)
+        window.notify("Finish the open build first, then try again.")
+        return
     if not binding(window).get("background_build"):
         builds.open_build(window, task=text)
         return
