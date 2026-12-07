@@ -67,7 +67,8 @@ def test_full_access_clicks_and_types_but_never_into_secret_fields(qtbot, browse
     listing = refs(run(qtbot, controller, "read").result())
     details = next(n for key, n in listing.items() if "Details" in key)
     run(qtbot, controller, "click", ref=details).result()
-    assert panel.page.title() == "clicked"
+    # The page title updates a moment after the click finishes.
+    qtbot.waitUntil(lambda: panel.page.title() == "clicked", timeout=5000)
     search = next(n for key, n in listing.items() if "input (search)" in key)
     run(qtbot, controller, "type", ref=search, text="pricing").result()
     for key, number in listing.items():
@@ -93,7 +94,8 @@ def test_ask_mode_waits_for_the_person_and_no_means_no(qtbot, browser):
     qtbot.waitUntil(lambda: panel.approval.isVisible(), timeout=5000)
     panel.allow.click()
     qtbot.waitUntil(future.done, timeout=8000)
-    assert panel.page.title() == "clicked"
+    # The page title updates a moment after the click finishes.
+    qtbot.waitUntil(lambda: panel.page.title() == "clicked", timeout=5000)
 
 
 def test_approve_for_me_asks_only_for_risky_clicks(qtbot, browser):
@@ -101,7 +103,8 @@ def test_approve_for_me_asks_only_for_risky_clicks(qtbot, browser):
     modes["mode"] = "auto"
     listing = refs(run(qtbot, controller, "read").result())
     run(qtbot, controller, "click", ref=next(n for k, n in listing.items() if "Details" in k))
-    assert panel.page.title() == "clicked"
+    # The page title updates a moment after the click finishes.
+    qtbot.waitUntil(lambda: panel.page.title() == "clicked", timeout=5000)
     future = controller.submit("click", {"ref": next(n for k, n in listing.items() if "Buy" in k)})
     qtbot.waitUntil(lambda: panel.approval.isVisible(), timeout=5000)
     assert "Buy now" in panel.approval.text.text()
