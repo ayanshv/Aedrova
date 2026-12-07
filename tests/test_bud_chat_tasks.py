@@ -491,3 +491,25 @@ def test_a_404_on_create_answers_on_this_computer(qtbot, tmp_path, monkeypatch):
     qtbot.waitUntil(lambda: len(dialog.history) == 2 and not dialog.busy)
     assert history[-1]["body"] == "Local draft."
     assert dialog.task_view is None and dialog.tasks is False
+
+
+def test_a_late_refresh_after_the_view_is_destroyed_is_ignored(qtbot):
+    import threading
+
+    from shiboken6 import delete
+
+    release, asked = threading.Event(), threading.Event()
+    tasks = FakeTasks([detail("running")])
+
+    def slow(task_id):
+        asked.set()
+        release.wait(5)
+        raise RuntimeError("network down")
+
+    tasks.get = slow
+    view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=10)
+    qtbot.waitUntil(asked.is_set)
+    # The chat is torn down without stopping the view, while a refresh is in flight.
+    delete(view)
+    release.set()
+    qtbot.wait(100)
