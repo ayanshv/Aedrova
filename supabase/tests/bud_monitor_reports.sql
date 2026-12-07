@@ -40,10 +40,13 @@ select set_config('test.w2',public.onboard_workspace('Elsewhere','Aedrova','code
 select set_config('test.b2',(public.save_workspace_bud(null,current_setting('test.w2')::uuid,0,'github','other/repo','Other')).id::text,true);
 reset role;
 -- A deleted Bud, a prompt-less shared reply that is not a report, and a workspace with no #general.
+-- The Free plan allows one Bud, so the capacity trigger is paused for this direct insert.
+alter table public.workspace_dots disable trigger workspace_bud_capacity;
 with x as (insert into public.workspace_dots(workspace_id,provider,resource,name)
  values(current_setting('test.w')::uuid,'github','owner/old','Retired') returning id)
 select set_config('test.b4',(select id::text from x),true);
 update public.workspace_dots set deleted_at=now() where id=current_setting('test.b4')::uuid;
+alter table public.workspace_dots enable trigger workspace_bud_capacity;
 select set_config('test.loose',gen_random_uuid()::text,true);
 insert into public.agent_reply_history(id,workspace_id,channel_id,author_id,parent_id,prompt_id,agent_name,body,bud_avatar,source_channels,shared)
  values(current_setting('test.loose')::uuid,current_setting('test.w')::uuid,current_setting('test.general')::uuid,
