@@ -375,3 +375,5 @@ def test_a_scroll_queued_before_the_chat_is_destroyed_is_dropped(qtbot, tmp_path
     other.scroll_to_end()
     delete(other)
     qtbot.wait(50)
+    # Late results from background work check this before touching any widget.
+    assert not other.current()
