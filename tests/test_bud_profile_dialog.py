@@ -250,6 +250,11 @@ def test_a_403_on_save_is_plain_and_turns_read_only(qtbot):
     assert dialog.status.text() == "Only workspace owners and admins can change this profile."
     assert dialog.status.property("role") == "error"
     assert dialog.save.isHidden()
+    # What the person typed is kept, read-only, not replaced by the server's copy.
+    assert dialog.responsibilities.toPlainText() == "New text"
+    assert dialog.responsibilities_text.text() == "New text"
+    assert dialog.responsibilities.isHidden() and not dialog.responsibilities_text.isHidden()
+    assert profiles.profile["responsibilities"] == "Watch the release."
 
 
 def test_a_422_on_save_shows_the_service_sentence(qtbot):
@@ -270,7 +275,7 @@ def test_a_404_is_shown_plainly(qtbot):
     )  # fmt: skip
     qtbot.addWidget(dialog)
     qtbot.waitUntil(lambda: dialog.status.text() != "")
-    assert dialog.status.text() == "This Bud’s profile isn’t available right now."
+    assert dialog.status.text() == module.UNAVAILABLE
     assert dialog.save.isHidden() and not dialog.retry.isHidden()
     dialog.retry.click()
     qtbot.waitUntil(lambda: dialog.loaded)
@@ -284,7 +289,7 @@ def test_a_404_on_save_is_shown_plainly(qtbot):
     dialog = opened(qtbot, profiles)
     dialog.save.click()
     qtbot.waitUntil(lambda: dialog.status.text() != "")
-    assert dialog.status.text() == "This Bud’s profile isn’t available right now."
+    assert dialog.status.text() == module.UNAVAILABLE
 
 
 def test_a_section_that_fails_says_so_without_raw_errors(qtbot):
@@ -363,3 +368,57 @@ def test_header_action_hidden_when_tasks_off(qtbot, tmp_path, monkeypatch):
     assert profiles.gets == 1
     chat.reject()
     assert chat.profile_dialog.closed
+
+
+def test_unavailable_copy_names_the_likely_cause():
+    assert module.UNAVAILABLE == (
+        "This Bud’s profile isn’t available. It may have been removed from the workspace."
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ServiceRefused("Aedrova could not authorize this workspace’s included AI.", 500),
+        ServiceRefused("Internal Server Error", 502),
+        ServiceRefused("Too many requests. Try again later.", 429),
+        RuntimeError("Traceback (most recent call last): KeyError"),
+    ],
+)
+def test_server_failures_read_as_the_calm_fallback(qtbot, error):
+    profiles = FakeProfiles()
+    profiles.fail["save"] = error
+    dialog = opened(qtbot, profiles)
+    dialog.save.click()
+    qtbot.waitUntil(lambda: dialog.status.text() != "")
+    assert dialog.status.text() == "Couldn’t save the profile. Try again."
+
+
+def test_a_500_on_load_reads_as_the_calm_fallback(qtbot):
+    profiles = FakeProfiles()
+    profiles.fail["get"] = ServiceRefused("Aedrova could not authorize this workspace", 500)
+    dialog = BudProfileDialog(None, bud(), WORKSPACE, profiles, FakeTasks(), FakeMonitors())
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.status.text() != "")
+    assert dialog.status.text() == "Couldn’t load this profile. Try again."
+    assert not dialog.retry.isHidden()
+
+
+def test_an_unreachable_service_keeps_its_calm_sentence(qtbot):
+    profiles = FakeProfiles()
+    text = (
+        "Could not reach the Bud connector service. It may be waking up. "
+        "Check your connection and retry. Your chats still work."
+    )
+    profiles.fail["save"] = RuntimeError(text)
+    dialog = opened(qtbot, profiles)
+    dialog.save.click()
+    qtbot.waitUntil(lambda: dialog.status.text() != "")
+    assert dialog.status.text() == text
+
+
+def test_default_size_fits_the_sections(qtbot):
+    dialog = BudProfileDialog(None, bud(), WORKSPACE, FakeProfiles(), FakeTasks(), FakeMonitors())
+    qtbot.addWidget(dialog)
+    assert (dialog.width(), dialog.height()) == (560, 820)
+    assert dialog.sections.contentsMargins().right() == 16

@@ -35,13 +35,17 @@ STYLES = {
     "ask_writes": "Ask me before every change.",
 }
 CONSEQUENTIAL_NOTE = "Sending, publishing, deleting and money always ask."
-UNAVAILABLE = "This Bud’s profile isn’t available right now."
+UNAVAILABLE = "This Bud’s profile isn’t available. It may have been removed from the workspace."
 NOT_ALLOWED = "Only workspace owners and admins can change this profile."
 TOO_LONG = "Keep responsibilities under 600 characters."
 FALLBACK = {
     "load": "Couldn’t load this profile. Try again.",
     "save": "Couldn’t save the profile. Try again.",
 }
+# Sentences the service gives for a request it checked; anything else reads as the fallback.
+SPOKEN = frozenset({400, 409, 422})
+# The connector client's own calm sentences for a slow or unreachable service.
+REACH = ("The Bud connector service is taking longer", "Could not reach the Bud connector service")
 SECTION_FAILED = {
     "tasks": "Couldn’t load the work in progress.",
     "activity": "Couldn’t load recent activity.",
@@ -60,6 +64,19 @@ def one_line(text):
 
 def shortened(text, limit=TITLE_LIMIT):
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def calm(error, status):
+    """The service's own sentence when it is one meant for people, else None: never a raw
+    error, a server failure (5xx), a rate limit or the AI client's authorization sentence."""
+    text = daily.plain(error)
+    if not text:
+        return None
+    if status in SPOKEN:
+        return text
+    if status is None and not hasattr(error, "status") and text.startswith(REACH):
+        return text
+    return None
 
 
 def role_label(role):
@@ -128,7 +145,7 @@ class BudProfileDialog(AppDialog):
         self.app_lines, self.daily_lines, self.task_lines, self.activity_lines = [], [], [], []
         self.setWindowTitle("Aedrova · " + self.name)
         self.setMinimumSize(480, 520)
-        self.resize(560, 720)
+        self.resize(560, 820)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
@@ -157,7 +174,7 @@ class BudProfileDialog(AppDialog):
         body.setObjectName("BudProfileBody")
         body.setAutoFillBackground(False)
         self.sections = QVBoxLayout(body)
-        self.sections.setContentsMargins(0, 4, 4, 4)
+        self.sections.setContentsMargins(0, 4, 16, 4)
         self.sections.setSpacing(24)
         scroll.setWidget(body)
         layout.addWidget(scroll, 1)
@@ -175,6 +192,9 @@ class BudProfileDialog(AppDialog):
         self.responsibilities.textChanged.connect(self.counted)
         self.responsibilities_text = label("", wrap=True)
         self.responsibilities_text.setAccessibleName("Responsibilities")
+        self.responsibilities_text.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         column.addWidget(self.responsibilities)
         column.addWidget(self.responsibilities_text)
 
@@ -327,7 +347,7 @@ class BudProfileDialog(AppDialog):
             return UNAVAILABLE
         if status == 403:
             return NOT_ALLOWED
-        return daily.plain(result.get("error")) or FALLBACK[kind]
+        return calm(result.get("error"), status) or FALLBACK[kind]
 
     # What the dialog shows.
 
@@ -450,8 +470,9 @@ class BudProfileDialog(AppDialog):
             self.busy = False
             if result.get("failed"):
                 if result.get("status") == 403:
+                    # Read-only from now on, keeping what the person typed so it isn't lost.
                     self.can_edit = False
-                    self.show_profile()
+                    self.responsibilities_text.setText(text or "No responsibilities written yet.")
                 self.set_status(self.refusal("save", result), error=True)
             else:
                 self.show_profile(result["value"])
