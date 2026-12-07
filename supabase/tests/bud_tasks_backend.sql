@@ -28,10 +28,13 @@ set local request.jwt.claim.sub='f6000000-0000-0000-0000-000000000003';
 select set_config('test.w2',public.onboard_workspace('Elsewhere','Aedrova','codex')::text,true);
 select set_config('test.b2',(public.save_workspace_bud(null,current_setting('test.w2')::uuid,0,'github','other/repo','Other')).id::text,true);
 reset role;
--- A second Bud in the same workspace (inserted directly; the free plan allows one).
+-- A second Bud in the same workspace. The Free plan allows one, so the capacity trigger is
+-- paused for this direct insert only.
+alter table public.workspace_dots disable trigger workspace_bud_capacity;
 with x as (insert into public.workspace_dots(workspace_id,provider,resource,name)
  values(current_setting('test.w')::uuid,'github','owner/docs','Writer') returning id)
 select set_config('test.b3',(select id::text from x),true);
+alter table public.workspace_dots enable trigger workspace_bud_capacity;
 set local role authenticated;
 set local request.jwt.claim.sub='f6000000-0000-0000-0000-000000000001';
 select set_config('test.oq3',gen_random_uuid()::text,true);
