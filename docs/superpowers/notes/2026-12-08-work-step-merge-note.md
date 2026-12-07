@@ -47,12 +47,19 @@ placed inside the intro's `scroller` with the intro's Continue button also showi
 `BudIntro.primary`, `skip` and `back` while it is shown. "Finish later" in the intro's top bar
 can stay; it rejects the dialog and nothing from the step is sent.
 
+`admin()` on `codex/premium-design` returns True until the member snapshot has synced, so a
+member may briefly see the profile part. If they press Finish, the server answers 403 and the
+step hides that part with "Only workspace owners and admins can change <Bud>’s profile."
+
 ## What `finished(result)` carries
 
 `build_work_step(parent, bud, clients, on_done)` calls `on_done(result)` once:
 
 - Finish: `{"bud": <bud id>, "profile": <saved profile dict or None>, "monitor": <created
-  monitor dict or None>}`. `profile` is None for a member who is not an owner or admin, or
+  monitor dict, {"existing": True}, or None>}`. `monitor` is `{"existing": True}` when the
+  server answered 409: this person already had a daily update for the Bud, most likely from an
+  earlier Finish whose answer was lost. The step says "The daily update is already set up."
+  and never resends it. `profile` is None for a member who is not an owner or admin, or
   when the server refused the profile with 403. `monitor` is None when the person chose No.
 - Skip for now with nothing saved: `None` (the widget's `skipped()` signal).
 - Skip for now after part was saved (one part failed, the person gave up): the same dict as

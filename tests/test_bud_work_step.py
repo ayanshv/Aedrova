@@ -87,7 +87,7 @@ def test_renders_without_the_monitoring_part(qtbot):
     step = made(qtbot)
     assert step.heading.text() == "What should Ruby take care of?"
     assert not step.responsibilities.isHidden()
-    assert step.responsibilities.maxLength() == 600
+    assert step.responsibilities_counter.isHidden()
     assert step.ask_consequential.text() == "Ask me before consequential actions"
     assert step.ask_writes.text() == "Ask me before every change."
     assert step.ask_consequential.isChecked()
@@ -331,6 +331,8 @@ def test_double_click_sends_once(qtbot):
     step.finish.click()
     step.finish.click()
     assert not step.finish.isEnabled() and not step.skip.isEnabled()
+    assert step.status.text() == "Saving…"
+    assert step.status.property("role") == "muted"
     profiles.gate.set()
     qtbot.waitUntil(lambda: bool(finished))
     assert len(profiles.saves) == 1 and len(finished) == 1
@@ -403,3 +405,59 @@ def test_monitor_form_stacks_for_narrow_screens(qtbot):
         "days": "daily",
     }
     assert form.time_finished()
+
+
+def test_an_existing_daily_update_counts_as_set_up(qtbot):
+    profiles, monitors = FakeProfiles(), FakeMonitors()
+    profiles.fail["save"] = ServiceRefused("boom", 500)
+    monitors.fail["create"] = ServiceRefused("This Bud already has your daily update.", 409)
+    step = made(qtbot, profiles=profiles, monitors=monitors)
+    finished, _ = collect(step)
+    step.watch_yes.click()
+    step.form.goals.setPlainText(GOALS)
+    step.finish.click()
+    qtbot.waitUntil(lambda: not step.busy and bool(monitors.created))
+    assert step.status.text() == (
+        "The daily update is already set up. Couldn’t save Ruby’s profile. Try again."
+    )
+    assert not step.form.isEnabled() and not step.watch_yes.isEnabled()
+    step.finish.click()
+    qtbot.waitUntil(lambda: bool(finished))
+    # The daily update is never sent again; it is reported as set up, without its details.
+    assert len(monitors.created) == 1 and len(profiles.saves) == 2
+    assert finished[0]["monitor"] == {"existing": True}
+
+
+def test_an_existing_daily_update_alone_finishes(qtbot):
+    monitors = FakeMonitors()
+    monitors.fail["create"] = ServiceRefused("Already set up.", 409)
+    step = made(qtbot, admin=False, monitors=monitors)
+    finished, _ = collect(step)
+    step.watch_yes.click()
+    step.form.goals.setPlainText(GOALS)
+    step.finish.click()
+    qtbot.waitUntil(lambda: bool(finished))
+    assert finished[0]["monitor"] == {"existing": True}
+
+
+def test_long_responsibilities_show_a_quiet_counter(qtbot):
+    profiles = FakeProfiles()
+    step = made(qtbot, profiles=profiles)
+    step.responsibilities.setText("x" * 499)
+    assert step.responsibilities_counter.isHidden()
+    step.responsibilities.setText("x" * 500)
+    assert not step.responsibilities_counter.isHidden()
+    assert step.responsibilities_counter.text() == "500 / 600"
+    assert step.responsibilities_counter.property("role") == "muted"
+    step.responsibilities.setText("x" * 650)  # a long paste is kept, not cut
+    assert step.responsibilities.text() == "x" * 650
+    assert step.responsibilities_counter.property("role") == "error"
+    assert not step.finish.isEnabled()
+    step.responsibilities.setText("x" * 600)
+    assert step.finish.isEnabled()
+
+
+def test_buttons_and_status_line_up_with_the_fields(qtbot):
+    step = made(qtbot)
+    assert step.actions.contentsMargins().right() == 16
+    assert step.status.contentsMargins().right() == 16

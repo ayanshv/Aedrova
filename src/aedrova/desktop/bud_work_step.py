@@ -26,6 +26,8 @@ from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.monitor_form import MonitorForm
 
 PARTS = ("profile", "monitor")
+COUNT_FROM = 500  # the responsibilities counter shows from here
+EXISTING = {"existing": True}  # a daily update the server already had (409)
 
 
 def system_timezone():
@@ -34,7 +36,8 @@ def system_timezone():
 
 class BudWorkStep(QWidget):
     """`finished(result)` carries {"bud", "profile", "monitor"}: what the server saved, or None
-    for a part that was not asked for or not saved. `skipped()` means nothing was sent."""
+    for a part that was not asked for or not saved; {"existing": True} as the monitor means the
+    server already had this person's daily update. `skipped()` means nothing was sent."""
 
     finished = Signal(dict)
     skipped = Signal()
@@ -49,6 +52,7 @@ class BudWorkStep(QWidget):
         self.saved = {"profile": None, "monitor": None}
         self.state = {"profile": None, "monitor": None}  # None, "saved", "failed", "refused"
         self.errors = {}
+        self.existing = False
         self.jobs = []
         # Background answers check this, not the widget: it may already be deleted.
         self.alive = alive = {"on": True}
@@ -75,11 +79,14 @@ class BudWorkStep(QWidget):
         # What the Bud takes care of, and how it asks. Owners and admins only.
         self.heading = label("What should " + self.name + " take care of?", "title")
         self.responsibilities = QLineEdit()
-        self.responsibilities.setMaxLength(LIMIT)
         self.responsibilities.setAccessibleName("What " + self.name + " takes care of")
         self.responsibilities.setPlaceholderText(
             "For example: keep the release on track and review pull requests"
         )
+        self.responsibilities.textChanged.connect(self.counted)
+        self.responsibilities_counter = label("", "muted")
+        self.responsibilities_counter.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.responsibilities_counter.hide()
         self.style_heading = label("Working style", "section")
         self.ask_consequential = QRadioButton(STYLES["ask_consequential"])
         self.ask_writes = QRadioButton(STYLES["ask_writes"])
@@ -105,6 +112,7 @@ class BudWorkStep(QWidget):
         part.addWidget(self.heading)
         part.addSpacing(12)
         part.addWidget(self.responsibilities)
+        part.addWidget(self.responsibilities_counter)
         part.addSpacing(28)
         part.addWidget(self.style_heading)
         part.addSpacing(8)
@@ -151,8 +159,11 @@ class BudWorkStep(QWidget):
 
         self.status = label("", "muted", wrap=True)
         self.status.setAccessibleName("Work step status")
+        # The same right inset as the scrolling fields, so everything ends on one line.
+        self.status.setContentsMargins(0, 0, 16, 0)
         root.addWidget(self.status)
-        actions = QHBoxLayout()
+        self.actions = actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 16, 0)
         actions.setSpacing(8)
         self.skip = button("Skip for now", "Skip this step for now", "outline")
         self.skip.clicked.connect(self.skip_step)
@@ -190,10 +201,23 @@ class BudWorkStep(QWidget):
         text = "Try again" if retry else "Finish"
         self.finish.setText(text)
         self.finish.setAccessibleName(text)
-        self.finish.setEnabled(
-            not self.busy and not self.done and not (self.watching() and self.form.too_long())
+        too_long = (self.watching() and self.form.too_long()) or (
+            self.profile_shown() and len(self.responsibilities.text().strip()) > LIMIT
         )
+        self.finish.setEnabled(not self.busy and not self.done and not too_long)
         self.skip.setEnabled(not self.busy and not self.done)
+
+    def counted(self):
+        count = len(self.responsibilities.text())
+        counter = self.responsibilities_counter
+        counter.setVisible(count >= COUNT_FROM)
+        counter.setText(f"{count} / {LIMIT}")
+        role = "error" if count > LIMIT else "muted"
+        if counter.property("role") != role:
+            counter.setProperty("role", role)
+            counter.style().unpolish(counter)
+            counter.style().polish(counter)
+        self.refresh()
 
     def watch_changed(self, on):
         self.refresh()
@@ -239,7 +263,7 @@ class BudWorkStep(QWidget):
             self.end(self.finished, self.result())
             return
         self.busy = True
-        self.set_status("")
+        self.set_status("Saving…")
         self.errors = {}
         self.outstanding = set(parts)
         self.refresh()
@@ -297,7 +321,12 @@ class BudWorkStep(QWidget):
             if call in self.jobs:
                 self.jobs.remove(call)
             result = result["value"]
-            if result.get("failed"):
+            if result.get("failed") and part == "monitor" and result.get("status") == 409:
+                # One daily update per Bud and person: most likely an earlier Finish saved
+                # it and its answer was lost. It is set up; sending again would only repeat.
+                self.state[part], self.existing = "saved", True
+                self.saved[part] = dict(EXISTING)
+            elif result.get("failed"):
                 refused = part == "profile" and result.get("status") == 403
                 self.state[part] = "refused" if refused else "failed"
                 self.errors[part] = calm(result.get("error"), result.get("status"))
@@ -317,6 +346,7 @@ class BudWorkStep(QWidget):
             self.set_status(self.outcome(), error=True)
             self.refresh()
             return
+        self.set_status("")
         self.end(self.finished, self.result())
 
     def outcome(self):
@@ -329,7 +359,10 @@ class BudWorkStep(QWidget):
         if state["profile"] == "saved":
             sentences.append(name + "’s profile is saved.")
         if state["monitor"] == "saved":
-            sentences.append("The daily update is set up.")
+            sentences.append(
+                "The daily update is already set up." if self.existing
+                else "The daily update is set up."
+            )  # fmt: skip
         if state["profile"] == "refused":
             sentences.append("Only workspace owners and admins can change " + name + "’s profile.")
         if profile_failed:
