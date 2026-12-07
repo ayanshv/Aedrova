@@ -6,6 +6,7 @@ from uuid import uuid4
 from PySide6.QtCore import Qt, QThreadPool, QTimer
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from shiboken6 import isValid
 
 from aedrova.desktop.agent_activity import WorkNotes
 from aedrova.desktop.agent_stream import ActivityRow
@@ -136,8 +137,10 @@ class BudChat(AppDialog):
         self.load()
 
     def current(self):
+        # Late results from background work can arrive after the chat was destroyed.
         return (
             not self.closed
+            and isValid(self)
             and self.host.current_user()
             and str(self.host.current_user().id) == self.user
             and self.host.workspace_id == self.workspace
@@ -609,6 +612,8 @@ class BudChat(AppDialog):
     def answered(self, question, result):
         cancelled = self.job.runner.cancelled.is_set()
         self.job = None
+        if not isValid(self):
+            return
         self.stop.hide()
         self.work_notes.clear()
         if not self.current():
