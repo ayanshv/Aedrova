@@ -17,7 +17,9 @@ set local request.jwt.claim.sub='f6100000-0000-0000-0000-000000000002';
 select set_config('test.w2',public.onboard_workspace('Elsewhere','Aedrova','codex')::text,true);
 select set_config('test.b2',(public.save_workspace_bud(null,current_setting('test.w2')::uuid,0,'github','other/repo','Other')).id::text,true);
 reset role;
--- Two more Buds in the first workspace (inserted directly; the free plan allows one).
+-- Two more Buds in the first workspace. The Free plan allows one, so the capacity trigger is
+-- paused for these direct inserts only.
+alter table public.workspace_dots disable trigger workspace_bud_capacity;
 -- The finance Bud's instructions hold credential-looking text built at runtime.
 with x as (insert into public.workspace_dots(workspace_id,provider,resource,name,role,instructions)
  values(current_setting('test.w')::uuid,'github','owner/money','Penny','Finance · Watch revenue',
@@ -27,6 +29,7 @@ with x as (insert into public.workspace_dots(workspace_id,provider,resource,name
  values(current_setting('test.w')::uuid,'github','owner/old','Retired','research') returning id)
 select set_config('test.b4',(select id::text from x),true);
 update public.workspace_dots set deleted_at=now() where id=current_setting('test.b4')::uuid;
+alter table public.workspace_dots enable trigger workspace_bud_capacity;
 -- Only the backend role may call it.
 select pg_temp.check_true(has_function_privilege('aedrova_website','public.bud_team_for_backend(uuid)','execute'),'backend role can call');
 select pg_temp.check_true(not has_function_privilege('authenticated','public.bud_team_for_backend(uuid)','execute'),'signed-in users cannot call');
