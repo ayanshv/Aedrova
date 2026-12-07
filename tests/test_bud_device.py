@@ -88,7 +88,8 @@ def test_a_leased_step_that_cannot_run_here_is_answered_not_dropped(qtbot, chang
     worker.stop()
     assert not f.jobs
     assert f.results[0]["ok"] is False and f.results[0]["result"]
-    assert f.requests[-1].endswith(f"/steps/{f.step['id']}/result")
+    # The first heartbeat runs alongside the claim, so it may land after the result.
+    assert any(p.endswith(f"/steps/{f.step['id']}/result") for p in f.requests)
 
 
 def test_a_step_without_an_id_is_ignored(qtbot):
