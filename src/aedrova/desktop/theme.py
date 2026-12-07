@@ -290,6 +290,14 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         border-radius: 8px; background: {t.surface}; }}
     QCheckBox::indicator:checked {{ image: url("{checkbox}"); border: none;
         background: transparent; }}
+    QRadioButton {{ spacing: 9px; padding: 4px 0; }}
+    QRadioButton::indicator {{ width: 14px; height: 14px; border: 1px solid {t.muted};
+        border-radius: 8px; background: {t.surface}; }}
+    QRadioButton::indicator:checked {{ width: 6px; height: 6px; border: 5px solid {t.accent};
+        border-radius: 8px; background: #FFFFFF; }}
+    QRadioButton::indicator:focus {{ border-color: {ring}; }}
+    QRadioButton::indicator:checked:focus {{ border-color: {t.accent}; }}
+    QRadioButton:disabled {{ color: {t.muted}; }}
     QProgressBar {{ border: none; border-radius: 3px; background: {t.surface};
         max-height: 6px; min-height: 6px; }}
     QProgressBar::chunk {{ background: {t.accent}; border-radius: 3px; }}
@@ -520,6 +528,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QToolButton#CallControl:focus {{ border-color: {ring}; }}
     QToolButton#CallControl:disabled {{ color: {t.muted}; }}
     QToolButton#CallControl[danger='true'] {{ color: {"#B4232F" if white else "#FF8A92"}; }}
+    QScrollArea#BudProfile, QWidget#BudProfileBody {{ background: transparent; border: none; }}
     QScrollArea#AgentStream, QWidget#AgentStreamContent,
     QFrame#AgentMessage {{ background: transparent; border: none; }}
     QLabel#AgentWorkNotes {{ color: {t.secondary}; padding: 3px 0 8px 0;
