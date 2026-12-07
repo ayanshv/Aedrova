@@ -104,11 +104,16 @@ def test_a_narrow_action_row_wraps_without_clipping(qtbot):
         row.addWidget(control)
     host.resize(260, 200)
     host.show()
-    qtbot.wait(20)
 
-    assert len({c.y() for c in controls}) == 3
-    assert all(c.x() >= 0 and c.geometry().right() <= host.width() for c in controls)
-    assert all(abs(c.geometry().right() - row.geometry().right()) <= 2 for c in controls)
+    # The layout settles a moment after showing, longer on a busy machine.
+    def settled():
+        return (
+            len({c.y() for c in controls}) == 3
+            and all(c.x() >= 0 and c.geometry().right() <= host.width() for c in controls)
+            and all(abs(c.geometry().right() - row.geometry().right()) <= 2 for c in controls)
+        )
+
+    qtbot.waitUntil(settled, timeout=5000)
 
 
 @pytest.mark.parametrize("name", SHEETS)
