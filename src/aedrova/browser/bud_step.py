@@ -72,14 +72,14 @@ class BudStep:
             self.target = QUrl(self.checked(self.args.get("url", "")))
             host = self.target.host()
             mode = self.controller.mode()
-            # Full access opens new sites freely, but an address carrying data still asks.
-            approved = self.panel.approved if mode != "full" else {host}
+            # A Bud asks before any new site even in Full access: the path or a subdomain could
+            # carry data out. An address carrying data in its query always asks.
             if (
                 decide(
                     "auto" if mode == "full" else mode,
                     "open",
                     host=host,
-                    approved=approved,
+                    approved=self.panel.approved,
                     url=self.target.toString(),
                 )
                 == "ask"

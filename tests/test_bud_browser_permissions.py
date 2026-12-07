@@ -92,6 +92,12 @@ def browser(qtbot):
     return SimpleNamespace(panel=panel, submit=submit, scripts=scripts, controller=controller)
 
 
+def approve(b, host="example.com"):
+    """The person has already allowed this site, so opening it does not ask."""
+    b.panel.approved.add(host)
+    return b
+
+
 def test_existing_page_defaults_to_decline_and_consent_is_one_use(browser, qtbot):
     b = browser
     first = b.submit("read")
@@ -109,7 +115,10 @@ def test_existing_page_defaults_to_decline_and_consent_is_one_use(browser, qtbot
 
 def test_only_opener_can_read_without_consent_and_reload_revokes(browser):
     b = browser
-    assert "Pricing" in b.submit("open", url="https://example.com/pricing").result(timeout=1)
+    opened = b.submit("open", url="https://example.com/pricing")
+    assert not opened.done() and "example.com" in b.panel.questions[-1]  # a new site asks
+    b.panel.answer(True)
+    assert "Pricing" in opened.result(timeout=1)
     assert "Pricing" in b.submit("read").result(timeout=1)
     other = b.submit("read", task="two")
     assert not other.done()
@@ -129,6 +138,26 @@ def test_full_access_still_asks_before_opening_an_address_that_carries_data(brow
     with pytest.raises(Refusal):
         opened.result(timeout=1)
     assert b.panel.page.url() != QUrl(leak)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://evil.example/" + "s3cret" * 10, "https://s3cretvalue1234.evil.example/"],
+)
+def test_full_access_asks_before_a_bud_opens_a_new_site(browser, url):
+    b = browser
+    opened = b.submit("open", url=url)
+    assert not opened.done() and "evil.example" in b.panel.questions[-1]
+    b.panel.answer(False)
+    with pytest.raises(Refusal):
+        opened.result(timeout=1)
+    assert b.panel.page.url() != QUrl(url)
+
+
+def test_full_access_opens_an_approved_site_without_asking(browser):
+    b = approve(browser)
+    assert "Pricing" in b.submit("open", url="https://example.com/pricing").result(timeout=1)
+    assert not b.panel.questions
 
 
 def test_approval_cannot_follow_navigation(browser):
@@ -170,7 +199,7 @@ def test_private_pages_never_shared_even_with_consent(browser):
 
 
 def test_press_rejects_shortcuts_and_enter_needs_approval(browser):
-    b = browser
+    b = approve(browser)
     b.submit("open", url="https://example.com/pricing").result(timeout=1)
     with pytest.raises(Refusal):
         b.submit("press", text="Ctrl+V").result(timeout=1)
@@ -185,7 +214,7 @@ def test_press_rejects_shortcuts_and_enter_needs_approval(browser):
 def focused(browser):
     from PySide6.QtQml import QJSEngine
 
-    b = browser
+    b = approve(browser)
     b.submit("open", url="https://example.com/pricing").result(timeout=1)
     engine = QJSEngine()
     engine.evaluate("""
@@ -242,7 +271,7 @@ def test_press_on_approved_unchanged_field(focused):
 
 
 def test_long_read_preserves_element_references_before_body(browser):
-    b = browser
+    b = approve(browser)
 
     def long_page(source, callback):
         callback(
