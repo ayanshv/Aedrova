@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,7 +113,22 @@ def main():
     for module in ("py3langid", "sacremoses"):
         command.extend(["--collect-data", module])
     subprocess.run([*command, str(ROOT / "scripts" / "app_entry.py")], check=True, cwd=ROOT)
-    exe = output / "Aedrova" / "Aedrova.exe"
+    # Testers get an installer; the folder it is made from stays in the artifact for the zip.
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    compiler = Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe")
+    subprocess.run(
+        [str(compiler), f"/DAppVersion={version}", str(ROOT / "scripts/windows-preview.iss")],
+        check=True,
+        cwd=ROOT,
+    )
+    installer = output / "Aedrova-Windows-Preview.exe"
+    installed = work / "installed"
+    subprocess.run(
+        [str(installer), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={installed}"],
+        check=True,
+        timeout=120,
+    )
+    exe = installed / "Aedrova.exe"
     report = work / "smoke.json"
     report.unlink(missing_ok=True)
     subprocess.run(
@@ -124,17 +140,30 @@ def main():
     smoke = json.loads(report.read_text(encoding="utf-8"))
     if not smoke["packaged"] or not smoke["screenshot_saved"]:
         raise RuntimeError("The frozen Windows preview did not pass the startup smoke check.")
-    windows_runtime.check_build(output / "Aedrova")
+    windows_runtime.check_build(installed)
     if connection:
-        check_settings(output / "Aedrova", json.loads(config_path.read_text(encoding="utf-8")))
-    with exe.open("rb") as artifact:
+        check_settings(installed, json.loads(config_path.read_text(encoding="utf-8")))
+    subprocess.run(
+        [str(installed / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+        check=True,
+        timeout=60,
+    )
+    if exe.exists():
+        raise RuntimeError("The Windows preview did not uninstall cleanly.")
+    with (output / "Aedrova" / "Aedrova.exe").open("rb") as artifact:
+        executable_digest = hashlib.file_digest(artifact, "sha256").hexdigest()
+    with installer.open("rb") as artifact:
         digest = hashlib.file_digest(artifact, "sha256").hexdigest()
     (output / "manifest.json").write_text(
         json.dumps(
             {
-                "executable_sha256": digest,
+                "installer_sha256": digest,
+                "executable_sha256": executable_digest,
+                "version": version,
+                "architecture": "x86_64",
                 "scope": "unsigned internal preview",
                 "public_release": False,
+                "uninstall_verified": True,
                 "codex_version": windows_runtime.CODEX_VERSION,
                 "smoke": smoke,
             },
