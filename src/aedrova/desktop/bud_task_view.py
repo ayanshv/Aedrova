@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
+from shiboken6 import isValid
 
 from aedrova.desktop.agent_stream import ActivityRow
 from aedrova.desktop.dialogs import button, label
@@ -152,7 +153,8 @@ class BudTaskView(QWidget):
         def finished(result):
             if call in self.calls:
                 self.calls.remove(call)
-            if not self.closed:
+            # The view can be destroyed with its window while a call is in flight.
+            if not self.closed and isValid(self):
                 done(result)
 
         call.signals.result.connect(finished)
