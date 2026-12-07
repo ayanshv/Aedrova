@@ -735,6 +735,10 @@ class AedrovaWindow(QMainWindow):
         self._save_drafts()
         self.last_channels[self.workspace_id] = self.channel_id
         self.workspace_id = workspace_id
+        if self.connected and self.connected.active:
+            from aedrova.desktop.bud_device import sync_device
+
+            sync_device(self.connected)
         candidate = self.last_channels.get(workspace_id)
         self.channel_id = next(
             (c.id for c in self.workspace.channels if c.id == candidate),
