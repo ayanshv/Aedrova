@@ -60,7 +60,8 @@ def test_private_history_reopens_without_posting_to_channel(qtbot, tmp_path):
     qtbot.waitUntil(lambda: reopened.loaded)
     assert reopened.history == history
     assert not reopened.workspace_context.isChecked()
-    assert not reopened.retry.isHidden()
+    # Retry appears once the reopened chat has checked for a server task in the background.
+    qtbot.waitUntil(lambda: not reopened.retry.isHidden(), timeout=10000)
     assert all(name in {"bud_conversation", "append_bud_message"} for name, _ in calls)
 
 

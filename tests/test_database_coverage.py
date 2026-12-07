@@ -6,7 +6,7 @@ from pathlib import Path
 
 def test_every_migration_is_included_in_database_runner():
     root = Path(__file__).resolve().parents[1]
-    runner = (root / "scripts/test_database.py").read_text()
+    runner = (root / "scripts/test_database.py").read_text(encoding="utf-8")
     included = set(re.findall(r"'supabase/migrations/([^']+\.sql)'", runner))
     migrations = {path.name for path in (root / "supabase/migrations").glob("*.sql")}
     assert migrations
@@ -19,7 +19,7 @@ def test_grants_to_the_website_role_are_guarded_for_databases_without_it():
     guard = "if exists(select 1 from pg_roles where rolname='aedrova_website') then"
     unguarded = []
     for path in sorted((root / "supabase/migrations").glob("*.sql")):
-        sql = path.read_text().lower()
+        sql = path.read_text(encoding="utf-8").lower()
         for match in re.finditer(r"\bto\s+aedrova_website\b", sql):
             block = sql[: match.start()].rsplit("do $$", 1)
             if len(block) < 2 or guard not in block[1] or "end $$" in block[1]:
