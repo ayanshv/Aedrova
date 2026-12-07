@@ -83,6 +83,7 @@ from aedrova.desktop.response_actions import (
     closing_question,
     compact_citations,
     reply_action_label,
+    reply_anchor_at,
     response_parts,
 )
 from aedrova.desktop.theme import LIGHT, Theme, link_color
@@ -1127,7 +1128,8 @@ class MessageView(QListView):
             if hit:
                 index, document, _ = hit
                 rect = self.visualRect(index)
-                link = document.documentLayout().anchorAt(
+                link = reply_anchor_at(
+                    document,
                     QPointF(
                         event.position().x() - rect.x() - 74,
                         event.position().y() - rect.y() - self.delegate.body_offset(index),
@@ -1156,7 +1158,7 @@ class MessageView(QListView):
                 self.react(message.id, reaction["emoji"])
                 return
         body_top = rect.top() + self.delegate.body_offset(index)
-        link = document.documentLayout().anchorAt(QPointF(point.x() - 74, point.y() - body_top))
+        link = reply_anchor_at(document, QPointF(point.x() - rect.x() - 74, point.y() - body_top))
         if self.activate_message_link(message, link):
             return
         if (
@@ -1334,7 +1336,7 @@ class MessageView(QListView):
             position.x() - rect.x() - 74,
             position.y() - rect.top() - self.delegate.body_offset(index),
         )
-        link = document.documentLayout().anchorAt(point)
+        link = reply_anchor_at(document, point)
         message = index.data(MESSAGE_ROLE)
         label = reply_action_label(
             link,

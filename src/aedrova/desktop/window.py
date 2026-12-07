@@ -755,6 +755,8 @@ class AedrovaWindow(QMainWindow):
         if self.connected and self.connected.active:
             self.connected.account.remember_workspace(workspace_id)
             self.workspace_usage.sync_scope()
+            if self.channel_id in self.connected.cache:
+                self.connected.render_local_messages()
             self.connected.refresh()
 
     def switch_channel(self, channel_id):
