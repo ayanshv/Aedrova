@@ -502,3 +502,25 @@ def test_task_view_waiting_for_app_lines(qtbot):
     data["task"]["device_online"] = True
     view.apply(data)
     assert view.state_line.text() == "Using the browser"
+
+
+def test_a_late_refresh_after_the_view_is_destroyed_is_ignored(qtbot):
+    import threading
+
+    from shiboken6 import delete
+
+    release, asked = threading.Event(), threading.Event()
+    tasks = FakeTasks([detail("running")])
+
+    def slow(task_id):
+        asked.set()
+        release.wait(5)
+        raise RuntimeError("network down")
+
+    tasks.get = slow
+    view = BudTaskView(tasks, {"id": "t", "state": "assigned"}, {"name": "Orbit"}, interval=10)
+    qtbot.waitUntil(asked.is_set)
+    # The chat is torn down without stopping the view, while a refresh is in flight.
+    delete(view)
+    release.set()
+    qtbot.wait(100)

@@ -364,3 +364,14 @@ def test_bud_dm_shortcuts_are_account_and_workspace_scoped(qtbot, tmp_path):
     window.connected.active = False
     populate(window)
     assert window.dm_list.count() == 0
+
+
+def test_a_scroll_queued_before_the_chat_is_destroyed_is_dropped(qtbot, tmp_path):
+    from shiboken6 import delete
+
+    window, service, dialog, history, calls = ready_chat(qtbot, tmp_path)
+    other = BudChat(window, dot())  # not handed to qtbot, which would close it at the end
+    qtbot.waitUntil(lambda: other.loaded)
+    other.scroll_to_end()
+    delete(other)
+    qtbot.wait(50)
