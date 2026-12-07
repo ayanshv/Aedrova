@@ -391,10 +391,7 @@ class BudChat(AppDialog):
                     wrap=True,
                 )
             )
-        QTimer.singleShot(
-            0,
-            lambda: self.feed.verticalScrollBar().setValue(self.feed.verticalScrollBar().maximum()),
-        )
+        self.scroll_to_end()
 
     def send(self, text):
         text = text.strip()
@@ -541,7 +538,8 @@ class BudChat(AppDialog):
 
     def scroll_to_end(self):
         bar = self.feed.verticalScrollBar()
-        QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
+        # Tied to the scrollbar, so Qt drops it if the chat closes first.
+        QTimer.singleShot(0, bar, lambda: bar.setValue(bar.maximum()))
 
     def task_settled(self, view, task):
         """Following ended. A blocked task can still be stopped; anything else is final."""
