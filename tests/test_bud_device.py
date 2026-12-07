@@ -19,7 +19,7 @@ class Fake:
             args={},
             task_title="Prices",
         )
-        self.requests, self.jobs, self.results = [], [], []
+        self.requests, self.jobs, self.results, self.beats = [], [], [], []
         self.on = True
 
     def enabled(self):
@@ -32,6 +32,8 @@ class Fake:
         if path.endswith("/claim"):
             assert body["workspace"] == self.workspace
             return {"step": self.step}
+        if path.endswith("/heartbeat"):
+            self.beats.append(body)
         if path.endswith("/result"):
             self.results.append(body)
         return {"ok": True}
@@ -62,6 +64,42 @@ def test_heartbeat_and_claim_cycle(pair, qtbot):
     qtbot.waitUntil(lambda: len(f.requests) == 2)
     assert sorted(p.split("/")[-1] for p in f.requests) == ["claim", "heartbeat"]
     assert (w.beat.interval(), w.poll.interval()) == (30000, 3000)
+
+
+def test_heartbeat_names_the_workspace_open_in_the_app(pair, qtbot):
+    w, f = begin(pair, qtbot)
+    qtbot.waitUntil(lambda: bool(f.beats))
+    assert f.beats[0] == {"device_id": w.device_id, "workspace": f.workspace}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"workspace": "another"}, {"task_id": "not-a-uuid"}, {"args": None, "action": None}],
+)
+def test_a_leased_step_that_cannot_run_here_is_answered_not_dropped(qtbot, change):
+    f = Fake()
+    f.step = {key: value for key, value in f.step.items() if key not in ("args", "action")}
+    f.step.update({k: v for k, v in change.items() if v is not None})
+    if "args" not in change:
+        f.step.update(action="read", args={})
+    worker = BudDeviceWorker(lambda: f, lambda: f, f.workspace, lambda: True)
+    worker.start()
+    qtbot.waitUntil(lambda: bool(f.results))
+    worker.stop()
+    assert not f.jobs
+    assert f.results[0]["ok"] is False and f.results[0]["result"]
+    assert f.requests[-1].endswith(f"/steps/{f.step['id']}/result")
+
+
+def test_a_step_without_an_id_is_ignored(qtbot):
+    f = Fake()
+    f.step = {"workspace": f.workspace, "action": "read"}
+    worker = BudDeviceWorker(lambda: f, lambda: f, f.workspace, lambda: True)
+    worker.start()
+    qtbot.waitUntil(lambda: len(f.requests) >= 2)
+    qtbot.wait(50)
+    worker.stop()
+    assert not f.results and not f.jobs and not worker.busy
 
 
 def test_runs_one_step_at_a_time_and_posts_result(pair, qtbot):

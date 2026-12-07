@@ -11,6 +11,8 @@ from aedrova.desktop.bud_task_view import Call
 from aedrova.desktop.jobs import deliver
 
 ROOT = "/api/buds/device/"
+OTHER_WORKSPACE = "This step is for another workspace. Open that workspace in Aedrova to run it."
+UNREADABLE = "Couldn’t read this browser step."
 
 
 class BudDeviceWorker(QObject):
@@ -81,7 +83,7 @@ class BudDeviceWorker(QObject):
     def heartbeat(self):
         if self.live() and not self.beating:
             self.beating = True
-            self.request("heartbeat", self.beaten)
+            self.request("heartbeat", self.beaten, workspace=self.workspace)
 
     @Slot(object)
     def beaten(self, result):
@@ -99,18 +101,27 @@ class BudDeviceWorker(QObject):
             return
         try:
             step = (result.get("value") or {}).get("step")
-            if not step or step.get("workspace") != self.workspace:
+            if not step:
                 self.busy = False
                 return
             self.step = str(UUID(step["id"]))
-            task = str(UUID(step["task_id"]))
-            action, args = step["action"], step["args"]
         except (AttributeError, TypeError, KeyError, ValueError):
             self.busy = False
             return
+        # From here the server has leased this step to this device: always answer it.
+        if step.get("workspace") != self.workspace:
+            self.post(False, OTHER_WORKSPACE)
+            return
+        try:
+            task = str(UUID(step["task_id"]))
+            action, args = step["action"], step["args"]
+            title = step["task_title"]
+        except (TypeError, KeyError, ValueError):
+            self.post(False, UNREADABLE)
+            return
         try:
             self.browser = self.controller()
-            self.future = self.browser.submit_bud(action, args, task, step["task_title"])
+            self.future = self.browser.submit_bud(action, args, task, title)
             self.timeout.start()
             signal = self.completed
             self.future.add_done_callback(lambda done: deliver(signal, done))

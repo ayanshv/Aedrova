@@ -5,7 +5,7 @@ PUT, so the same profile shows on every computer. Only owners and admins can cha
 everyone else reads the same words without any controls.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from PySide6.QtCore import Qt, QThreadPool
 from PySide6.QtWidgets import (
@@ -112,11 +112,19 @@ def task_line(task):
     return title + " · " + state if state else title
 
 
-def when_done(iso, now):
-    """When an entry was recorded, in the person's own time: "Today at 2:00 PM", "Dec 4"."""
+def when_done(created, now):
+    """When an entry was recorded, in the person's own time: "Today at 2:00 PM", "Dec 4".
+
+    The service sends epoch seconds; ISO text is read too."""
     try:
-        moment = datetime.fromisoformat(str(iso).replace("Z", "+00:00")).astimezone(now.tzinfo)
-    except (TypeError, ValueError):
+        if isinstance(created, bool):
+            return ""
+        if isinstance(created, int | float):
+            moment = datetime.fromtimestamp(created, tz=UTC)
+        else:
+            moment = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
+        moment = moment.astimezone(now.tzinfo)
+    except (TypeError, ValueError, OverflowError, OSError):
         return ""
     days = (now.date() - moment.date()).days
     if days == 0:

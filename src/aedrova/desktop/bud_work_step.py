@@ -208,7 +208,7 @@ class BudWorkStep(QWidget):
         self.skip.setEnabled(not self.busy and not self.done)
 
     def counted(self):
-        count = len(self.responsibilities.text())
+        count = len(self.responsibilities.text().strip())  # as Finish counts it
         counter = self.responsibilities_counter
         counter.setVisible(count >= COUNT_FROM)
         counter.setText(f"{count} / {LIMIT}")

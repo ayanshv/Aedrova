@@ -49,7 +49,7 @@ class FakeProfiles:
         self.gets, self.saves, self.activities = 0, [], 0
         self.fail = {}
         self.items = [
-            {"id": str(i), "summary": f"Entry {i}", "created": "2026-12-06T14:00:00Z"}
+            {"id": str(i), "summary": f"Entry {i}", "created": 1796565600}  # epoch seconds
             for i in range(10)
         ]
 
@@ -172,6 +172,15 @@ def test_loads_and_shows_each_section(qtbot):
     assert dialog.activity_lines[0].text() == "Entry 0 · Today at 2:00 PM"
     assert not dialog.save.isHidden()
     assert dialog.status.text() == ""
+
+
+def test_when_done_reads_epoch_seconds_and_iso_text():
+    assert module.when_done(1796565600, NOW) == "Today at 2:00 PM"
+    assert module.when_done(1796565600.5, NOW) == "Today at 2:00 PM"
+    assert module.when_done("2026-12-05T14:00:00Z", NOW) == "Yesterday at 2:00 PM"
+    assert module.when_done("soon", NOW) == ""
+    assert module.when_done(True, NOW) == ""
+    assert module.when_done(10**20, NOW) == ""
 
 
 def test_every_label_is_plain_text(qtbot):

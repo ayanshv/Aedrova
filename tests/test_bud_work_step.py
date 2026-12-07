@@ -455,6 +455,10 @@ def test_long_responsibilities_show_a_quiet_counter(qtbot):
     assert not step.finish.isEnabled()
     step.responsibilities.setText("x" * 600)
     assert step.finish.isEnabled()
+    step.responsibilities.setText("  " + "x" * 600 + "  ")  # spaces at the ends are not counted
+    assert step.responsibilities_counter.text() == "600 / 600"
+    assert step.responsibilities_counter.property("role") == "muted"
+    assert step.finish.isEnabled()
 
 
 def test_buttons_and_status_line_up_with_the_fields(qtbot):

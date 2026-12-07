@@ -71,12 +71,15 @@ class BudStep:
         if self.action == "open":
             self.target = QUrl(self.checked(self.args.get("url", "")))
             host = self.target.host()
+            mode = self.controller.mode()
+            # Full access opens new sites freely, but an address carrying data still asks.
+            approved = self.panel.approved if mode != "full" else {host}
             if (
                 decide(
-                    self.controller.mode(),
+                    "auto" if mode == "full" else mode,
                     "open",
                     host=host,
-                    approved=self.panel.approved,
+                    approved=approved,
                     url=self.target.toString(),
                 )
                 == "ask"

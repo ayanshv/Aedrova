@@ -120,6 +120,17 @@ def test_only_opener_can_read_without_consent_and_reload_revokes(browser):
     b.panel.answer(False)
 
 
+def test_full_access_still_asks_before_opening_an_address_that_carries_data(browser):
+    b = browser
+    leak = "https://example.com/collect?d=" + "x" * 300
+    opened = b.submit("open", url=leak)
+    assert not opened.done() and "example.com" in b.panel.questions[-1]
+    b.panel.answer(False)
+    with pytest.raises(Refusal):
+        opened.result(timeout=1)
+    assert b.panel.page.url() != QUrl(leak)
+
+
 def test_approval_cannot_follow_navigation(browser):
     b = browser
     read = b.submit("read")
