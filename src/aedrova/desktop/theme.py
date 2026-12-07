@@ -528,7 +528,8 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QToolButton#CallControl:focus {{ border-color: {ring}; }}
     QToolButton#CallControl:disabled {{ color: {t.muted}; }}
     QToolButton#CallControl[danger='true'] {{ color: {"#B4232F" if white else "#FF8A92"}; }}
-    QScrollArea#BudProfile, QWidget#BudProfileBody {{ background: transparent; border: none; }}
+    QScrollArea#BudProfile, QWidget#BudProfileBody,
+    QScrollArea#BudWork, QWidget#BudWorkBody {{ background: transparent; border: none; }}
     QScrollArea#AgentStream, QWidget#AgentStreamContent,
     QFrame#AgentMessage {{ background: transparent; border: none; }}
     QLabel#AgentWorkNotes {{ color: {t.secondary}; padding: 3px 0 8px 0;

@@ -434,6 +434,7 @@ class ClockPicker(QWidget):
         self.hour_field = TimePart(self, "hour")
         self.colon = QLabel(":")
         self.colon.setObjectName("ClockColon")
+        self.colon.setTextFormat(Qt.TextFormat.PlainText)
         self.minute_field = TimePart(self, "minute")
         self.meridiem = Meridiem(self)
         # The app style sheet sets every widget's font size, so the digits set theirs there
