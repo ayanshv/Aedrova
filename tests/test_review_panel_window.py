@@ -42,10 +42,10 @@ def studio(flow=None):
 def window(qtbot, tmp_path, width=1500):
     w = AedrovaWindow(settings=QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat))
     qtbot.addWidget(w)
-    w.reduced_motion = True
     w.resize(width, 900)
     w.show()
     qtbot.waitExposed(w)
+    w.reduced_motion = True  # set after showing: the window settles its motion preference then
     return w
 
 

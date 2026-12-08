@@ -8,8 +8,6 @@ SYMBOLS = {
     "+": "plus",
     "＋": "plus",
     "⌄": "chevron",
-    "‹": "chevron_left",
-    "›": "chevron_right",
     "•••": "more",
     "Aa": "format",
     "×": "close",

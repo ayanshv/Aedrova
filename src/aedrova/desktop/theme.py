@@ -98,7 +98,7 @@ def syntax_colors(theme: Theme):
         }
     return {
         "keyword": "#8250DF",
-        "string": "#0A3069",
+        "string": "#0B6E99",
         "comment": "#6E7781",
         "number": "#0550AE",
         "function": "#953800",

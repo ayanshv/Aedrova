@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from aedrova.desktop.dialogs import button, label
+from aedrova.desktop.icons import assign
 from aedrova.desktop.review import change_kind, summary_line
 from aedrova.desktop.review_diff import rows
 from aedrova.desktop.theme import LIGHT, diff_tints, syntax_colors
@@ -90,10 +91,12 @@ class ReviewPanel(QFrame):
         self.kind_label = label("", "muted")
         self.counts_label = QLabel()
         self.counts_label.setTextFormat(Qt.TextFormat.RichText)
-        self.previous_button = button("‹", "Previous file", "icon")
+        self.previous_button = button("", "Previous file", "icon")
         self.position_label = label("", "muted")
-        self.next_button = button("›", "Next file", "icon")
+        self.next_button = button("", "Next file", "icon")
         self.close_button = button("×", "Close review", "icon")
+        assign(self.previous_button, "chevron_left")
+        assign(self.next_button, "chevron_right")
         for control in (self.previous_button, self.next_button, self.close_button):
             control.setFixedSize(28, 28)
         header.addWidget(self.path_label, 1)
@@ -116,8 +119,12 @@ class ReviewPanel(QFrame):
         self.code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.code.setAccessibleName("Changed code")
         font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        font.setFamilies(["SF Mono", "Menlo", "Cascadia Mono", "Consolas", font.family()])
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setFixedPitch(True)
         font.setPointSizeF(12)
         self.code.setFont(font)
+        self.code.document().setDocumentMargin(14)
         self.code.installEventFilter(self)
         self.note = label("", "muted", wrap=True)
         self.note.setContentsMargins(20, 18, 20, 18)
