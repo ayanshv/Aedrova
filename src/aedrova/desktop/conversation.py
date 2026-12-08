@@ -1133,7 +1133,7 @@ class MessageView(QListView):
                     QPointF(
                         event.position().x() - rect.x() - 74,
                         event.position().y() - rect.y() - self.delegate.body_offset(index),
-                    )
+                    ),
                 )
                 self.activate_message_link(index.data(MESSAGE_ROLE), link)
             event.accept()
@@ -2316,6 +2316,8 @@ class Composer(QFrame):
 
     def mention_entries(self):
         """One catalog for typed completion and the toolbar; preserve routing tokens."""
+        from aedrova.dots.roles import shown_role
+
         entries = [("Agents", self.agent_name, "@" + self.agent_name, "Build with your team", None)]
         entries += [
             (
@@ -2333,7 +2335,7 @@ class Composer(QFrame):
                 "Buds",
                 r["name"],
                 "<@dot:" + r["id"] + "|" + r["name"] + ">",
-                r.get("role", "Your AI teammate"),
+                shown_role(r.get("role")) or "Your AI teammate",
                 r,
             )
             for r in self.dots

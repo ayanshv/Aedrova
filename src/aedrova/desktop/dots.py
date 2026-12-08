@@ -328,10 +328,16 @@ class DotDialog(AppDialog):
 
         def fetch(service):
             api = client(service)
+            try:
+                # Loaded here, with the Buds, so the onboarding tool list never waits its turn.
+                connectors = api.request("/api/buds/connectors")["providers"]
+            except Exception:
+                connectors = None
             return (
                 api.request("/api/dots/providers")["providers"],
                 api.request("/api/dots?workspace=" + self.workspace)["items"],
                 service.bud_capacity(self.workspace) if hasattr(service, "bud_capacity") else None,
+                connectors,
             )
 
         def loaded(value):
@@ -347,6 +353,9 @@ class DotDialog(AppDialog):
                 self.rows = [r for r in self.rows if r["id"] != previous_row["id"]]
                 self.rows.append(previous_row)
             self.capacity = value[2] if len(value) > 2 else None
+            if len(value) > 3 and value[3]:
+                self.connectors = list(value[3])
+                self.intro.use_connectors(self.connectors)
             self.provider.blockSignals(True)
             self.provider.clear()
             for provider in self.providers:
@@ -383,6 +392,7 @@ class DotDialog(AppDialog):
 
                 if (
                     not keep_draft
+                    and not getattr(self, "intro_active", False)  # the onboarding owns the draft
                     and self.name.text() == draft_name
                     and self.pages.currentIndex() == 0
                 ):
@@ -442,7 +452,12 @@ class DotDialog(AppDialog):
             return
         self.creating = False
         self.editing = not self.wizard
+        if self.editing:
+            self.hide_intro()
         self.selected_id = row["id"]
+        if self.provider.findData(row["provider"]) < 0:
+            # e.g. a Bud first saved without a tool keeps "search"; re-saving must keep it too.
+            self.provider.addItem(row["provider"].title(), row["provider"])
         self.provider.setCurrentIndex(self.provider.findData(row["provider"]))
         self.name.setText(row["name"])
         self.resource.setText(row["resource"])
@@ -612,6 +627,51 @@ class DotDialog(AppDialog):
         self.provider_changed()
         self.show_step(0)
         self.preview()
+        self.show_intro()
+
+    def show_intro(self):
+        """A new Bud is made through the four onboarding screens, not the edit pages."""
+        self.intro_active, self.intro_finished = True, False
+        # Hide the list first: hiding the panel moves focus, and a focused list with no
+        # current row selects its first Bud, which would close this flow.
+        self.programmatic += 1
+        for widget in (self.list, self.setup_panel, self.dots, self.new, self.capacity_note):
+            widget.hide()
+        self.programmatic -= 1
+        self.intro.start()
+        self.intro.primary.setFocus()
+
+    def hide_intro(self):
+        if not self.intro_active:
+            return
+        self.intro_active = False
+        self.intro.hide_flow()
+        self.setup_panel.show()
+        self.new.show()
+
+    def intro_done(self, row):
+        self.intro_finished = True
+        self.accept()
+        from aedrova.desktop import bud_handoff
+
+        bud_handoff.play_handoff(self.window, row, self.owner_first_name())
+
+    def request_failed(self):
+        if self.intro_active:
+            self.intro.request_failed()
+
+    def owner_first_name(self):
+        directory = self.window.account_dialog.snapshot.get("directory", [])
+        name = next(
+            (
+                entry.get("display_name") or ""
+                for entry in directory
+                if entry.get("workspace_id") == self.workspace
+                and str(entry.get("user_id")) == self.user
+            ),
+            "",
+        )
+        return name.split()[0] if name.split() else ""
 
     def preview(self):
         self.character.set_config(
@@ -712,6 +772,9 @@ class DotDialog(AppDialog):
         self.update_controls()
         self.surface.set_active(True)
         self.surface.set_stage(step)
+        if getattr(self, "intro_active", False):
+            self.setup_panel.hide()
+            self.dots.hide()
 
     def update_controls(self):
         if not hasattr(self, "next"):
@@ -754,6 +817,8 @@ class DotDialog(AppDialog):
             and (not capacity or capacity["remaining"] > 0)
         )
         self.save.setEnabled(self.admin() and not busy)
+        if getattr(self, "intro_active", False):
+            self.intro.update_controls()
         if self.editing and 1 <= self.pages.currentIndex() <= 5:
             dirty = self.has_changes() and bool(self.current())
             self.next.setText("Save changes" if dirty else "Done")
@@ -849,7 +914,7 @@ class DotDialog(AppDialog):
             ]
         )
 
-    def save_dot(self, checked=False, *, on_saved=None, next_step=5):
+    def save_dot(self, checked=False, *, on_saved=None, next_step=5, reload=True):
         row = self.current()
         if not self.admin():
             self.status.setText("Only workspace owners or admins can configure Buds.")
@@ -933,6 +998,10 @@ class DotDialog(AppDialog):
         def saved(value):
             bud_saved(self.window, self, was_first=was_first)
             self.selected_id = value["id"]
+            if not reload and on_saved and not self.required:
+                # The caller is closing: hand over the saved Bud now, not after a full reload.
+                on_saved(value)
+                return
             self.after_refresh = next_step
             self.after_save = on_saved
             self.refresh()
@@ -998,7 +1067,8 @@ class DotDialog(AppDialog):
     def done(self, result):
         if self.required and result == self.DialogCode.Accepted:
             row = self.current()
-            if not row or self.has_changes() or self.pages.currentIndex() != 6:
+            finished = self.intro_finished or self.pages.currentIndex() == 6
+            if not row or self.has_changes() or not finished:
                 self.status.setText("Finish configuring your Bud to continue.")
                 return
         if self.embedded_connectors:

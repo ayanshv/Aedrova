@@ -1,0 +1,670 @@
+"""Creating a Bud: meet, pick, connect, name. Four calm screens inside the Bud dialog.
+
+The screens drive the dialog's existing fields and save path, so every rule a Bud
+already follows (names, plan limits, owner and admin access, honest connection state)
+still applies. Only the presentation is new.
+"""
+
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLineEdit,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from aedrova.desktop import motion
+from aedrova.desktop.bud_art import BASE_COLORS, LOOKS
+from aedrova.desktop.bud_connect_row import ConnectRow
+from aedrova.desktop.bud_intro_copy import SPECIALTIES, continue_label, intro_tools
+from aedrova.desktop.bud_oauth import BudOAuth
+from aedrova.desktop.bud_stage import BudStage
+from aedrova.desktop.dialogs import button, label
+
+SCENES = ("meet", "pick", "connect", "name")
+COLUMN = 460
+
+
+def wraps(widget):
+    """A wrapped label that grows to fit its words instead of being clipped."""
+    from PySide6.QtWidgets import QSizePolicy
+
+    widget.setWordWrap(True)
+    widget.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+    return widget
+
+
+SAFE_NOTE = "Buds only see what you connect, and they ask before changing anything."
+NOT_ADMIN = "Only workspace owners or admins can configure Buds."
+TOOLS_LATER = "Tools can be added later from your Bud's settings."
+TOOLS_LOADING = "Loading tools…"
+TOOLS_FAILED = "Tools could not load. You can add them later from your Bud's settings."
+
+
+class Pages(QWidget):
+    """One page shown at a time, sized to that page (a stack sizes to its tallest page)."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.pages, self.index = [], 0
+        self.box = QVBoxLayout(self)
+        self.box.setContentsMargins(0, 0, 0, 0)
+
+    def addWidget(self, page):  # noqa: N802
+        self.pages.append(page)
+        self.box.addWidget(page)
+        page.setVisible(len(self.pages) == 1)
+
+    def setCurrentIndex(self, index):  # noqa: N802
+        self.index = index
+        for position, page in enumerate(self.pages):
+            page.setVisible(position == index)
+
+    def currentIndex(self):  # noqa: N802
+        return self.index
+
+    def count(self):
+        return len(self.pages)
+
+    def widget(self, index):
+        return self.pages[index]
+
+
+class Canvas(QWidget):
+    """Where the words sit. Clicks that land between them reach the Buds painted behind."""
+
+    def __init__(self, intro):
+        super().__init__(intro)
+        self.intro = intro
+        self.setMouseTracking(True)
+
+    def stage_point(self, event):
+        stage = self.intro.stage
+        return QPointF(stage.mapFromGlobal(event.globalPosition().toPoint()))
+
+    def mousePressEvent(self, event):  # noqa: N802
+        stage = self.intro.stage
+        key = stage.bud_at(self.stage_point(event)) if stage.scene == "pick" else None
+        if key:
+            stage.picked.emit(key)
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        stage = self.intro.stage
+        over = stage.scene == "pick" and stage.bud_at(self.stage_point(event)) is not None
+        self.setCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self.intro.sync_stage()
+
+    def moveEvent(self, event):  # noqa: N802
+        super().moveEvent(event)
+        self.intro.sync_stage()
+
+
+class BudIntro(QWidget):
+    completed = Signal(dict)
+
+    def __init__(self, dialog):
+        super().__init__(dialog)
+        self.dialog = dialog
+        self.setObjectName("BudIntro")
+        self.step, self.chosen = -1, "builder"
+        self.rows, self.sessions, self.connected = {}, {}, set()
+        self.connectors = []  # the tools a Bud can connect, from the connector service
+        self.saving = None  # the row waiting for the draft to save
+        self.finishing = False  # "Add" was clicked and the Bud is being added
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        top = QHBoxLayout()
+        top.setContentsMargins(4, 0, 4, 0)
+        self.back = button("Back")
+        self.back.setObjectName("BudBack")
+        self.back.clicked.connect(self.go_back)
+        from aedrova.desktop.zen_onboarding import StepDots
+
+        self.marks = StepDots(4)
+        self.later = button("Finish later")
+        self.later.setObjectName("BudBack")
+        self.later.clicked.connect(dialog.finish_later)
+        top.addWidget(self.back)
+        top.addStretch()
+        top.addWidget(self.marks)
+        top.addStretch()
+        top.addWidget(self.later)
+        root.addLayout(top)
+        # The stage paints behind the whole dialog so the glows can reach its edges.
+        # Its scene is laid out inside the canvas, where the words and buttons sit.
+        self.stage = BudStage(getattr(dialog, "surface", None) or self)
+        self.stage.picked.connect(self.pick)
+        self.stage.relaid.connect(self.place_words)
+        self.stage.hide()
+        self.canvas = Canvas(self)
+        # A short window scrolls the words (and the Buds painted behind them) instead of
+        # cutting off the buttons at the bottom.
+        self.scroller = QScrollArea(self)
+        self.scroller.setObjectName("BudIntroScroll")
+        self.scroller.setWidgetResizable(True)
+        self.scroller.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroller.viewport().setAutoFillBackground(False)
+        self.scroller.setStyleSheet(
+            "QScrollArea#BudIntroScroll, QScrollArea#BudIntroScroll > QWidget > QWidget "
+            "{ background: transparent; }"
+        )
+        self.scroller.setWidget(self.canvas)
+        root.addWidget(self.scroller, 1)
+        body = QVBoxLayout(self.canvas)
+        body.setContentsMargins(0, 0, 0, 12)
+        body.setSpacing(0)
+        self.spacer = QWidget(self.canvas)
+        self.spacer.setFixedHeight(260)
+        body.addWidget(self.spacer)
+        column = QWidget(self.canvas)
+        column.setObjectName("BudIntroColumn")
+        column.setFixedWidth(COLUMN)
+        body.addWidget(column, 0, Qt.AlignmentFlag.AlignHCenter)
+        body.addStretch(1)
+        words = QVBoxLayout(column)
+        words.setContentsMargins(0, 0, 0, 0)
+        # Never shrink the column below what its words need; overlap reads as broken.
+        words.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)
+        words.setSpacing(8)
+        self.heading = label("", "heading")
+        self.heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lede = wraps(label("", "muted", wrap=True))
+        self.lede.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        words.addWidget(self.heading)
+        words.addWidget(self.lede)
+        words.addSpacing(10)
+        self.extras = Pages(column)
+        words.addWidget(self.extras)
+        self.primary = button("Continue", role="primary")
+        self.primary.setObjectName("BudContinue")
+        self.primary.setMinimumHeight(40)
+        self.primary.setDefault(True)
+        self.primary.clicked.connect(self.go_next)
+        words.addSpacing(6)
+        words.addWidget(self.primary)
+        self.skip = button("Skip for now")
+        self.skip.setObjectName("BudBack")
+        self.skip.clicked.connect(self.go_next)
+        words.addWidget(self.skip, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.quiet = wraps(label("", "muted", wrap=True))
+        self.quiet.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # A known width gives the wrapped note its true height, so the layout never squeezes
+        # it up under the button; the extra space keeps it clearly apart from Continue.
+        self.quiet.setFixedWidth(COLUMN)
+        words.addSpacing(12)
+        words.addWidget(self.quiet)
+        self.capacity = label("", "muted")
+        self.capacity.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.capacity.setAccessibleName("Workspace Bud capacity")
+        words.addWidget(self.capacity)
+        self.status = wraps(label("", "muted", wrap=True))
+        self.status.setObjectName("BudSetupStatus")
+        self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        words.addWidget(self.status)
+        self.column = column
+        self.build_extras()
+        self.greeting = QTimer(self)
+        self.greeting.setSingleShot(True)
+        self.greeting.timeout.connect(self.greet)
+        self.hide()
+
+    # ---- pieces -----------------------------------------------------------------------
+
+    def build_extras(self):
+        self.extras.addWidget(QWidget(self.extras))
+        card = QWidget(self.extras)
+        card.setObjectName("BudRoleCard")
+        lines = QVBoxLayout(card)
+        lines.setContentsMargins(16, 14, 16, 14)
+        lines.setSpacing(4)
+        self.card_name = label("")
+        self.card_name.setObjectName("BudConnectName")
+        self.card_what = wraps(label("", "muted", wrap=True))
+        self.card_tools = wraps(label("", "muted", wrap=True))
+        for widget in (self.card_name, self.card_what, self.card_tools):
+            # A known width lets wrapped words report their true height inside the card.
+            widget.setFixedWidth(COLUMN - 32)
+            lines.addWidget(widget)
+        self.extras.addWidget(card)
+        tools = QWidget(self.extras)
+        self.tool_list = QVBoxLayout(tools)
+        self.tool_list.setContentsMargins(0, 0, 0, 0)
+        self.tool_list.setSpacing(4)
+        self.empty_tools = wraps(label(TOOLS_LATER, "muted", wrap=True))
+        self.empty_tools.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tool_list.addWidget(self.empty_tools)
+        self.lock = wraps(label("", "muted", wrap=True))
+        self.lock.setFixedWidth(COLUMN)
+        self.empty_tools.setFixedWidth(COLUMN)
+        self.tool_list.addWidget(self.lock)
+        self.extras.addWidget(tools)
+        naming = QWidget(self.extras)
+        fields = QVBoxLayout(naming)
+        fields.setContentsMargins(0, 0, 0, 0)
+        fields.setSpacing(6)
+        self.name = QLineEdit(naming)
+        self.name.setObjectName("BudIntroName")
+        self.name.setMaxLength(32)
+        self.name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.name.setAccessibleName("Bud name")
+        # Fixed, so the page layout can never squeeze the field and cut off its words.
+        self.name.setFixedHeight(44)
+        self.name.textChanged.connect(self.name_changed)
+        self.name.returnPressed.connect(self.go_next)
+        hint = wraps(
+            label("You can change its look, color and working style later.", "muted", wrap=True)
+        )
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setFixedWidth(COLUMN)
+        fields.addWidget(self.name)
+        fields.addWidget(hint)
+        self.extras.addWidget(naming)
+
+    # ---- flow -------------------------------------------------------------------------
+
+    def start(self):
+        for session in self.sessions.values():
+            session.stop()
+        self.sessions = {}
+        self.clear_rows()
+        self.connected = set()
+        self.finishing = False
+        self.chosen = self.dialog.appearance.currentData()
+        if self.chosen not in LOOKS:
+            self.chosen = "builder"
+        self.name.setText(self.dialog.name.text())
+        self.status.clear()
+        self.step = 0
+        self.show()
+        self.sync_stage()
+        self.stage.show()
+        self.show_screen(0)
+
+    def use_connectors(self, providers):
+        """The tool list arrived, from the dialog's own load or from a request of ours."""
+        if self.connectors:
+            return  # keep the first list: rebuilding the rows would drop a sign-in under way
+        self.connectors = list(providers)
+        if self.step == 1:
+            self.fill_card()
+        elif self.step == 2:
+            self.fill_tools()
+
+    def load_connectors(self):
+        if self.connectors:
+            return
+        if getattr(self.dialog, "connectors", None):
+            self.use_connectors(self.dialog.connectors)
+            return
+        from aedrova.desktop import dots
+
+        # A read, not a change: it must not put the dialog's form into its loading state.
+        # A busy dialog skips it, so try again shortly instead of leaving the list empty.
+        if (
+            self.run(
+                lambda service: dots.client(service).request("/api/buds/connectors")["providers"],
+                self.use_connectors,
+                recovery=True,
+            )
+            is False
+            and self.isVisible()
+        ):
+            QTimer.singleShot(300, self, self.load_connectors)
+
+    def show_screen(self, step):
+        forward = step >= self.step
+        self.step = step
+        self.marks.set_current(step)
+        self.stage.set_scene(SCENES[step], self.chosen)
+        label_text = SPECIALTIES[self.chosen].label
+        self.heading.setText(
+            (
+                "Meet your Buds",
+                "Who should join first?",
+                f"Give {label_text} its tools",
+                "What should we call it?",
+            )[step]
+        )
+        self.lede.setText(
+            (
+                "Buds are teammates that know your tools. Each one has a specialty, "
+                "and they work right inside your conversations.",
+                "Pick a specialty. You can add more Buds later.",
+                "Connect what it should know about. Each one is optional.",
+                "Mention its name with @ in any conversation to bring it in.",
+            )[step]
+        )
+        self.extras.setCurrentIndex(step)
+        self.extras.setVisible(step > 0)
+        self.quiet.setText(SAFE_NOTE if step == 0 else "")
+        self.quiet.setVisible(step == 0)
+        self.stage.say("")
+        if step == 0:
+            self.greeting.start(0 if motion.reduced() else 1150)
+        elif step == 1:
+            self.load_connectors()
+            self.fill_card()
+        elif step == 2:
+            self.fill_tools()
+        elif step == 3:
+            self.stage.say(f"Call me {self.name.text().strip() or '…'}?")
+        self.place_words()
+        if forward and step and not motion.reduced():
+            motion.fade_in(self.column, motion.SLOW)
+        elif step:
+            motion.fade_in(self.column, motion.FAST)
+        self.update_controls()
+
+    def content_top(self):
+        targets = self.stage.targets()
+        bottom = max(
+            (point.y() + size / 2 for point, size, opacity in targets.values() if opacity > 0),
+            default=200,
+        )
+        return int(bottom - self.stage.layout_rect().top() + (40 if self.step == 1 else 28))
+
+    def place_words(self):
+        if self.step >= 0:
+            self.spacer.setFixedHeight(max(0, self.content_top()))
+
+    def sync_stage(self):
+        surface = self.stage.parentWidget()
+        if surface is None or surface is self:
+            self.stage.setGeometry(self.canvas.geometry())
+            self.stage.set_area(QRectF(0, 0, self.canvas.width(), self.canvas.height()))
+            return
+        self.stage.setGeometry(surface.rect())
+        corner = self.canvas.mapTo(surface, QPoint(0, 0))
+        self.stage.set_area(
+            QRectF(corner.x(), corner.y(), self.canvas.width(), self.canvas.height())
+        )
+        self.stage.lower()
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        if self.step >= 0:
+            self.sync_stage()
+            self.stage.show()
+
+    def hideEvent(self, event):  # noqa: N802
+        self.stage.hide()
+        super().hideEvent(event)
+
+    def hide_flow(self):
+        self.hide()
+        self.stage.hide()
+
+    def greet(self):
+        if self.step == 0:
+            first = self.dialog.owner_first_name()
+            self.stage.say(f"Hey {first}!" if first else "Hey there!")
+
+    def pick(self, look):
+        if self.step != 1 or look not in LOOKS:
+            return
+        self.chosen = look
+        from aedrova.desktop.bud_setup import choose_look
+
+        choose_look(self.dialog, look)
+        color = BASE_COLORS[LOOKS.index(look)]
+        if self.dialog.color.findData(color) < 0:
+            self.dialog.color.addItem(SPECIALTIES[look].label, color)
+        self.dialog.color.setCurrentIndex(self.dialog.color.findData(color))
+        self.stage.set_scene("pick", look)
+        self.fill_card()
+        self.update_controls()
+
+    def fill_card(self):
+        specialty = SPECIALTIES[self.chosen]
+        from aedrova.dots.roles import NAMES
+
+        self.card_name.setText(specialty.label)
+        self.card_what.setText(specialty.sentence)
+        tools = intro_tools(self.chosen, self.connectors)
+        self.card_tools.setText(" · ".join(NAMES.get(key, key) for key in tools))
+        self.card_tools.setVisible(bool(tools))
+        for widget in (self.card_what, self.card_tools):
+            widget.setFixedHeight(widget.heightForWidth(COLUMN - 32))
+
+    def clear_rows(self):
+        for row in self.rows.values():
+            row.release()
+            self.tool_list.removeWidget(row)
+            row.deleteLater()
+        self.rows = {}
+
+    def fill_tools(self):
+        self.clear_rows()
+        current = self.dialog.current() or {}
+        already = {
+            c["provider"] for c in current.get("connections", []) if c.get("status") == "Connected"
+        } | self.connected
+        providers = {p["id"]: p for p in self.connectors}
+        specialty = SPECIALTIES[self.chosen]
+        workspace = getattr(self.dialog.window, "workspace_name", lambda: "")
+        topic = (workspace() if callable(workspace) else str(workspace or "")).strip()
+        keys = intro_tools(self.chosen, self.connectors)
+        for index, key in enumerate(keys):
+            row = ConnectRow(
+                providers[key],
+                specialty.label,
+                self.start_row,
+                self,
+                connected=key in already,
+                topic_hint=(topic + " research").strip() if topic else "Team research",
+            )
+            row.state_changed.connect(self.row_changed)
+            self.tool_list.insertWidget(index, row)
+            self.rows[key] = row
+        self.empty_tools.setText(TOOLS_LATER if self.connectors else TOOLS_LOADING)
+        self.empty_tools.setVisible(not keys)
+        self.lock.setText(
+            f"{specialty.label} sees only what you connect. It asks before it changes "
+            "anything, and you can disconnect anytime in Settings."
+        )
+        self.lock.setVisible(bool(keys))
+        self.stage.set_tools(keys)
+        for key in keys:
+            if key in already:
+                self.stage.set_tool_state(key, "connected", animate=False)
+            elif self.rows[key].state == "unavailable":
+                self.stage.set_tool_state(key, "unavailable", animate=False)
+
+    def start_row(self, row):
+        """A person chose to connect a tool. Save the draft first if it is new or changed."""
+        dialog = self.dialog
+        if not dialog.admin():
+            row.cancel(NOT_ADMIN)
+            return
+        if dialog.job or dialog.pending:
+            # The dialog drops requests while one is running; say so instead of waiting.
+            row.cancel("Still loading. Try again.")
+            return
+        session = self.sessions.get(row.provider["id"])
+        if session is None:
+            session = BudOAuth(self, self.run, dialog.workspace)
+            self.sessions[row.provider["id"]] = session
+        current = dialog.current()
+        if current and not dialog.has_changes():
+            row.begin(session, current["id"])
+            return
+        self.saving = row
+
+        def saved(value):
+            self.saving = None
+            if value:
+                row.begin(session, value["id"])
+            else:
+                row.cancel(dialog.status.text())
+
+        dialog.save_dot(on_saved=saved, next_step=None)
+        if self.saving is row and not dialog.pending and not dialog.job:
+            self.saving = None
+            row.cancel(dialog.status.text() or "Your Bud could not be saved. Try again.")
+
+    def run(self, operation, completed, **options):
+        dialog = self.dialog
+        if dialog.job or dialog.pending:
+            return False
+        dialog.run(operation, completed, **options)
+        return True
+
+    def request_failed(self):
+        self.finishing = False
+        # The dialog's own status line is hidden behind these screens; say it here instead.
+        self.status.setText(self.dialog.status.text())
+        if not self.connectors and self.step == 2:
+            self.empty_tools.setText(TOOLS_FAILED)
+        if self.saving is not None:
+            row, self.saving = self.saving, None
+            row.cancel(self.dialog.status.text() or "Your Bud could not be saved. Try again.")
+        for session in self.sessions.values():
+            if session.active:
+                session.request_failed()
+        self.update_controls()
+
+    def row_changed(self, key, state):
+        if state == "connected":
+            self.connected.add(key)
+        self.stage.set_tool_state(key, state)
+        self.update_controls()
+
+    def pending(self):
+        return self.saving is not None or any(
+            row.state in ("busy", "choose") for row in self.rows.values()
+        )
+
+    def name_changed(self, text):
+        if self.step == 3:
+            self.stage.say(f"Call me {text.strip() or '…'}?")
+        self.update_controls()
+
+    def go_back(self):
+        if self.step > 0 and not self.pending():
+            self.show_screen(self.step - 1)
+
+    def go_next(self):
+        if self.pending():
+            return
+        dialog = self.dialog
+        self.status.clear()
+        if self.step == 0:
+            self.show_screen(1)
+        elif self.step == 1:
+            if not dialog.admin():
+                self.status.setText(NOT_ADMIN)
+                return
+            if dialog.current() and dialog.has_changes():
+                self.save_then(lambda _row: self.show_screen(2))
+            else:
+                self.show_screen(2)
+        elif self.step == 2:
+            self.show_screen(3)
+        elif self.step == 3:
+            name = " ".join(self.name.text().split())
+            if not name:
+                return
+            if dialog.job or dialog.pending:
+                # Still loading: show the add is under way and run it the moment it is free.
+                self.finishing = True
+                self.update_controls()
+                QTimer.singleShot(150, self, self.finish_when_free)
+                return
+            self.finishing = True
+            self.update_controls()
+            dialog.name.setText(name)
+            current = dialog.current()
+            if current and not dialog.has_changes():
+                # Nothing to save. Sign-ins finished here are already known, so close now.
+                self.completed.emit(self.finished_row(current, current))
+                return
+            self.save_then(
+                lambda row: row and self.completed.emit(self.finished_row(current, row)),
+                reload=False,
+            )
+
+    def finish_when_free(self):
+        if not self.finishing or self.step != 3 or not self.isVisible():
+            return
+        self.finishing = False
+        self.go_next()
+
+    def finished_row(self, current, saved):
+        """The saved Bud with every tool known to be connected, without reading all Buds again."""
+        row = {**(current or {}), **saved}
+        connections = [
+            c for c in (current or {}).get("connections", []) if c.get("status") == "Connected"
+        ]
+        known = {c.get("provider") for c in connections}
+        connections += [
+            {"provider": key, "status": "Connected"}
+            for key in self.rows
+            if key in self.connected and key not in known
+        ]
+        row["connections"] = connections
+        return row
+
+    def save_then(self, after, *, reload=True):
+        dialog = self.dialog
+        done = []
+
+        def saved(row):
+            done.append(True)
+            after(row)
+
+        dialog.save_dot(on_saved=saved, next_step=None, reload=reload)
+        if not done and not dialog.pending and not dialog.job:
+            # Nothing was sent (the name or another check failed): let them fix it and retry.
+            self.finishing = False
+            self.status.setText(dialog.status.text())
+            self.update_controls()
+
+    def update_controls(self):
+        waiting = self.pending()
+        self.back.setVisible(self.step > 0)
+        self.back.setEnabled(not waiting)
+        self.later.setEnabled(not waiting)
+        names = [row.provider["name"] for key, row in self.rows.items() if row.state == "connected"]
+        if self.step == 0:
+            text = "Continue"
+        elif self.step == 1:
+            text = "Continue with " + SPECIALTIES[self.chosen].label
+        elif self.step == 2:
+            text = continue_label(names, len(self.rows))
+        else:
+            name = " ".join(self.name.text().split())
+            if self.finishing:
+                text = f"Adding {name}…"
+            else:
+                text = f"Add {name or 'your Bud'} to the workspace"
+        self.primary.setText(text)
+        self.primary.setAccessibleName(text)
+        self.primary.setEnabled(
+            not waiting
+            and not (self.step == 3 and self.finishing)
+            and (self.step != 3 or bool(self.name.text().strip()))
+        )
+        self.skip.setVisible(self.step == 2 and bool(self.rows) and not names)
+        capacity = self.dialog.capacity
+        self.capacity.setText(self.dialog.capacity_note.text() if capacity else "")
+        self.capacity.setVisible(self.step == 0 and bool(capacity))
+        self.skip.setEnabled(not waiting)
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if self.step == 1 and event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            self.stage.keyPressEvent(event)
+            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.primary.isEnabled():
+            self.go_next()
+            return
+        super().keyPressEvent(event)

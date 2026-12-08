@@ -79,33 +79,36 @@ def project_evidence(folder, question, cancelled=lambda: False):
     root = Path(folder).expanduser().resolve(strict=True)
     if not root.is_dir() or root in {Path.home().resolve(), Path(root.anchor)}:
         raise ValueError("Reconnect a specific project folder in Project settings.")
-    candidates, seen = [], 0
-    permitted = None
+
+    def folder_paths():
+        for directory, dirs, files in os.walk(root, followlinks=False):
+            dirs[:] = sorted(
+                d
+                for d in dirs
+                if not excluded(Path(d))
+                and d not in OMIT
+                and not (Path(directory) / d).is_symlink()
+            )
+            for name in sorted(files):
+                yield (Path(directory) / name).relative_to(root)
+
     if (root / ".git").exists():
-        permitted = set(
-            git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
-        )
-    for directory, dirs, files in os.walk(root, followlinks=False):
+        inventory = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+        paths = (Path(name) for name in inventory.split("\0") if name)
+    else:
+        paths = folder_paths()
+    candidates = []
+    for seen, relative in enumerate(paths):
         if cancelled():
             raise InterruptedError("Reply stopped.")
-        dirs[:] = sorted(
-            d
-            for d in dirs
-            if not excluded(Path(d)) and d not in OMIT and not (Path(directory) / d).is_symlink()
-        )
-        for name in sorted(files):
-            seen += 1
-            if seen > 10000:
-                break
-            relative = (Path(directory) / name).relative_to(root)
-            if permitted is not None and relative.as_posix() not in permitted:
-                continue
-            if excluded(relative) or ".private." in name or any(p in OMIT for p in relative.parts):
-                continue
-            if relative.suffix.lower() in TEXT_TYPES and not (root / relative).is_symlink():
-                candidates.append(relative)
-        if seen > 10000:
+        if seen >= 10000:
             break
+        if relative.is_absolute() or ".." in relative.parts or excluded(relative):
+            continue
+        if ".private." in relative.name or OMIT.intersection(relative.parts):
+            continue
+        if relative.suffix.lower() in TEXT_TYPES and not (root / relative).is_symlink():
+            candidates.append(relative)
     terms = set(re.findall(r"[a-zA-Z0-9_]{3,}", question.casefold()))
 
     def rank(path):

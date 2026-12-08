@@ -160,3 +160,19 @@ def test_retry_receipt_keeps_restored_text_if_user_edits_it(qtbot, tmp_path):
     qtbot.waitUntil(lambda: len(calls) == 2 and not window.account_dialog.busy)
     assert calls[0] == calls[1]
     assert window.composer.editor.toPlainText() == "My next thought"
+
+
+def test_picker_shows_the_current_specialty_name_not_the_saved_key(qtbot):
+    bud = {**dot("Orbit"), "role": "Builder · Ships the app"}
+    picker = ConversationPicker(None, [], [bud])
+    qtbot.addWidget(picker)
+    assert [entry[4] for entry in picker.entries if entry[2] == "bud"] == [
+        "Navigator · Ships the app"
+    ]
+
+
+def test_mentions_show_the_current_specialty_name(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    window.composer.dots = [{**dot("Orbit"), "role": "Builder"}]
+    details = [e[3] for e in window.composer.mention_entries() if e[0] == "Buds"]
+    assert details == ["Navigator"]

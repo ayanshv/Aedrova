@@ -428,6 +428,12 @@ def build_setup(d, window):
     for control in (d.color, d.shape, d.appearance):
         control.currentIndexChanged.connect(d.preview)
 
+    from aedrova.desktop.bud_intro import BudIntro
+
+    d.intro_active, d.intro_finished = False, False
+    d.intro = BudIntro(d)
+    d.intro.completed.connect(d.intro_done)
+    outer.addWidget(d.intro, 1)
     d.after_refresh = None
     d.show_step(0)
 

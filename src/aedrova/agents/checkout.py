@@ -129,14 +129,10 @@ def prepare(repository, builds):
     root = Path(repository).expanduser().resolve(strict=True)
     if not root.is_dir() or root in {Path.home().resolve(), Path(root.anchor)}:
         raise ValueError("Choose a specific project folder, not your home or disk root.")
-    try:
-        if not (root / ".git").exists():
-            raise ValueError(
-                "Selected folder is an independent project, not its parent repository."
-            )
+    if (root / ".git").exists():
         tracked = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
         candidates = [Path(name) for name in tracked.split("\0") if name]
-    except ValueError:
+    else:
         candidates = []
         for directory, dirs, files in os.walk(root, followlinks=False):
             dirs[:] = [name for name in dirs if name not in EXCLUDED_DIRS]
