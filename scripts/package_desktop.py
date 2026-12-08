@@ -190,6 +190,8 @@ subprocess.run(
         "livekit.rtc",
         "--collect-all",
         "livekit.protocol",
+        "--collect-all",
+        "pygments",
         "--name",
         "Aedrova",
         "--icon",
