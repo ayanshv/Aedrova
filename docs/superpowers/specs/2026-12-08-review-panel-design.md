@@ -1,6 +1,6 @@
 # Build review panel — design
 
-Status: draft for owner approval (Dec 8, 2026).
+Status: approved by the owner (Dec 8, 2026).
 
 ## Intent
 
@@ -69,6 +69,10 @@ seven buttons. The owner wants it to feel like Notion: minimal, docked, obvious.
   left, **Approve** (primary) on the right. While copying: "Approving…", disabled. After
   success: "Approved", disabled, and a muted line "Copied into <folder name>". On a conflict or
   error: the existing message, in the footer, Approve stays available.
+- **Edge shadow (owner):** a soft shadow falls from the panel's left edge onto the chat, so the
+  panel reads as sitting above the workspace. About 16 px wide, fading to nothing; roughly 8%
+  black in light theme and 30% in dark. Painted as a gradient strip (crisp, cheap), not a
+  blur effect on the whole panel.
 - **Width:** about 55% of the chat page, minimum 520 px. Below 940 px the panel takes the full
   width and the chat hides, exactly like threads today.
 
