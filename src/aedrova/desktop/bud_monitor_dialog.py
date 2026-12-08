@@ -9,31 +9,27 @@ in-between times such as 9:03 on the way to 9:30.
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QDate, QLocale, QRectF, QSize, Qt, QThreadPool, QTime, QTimer
+from PySide6.QtCore import QDate, QLocale, QRectF, QSize, Qt, QThreadPool, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (
-    QAbstractButton,
-    QCheckBox,
-    QHBoxLayout,
-    QPlainTextEdit,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QVBoxLayout, QWidget
 
 from aedrova.desktop import clock_picker
 from aedrova.desktop.bud_task_view import POLL_INTERVAL, Call, retry_delay
-from aedrova.desktop.clock_picker import ClockPicker, theme_of
+from aedrova.desktop.clock_picker import theme_of
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.dialogs import button, label
-from aedrova.dots.monitors import clock
+from aedrova.desktop.monitor_form import (  # noqa: F401 - shared names others import from here
+    COUNT_FROM,
+    LIMIT,
+    NAME_LIMIT,
+    RECONNECT,
+    MonitorForm,
+    source_name,
+)
 from aedrova.dots.tasks import TERMINAL, task_gone
 
-LIMIT = 500  # characters the service takes for the goals
-COUNT_FROM = 400  # the counter shows from here
-NAME_LIMIT = 48
 POSTED = "Posted in #general"
 GONE = "This daily update no longer exists."
-RECONNECT = "Reconnect to include it"
 FALLBACK = {
     "load": "Couldn’t load the daily update. Try again.",
     "save": "Couldn’t save the daily update. Try again.",
@@ -135,13 +131,6 @@ def plain(error):
     return text or None
 
 
-def source_name(provider, resource):
-    from aedrova.dots.roles import NAMES
-
-    name = NAMES.get(provider, str(provider).replace("_", " ").title())
-    return name + " · " + resource if resource else name
-
-
 class Switch(QAbstractButton):
     """An on/off row: the words on the left, the switch on the right. It changes instantly."""
 
@@ -232,7 +221,6 @@ class BudMonitorDialog(AppDialog):
         self.loaded = self.busy = self.closed = self.running = False
         self.jobs = []
         self.run_task, self.failures = None, 0
-        self.sources, self.reasons, self.blocked = {}, {}, set()
         self.teammate_blocks, self.teammate_target = [], None
         self.setWindowTitle("Aedrova · Daily update")
         self.setMinimumSize(600, 560)
@@ -283,44 +271,11 @@ class BudMonitorDialog(AppDialog):
         status.addWidget(self.last_line)
         layout.addWidget(self.status_block)
 
-        self.details = QWidget()
-        columns = QHBoxLayout(self.details)
-        columns.setContentsMargins(0, 0, 0, 0)
-        columns.setSpacing(32)
-        left = QVBoxLayout()
-        left.setSpacing(8)
-        left.addWidget(label("What should " + self.name + " watch?", "section"))
-        self.goals = QPlainTextEdit()
-        self.goals.setAccessibleName("What " + self.name + " should watch")
-        self.goals.setPlaceholderText("For example: open pull requests and failed deploys")
-        self.goals.setTabChangesFocus(True)
-        self.goals.setFixedHeight(96)
-        self.goals.textChanged.connect(self.counted)
-        left.addWidget(self.goals)
-        self.counter = label("", "muted")
-        self.counter.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.counter.hide()
-        left.addWidget(self.counter)
-        left.addSpacing(8)
-        left.addWidget(label("Apps to include", "section"))
-        self.apps = QVBoxLayout()
-        self.apps.setSpacing(6)
-        left.addLayout(self.apps)
-        self.no_apps = label("Connect an app in Configure to include it.", "muted", wrap=True)
-        left.addWidget(self.no_apps)
-        left.addStretch()
-        columns.addLayout(left, 1)
-        right = QVBoxLayout()
-        right.setSpacing(8)
-        right.addWidget(label("Time", "section"))
-        self.clock = ClockPicker()
-        self.clock.setFixedWidth(248)
-        right.addWidget(self.clock)
-        self.weekdays = QCheckBox("Weekdays only")
-        self.weekdays.setAccessibleName("Post on weekdays only")
-        right.addWidget(self.weekdays)
-        right.addStretch()
-        columns.addLayout(right)
+        self.details = self.form = MonitorForm(self.name)
+        self.form.edited.connect(self.refresh)
+        # The form's fields, by the names the rest of the dialog uses.
+        self.goals, self.counter, self.clock = self.form.goals, self.form.counter, self.form.clock
+        self.weekdays, self.no_apps = self.form.weekdays, self.form.no_apps
         layout.addWidget(self.details, 1)
         # An admin also sees teammates' daily updates for this Bud, read only.
         self.teammates = QWidget()
@@ -466,12 +421,7 @@ class BudMonitorDialog(AppDialog):
         # A paused daily update looks off until it is turned back on.
         self.switch.setChecked(self.running_state())
         if fields:
-            self.goals.setPlainText(str(m.get("goals") or ""))
-            when = QTime.fromString(str(m.get("local_time") or ""), "HH:mm")
-            self.clock.setTime(when if when.isValid() else QTime(9, 0))
-            self.clock.setTimezone(str(m.get("tz") or system_timezone()))
-            self.weekdays.setChecked(m.get("days") == "weekdays")
-            self.build_sources(m.get("sources") or [])
+            self.form.fill(m, self.bud.get("connections"), system_timezone())
         paused = " ".join(str(m.get("paused_reason") or "").split())
         self.paused_line.setText("Paused: " + paused if paused else "")
         self.next_line.setText(next_text(m, local_now(), system_timezone()) if m else "")
@@ -509,59 +459,17 @@ class BudMonitorDialog(AppDialog):
 
         self.request("teammate", lambda: monitors.update(monitor_id, enabled=False), stopped)
 
-    def build_sources(self, saved):
-        """The Bud's apps, plus any app already in the daily update, as checkable rows."""
-        while self.apps.count():
-            item = self.apps.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-        self.sources, self.reasons, self.blocked = {}, {}, set()
-        rows = {}
-        for connection in self.bud.get("connections") or []:
-            if not isinstance(connection, dict) or not connection.get("provider"):
-                continue
-            key = (str(connection["provider"]), str(connection.get("resource") or ""))
-            ready = connection.get("status") == "Connected" and connection.get("actions") != (
-                "reconnect"
-            )
-            if connection.get("status") in ("Connected", "Error"):
-                rows[key] = {"checked": False, "reason": None if ready else RECONNECT}
-        for source in saved:
-            if not isinstance(source, dict) or not source.get("provider"):
-                continue
-            key = (str(source["provider"]), str(source.get("resource") or ""))
-            reason = None
-            if source.get("available") is False:
-                reason = " ".join(str(source.get("fix") or RECONNECT).split())
-            rows[key] = {"checked": True, "reason": reason}
-        previous = self.goals
-        for key, row in rows.items():
-            holder = QWidget()
-            column = QVBoxLayout(holder)
-            column.setContentsMargins(0, 0, 0, 0)
-            column.setSpacing(0)
-            full = source_name(*key)
-            shown = full if len(full) <= NAME_LIMIT else full[: NAME_LIMIT - 1] + "…"
-            box = QCheckBox(shown.replace("&", "&&"))
-            box.setAccessibleName(full)
-            box.setToolTip(full)
-            box.setChecked(row["checked"])
-            column.addWidget(box)
-            if row["reason"]:
-                self.blocked.add(key)
-                box.setEnabled(row["checked"])
-                box.toggled.connect(lambda on, b=box: on or b.setEnabled(False))
-                reason = label(row["reason"], "muted", wrap=True)
-                reason.setContentsMargins(27, 0, 0, 0)
-                box.setAccessibleDescription(row["reason"])
-                self.reasons[key] = reason
-                column.addWidget(reason)
-            self.sources[key] = box
-            self.apps.addWidget(holder)
-            QWidget.setTabOrder(previous, box)
-            previous = box
-        QWidget.setTabOrder(previous, self.clock.hour_field)
-        self.no_apps.setVisible(not rows)
+    @property
+    def sources(self):
+        return self.form.sources
+
+    @property
+    def reasons(self):
+        return self.form.reasons
+
+    @property
+    def blocked(self):
+        return self.form.blocked
 
     def refresh(self):
         """Which parts show, from the server's state and the switch. Changes are instant."""
@@ -592,17 +500,6 @@ class BudMonitorDialog(AppDialog):
             self.status.style().unpolish(self.status)
             self.status.style().polish(self.status)
 
-    def counted(self):
-        count = len(self.goals.toPlainText())
-        self.counter.setVisible(count >= COUNT_FROM)
-        self.counter.setText(f"{count} / {LIMIT}")
-        role = "error" if count > LIMIT else "muted"
-        if self.counter.property("role") != role:
-            self.counter.setProperty("role", role)
-            self.counter.style().unpolish(self.counter)
-            self.counter.style().polish(self.counter)
-        self.refresh()
-
     def focus_first(self):
         # The goals, not the clock: focusing the hour field would light the hour hand.
         target = self.switch if self.details.isHidden() else self.goals
@@ -620,28 +517,15 @@ class BudMonitorDialog(AppDialog):
         if not self.time_finished():
             self.set_status("Finish the time first.", error=True)
             return
-        # Show exactly the time that is sent, even when a field is still being typed in.
-        self.clock.refresh()
-        goals = self.goals.toPlainText().strip()
+        # The time is read once, here, never on each change of the clock.
+        fields = self.form.fields()
+        goals = fields["goals"]
         if not goals:
             self.set_status("Tell " + self.name + " what to watch.", error=True)
             self.goals.setFocus()
             return
         if len(goals) > LIMIT:
             return
-        sources = [
-            {"provider": provider, "resource": resource}
-            for (provider, resource), box in self.sources.items()
-            if box.isChecked()
-        ]
-        # The time is read once, here, never on each change of the clock.
-        fields = {
-            "goals": goals,
-            "sources": sources,
-            "local_time": clock(self.clock.time()),
-            "tz": self.clock.timezone(),
-            "days": "weekdays" if self.weekdays.isChecked() else "daily",
-        }
         monitors = self.monitors
         if self.monitor is None:
             if not self.switch.isChecked():
@@ -670,8 +554,7 @@ class BudMonitorDialog(AppDialog):
         self.request("save", operation, saved)
 
     def time_finished(self):
-        hour, minute = self.clock.hour_field.text(), self.clock.minute_field.text()
-        return hour.isdigit() and 1 <= int(hour) <= 12 and minute.isdigit() and int(minute) <= 59
+        return self.form.time_finished()
 
     def stop(self):
         self.change_enabled(

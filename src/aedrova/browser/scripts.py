@@ -76,3 +76,42 @@ TYPE = r"""
 SCROLL = (
     "window.scrollBy(0, %d); ({y: Math.round(window.scrollY), max: document.body.scrollHeight})"
 )
+
+# The isolated application world holds the exact node and its metadata, never field values.
+# A replacement with the same attributes must not inherit an earlier confirmation.
+FOCUS = r"""
+(() => {
+  const e = document.activeElement;
+  if (!e || !e.isConnected) return {error: true};
+  const describe = (el) => ({
+    type: el.type || "", name: el.name || "", id: el.id || "",
+    autocomplete: el.getAttribute("autocomplete") || "",
+    aria: el.getAttribute("aria-label") || "", placeholder: el.getAttribute("placeholder") || "",
+    label: el.labels && el.labels[0] ? el.labels[0].innerText : ""
+  });
+  const snapshot = () => Object.assign(describe(e), {
+    fields: e.form ? Array.from(e.form.elements, describe) : [],
+    target: e.form ? e.form.action : ""
+  });
+  const info = snapshot();
+  const before = JSON.stringify(info);
+  window.__aedrovaFocused = () => document.activeElement === e && e.isConnected
+      && JSON.stringify(snapshot()) === before ? e : null;
+  return info;
+})()
+"""
+
+# No system shortcuts or native key injection. Enter can submit only after confirmation.
+PRESS = r"""
+((key) => {
+  const checked = window.__aedrovaFocused;
+  delete window.__aedrovaFocused;
+  const e = checked && checked();
+  if (!e) return {error: true};
+  const allowed = e.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+  if (!checked()) return {error: true};
+  if (allowed && key === "Enter" && e.form && e.form.requestSubmit) e.form.requestSubmit();
+  if (checked()) e.dispatchEvent(new KeyboardEvent('keyup', {key, bubbles: true}));
+  return {};
+})(%s)
+"""
