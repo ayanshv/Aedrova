@@ -6,22 +6,22 @@ The panel only shows and asks. Loading and applying stay with the guarded review
 
 from html import escape
 
-from PySide6.QtCore import QEvent, QRect, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
     QFontDatabase,
     QLinearGradient,
     QPainter,
+    QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
-    QTextFormat,
+    QTextLayout,
 )
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPlainTextEdit,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -35,7 +35,9 @@ from aedrova.desktop.theme import LIGHT, diff_tints, syntax_colors
 
 NO_CHANGES = "This build made no changes to your project."
 SHADOW_WIDTH = 16
-GUTTER = 9  # "  12  +  " before each line of code
+GUTTER = 11  # "  12   +   " before each line of code
+SIGN = 7  # the column of the + or − sign
+ROW_GAP = 10  # between lines of code (Qt collapses the margins of neighbouring rows)
 
 
 def _gutter(row):
@@ -43,7 +45,47 @@ def _gutter(row):
         return " " * GUTTER
     number = row.old if row.kind == "remove" else row.new
     sign = {"add": "+", "remove": "−"}.get(row.kind, " ")
-    return f"{number or '':>4}  {sign}  "[:GUTTER].ljust(GUTTER)
+    return f"{number or '':>4}   {sign}   "[:GUTTER].ljust(GUTTER)
+
+
+def _ranges(row, text_length, formats):
+    """The coloured stretches of one row: line number, sign and syntax."""
+    if row.kind == "fold":
+        return [(0, text_length, formats["fold"])]
+    ranges = [(0, 4, formats["number"])]
+    if row.kind in ("add", "remove"):
+        ranges.append((SIGN, 1, formats[row.kind]))
+    ranges.extend((GUTTER + s.start, s.length, formats[s.kind]) for s in row.spans)
+    return ranges
+
+
+class CodeView(QTextEdit):
+    """Read-only code whose changed rows are tinted edge to edge, padding included."""
+
+    def __init__(self):
+        super().__init__()
+        self.tints = []  # one QColor or None per row
+
+    def paintEvent(self, event):  # noqa: N802
+        if self.tints:
+            viewport = self.viewport()
+            layout = self.document().documentLayout()
+            offset = -self.verticalScrollBar().value()
+            painter = QPainter(viewport)
+            block = self.cursorForPosition(QPoint(0, 0)).block()
+            while block.isValid():
+                rect = layout.blockBoundingRect(block).translated(0, offset)
+                if rect.top() > viewport.height():
+                    break
+                number = block.blockNumber()
+                colour = self.tints[number] if number < len(self.tints) else None
+                if colour is not None:
+                    # Half the gap above and below, so neighbouring tints meet.
+                    top, height = rect.top() - ROW_GAP / 2, rect.height() + ROW_GAP
+                    painter.fillRect(QRectF(0, top, viewport.width(), height), colour)
+                block = block.next()
+            painter.end()
+        super().paintEvent(event)
 
 
 class EdgeShadow(QWidget):
@@ -78,12 +120,13 @@ class ReviewPanel(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Review changes")
         self.theme, self.review, self.index = LIGHT, None, 0
+        self.cached, self.approved = {}, False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
         header = QHBoxLayout()
-        header.setContentsMargins(20, 14, 12, 14)
+        header.setContentsMargins(24, 16, 14, 16)
         header.setSpacing(10)
         self.path_label = QLabel()
         self.path_label.setTextFormat(Qt.TextFormat.RichText)
@@ -112,10 +155,11 @@ class ReviewPanel(QFrame):
         self.top_rule.setFixedHeight(1)
         layout.addWidget(self.top_rule)
 
-        self.code = QPlainTextEdit()
+        self.code = CodeView()
         self.code.setReadOnly(True)
         self.code.setFrameShape(QFrame.Shape.NoFrame)
-        self.code.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.code.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
+        self.code.setAcceptRichText(False)
         self.code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.code.setAccessibleName("Changed code")
         font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
@@ -124,10 +168,10 @@ class ReviewPanel(QFrame):
         font.setFixedPitch(True)
         font.setPointSizeF(12)
         self.code.setFont(font)
-        self.code.document().setDocumentMargin(14)
+        self.code.document().setDocumentMargin(22)
         self.code.installEventFilter(self)
         self.note = label("", "muted", wrap=True)
-        self.note.setContentsMargins(20, 18, 20, 18)
+        self.note.setContentsMargins(24, 22, 24, 22)
         self.note.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.code, 1)
         layout.addWidget(self.note, 1)
@@ -136,7 +180,7 @@ class ReviewPanel(QFrame):
         self.bottom_rule.setFixedHeight(1)
         layout.addWidget(self.bottom_rule)
         footer = QHBoxLayout()
-        footer.setContentsMargins(20, 12, 16, 14)
+        footer.setContentsMargins(24, 14, 20, 16)
         footer.setSpacing(12)
         footer_text = QVBoxLayout()
         footer_text.setSpacing(2)
@@ -160,7 +204,7 @@ class ReviewPanel(QFrame):
     # Content
 
     def show_review(self, review):
-        self.review, self.index = review, 0
+        self.review, self.index, self.cached, self.approved = review, 0, {}, False
         self.summary.setText(summary_line(review.changes))
         self.status.setText("")
         self.approve_button.setText("Approve")
@@ -204,7 +248,9 @@ class ReviewPanel(QFrame):
             f'<span style="color:{tints["add_bar"]}">+{added}</span>&nbsp;&nbsp;'
             f'<span style="color:{tints["remove_bar"]}">−{removed}</span>'
         )
-        result = rows(change)
+        if self.index not in self.cached:
+            self.cached[self.index] = rows(change)
+        result = self.cached[self.index]
         if isinstance(result, str):
             self.show_note(result)
             return
@@ -214,53 +260,69 @@ class ReviewPanel(QFrame):
 
     def show_note(self, text):
         self.code.hide()
+        self.code.tints = []
         self.code.setPlainText("")
         self.note.setText(text)
         self.note.show()
 
     def paint_rows(self, result):
         t, tints, colours = self.theme, diff_tints(self.theme), syntax_colors(self.theme)
-        self.code.setPlainText("\n".join(_gutter(r) + r.text for r in result))
-        document, selections = self.code.document(), []
 
-        def select(block, start, length, fmt):
-            cursor = QTextCursor(block)
-            cursor.setPosition(block.position() + start)
-            cursor.setPosition(block.position() + start + length, QTextCursor.MoveMode.KeepAnchor)
-            selection = QTextEdit.ExtraSelection()
-            selection.cursor, selection.format = cursor, fmt
-            selections.append(selection)
-
-        def coloured(colour):
+        def coloured(colour, weight=None):
             fmt = QTextCharFormat()
             fmt.setForeground(QColor(colour))
+            if weight is not None:
+                fmt.setFontWeight(weight)
             return fmt
 
-        for number, row in enumerate(result):
-            block = document.findBlockByNumber(number)
-            if row.kind in ("add", "remove"):
-                tint = QTextCharFormat()
-                tint.setBackground(QColor(tints[f"{row.kind}_bg"]))
-                tint.setProperty(QTextFormat.Property.FullWidthSelection, True)
-                cursor = QTextCursor(block)
-                selection = QTextEdit.ExtraSelection()
-                selection.cursor, selection.format = cursor, tint
-                selections.append(selection)
-            if row.kind == "fold":
-                select(block, 0, block.length() - 1, coloured(tints["fold_text"]))
-                continue
-            select(block, 0, 4, coloured(t.muted))
-            if row.kind in ("add", "remove"):
-                sign = coloured(tints[f"{row.kind}_bar"])
-                sign.setFontWeight(QFont.Weight.DemiBold)
-                select(block, 6, 1, sign)
-            for span in row.spans:
-                select(block, GUTTER + span.start, span.length, coloured(colours[span.kind]))
-        self.code.setExtraSelections(selections)
+        formats = {kind: coloured(colour) for kind, colour in colours.items()}
+        formats["fold"] = coloured(tints["fold_text"])
+        formats["number"] = coloured(t.muted)
+        for kind in ("add", "remove"):
+            formats[kind] = coloured(tints[f"{kind}_bar"], QFont.Weight.DemiBold)
+        spacing = QTextBlockFormat()
+        spacing.setTopMargin(ROW_GAP)
+        spacing.setBottomMargin(ROW_GAP)
+        backgrounds = {kind: QColor(tints[f"{kind}_bg"]) for kind in ("add", "remove")}
+
+        # Text, spacing and row tints in one edit; colours go straight onto each line's
+        # layout, so even a long file is coloured without re-laying the document out.
+        document = self.code.document()
+        self.code.setPlainText("\n".join(_gutter(r) + r.text for r in result))
+        cursor = QTextCursor(document)
+        cursor.beginEditBlock()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.mergeBlockFormat(spacing)
+        cursor.endEditBlock()
+        self.code.tints = [backgrounds.get(row.kind) for row in result]
+        block = document.firstBlock()
+        for row in result:
+            ranges = []
+            for start, length, fmt in _ranges(row, block.length() - 1, formats):
+                piece = QTextLayout.FormatRange()
+                piece.start, piece.length, piece.format = start, length, fmt
+                ranges.append(piece)
+            block.layout().setFormats(ranges)
+            block = block.next()
+        document.markContentsDirty(0, document.characterCount())  # lay out once, coloured
         self.code.verticalScrollBar().setValue(0)
         self.code.horizontalScrollBar().setValue(0)
 
     # States
+
+    def clear(self):
+        self.review, self.index, self.cached, self.approved = None, 0, {}, False
+        self.code.tints = []
+        self.code.setPlainText("")
+
+    def set_busy(self):
+        """Another action of the shared review flow is running; Approve waits for it."""
+        self.approve_button.setEnabled(False)
+
+    def set_idle(self):
+        if self.review is not None and not self.approved:
+            self.approve_button.setText("Approve")
+            self.approve_button.setEnabled(bool(self.review.changes))
 
     def set_approving(self):
         self.status.setText("")
@@ -268,12 +330,13 @@ class ReviewPanel(QFrame):
         self.approve_button.setEnabled(False)
 
     def set_approved(self, folder_name):
+        self.approved = True
         self.approve_button.setText("Approved")
         self.approve_button.setEnabled(False)
         self.status.setText(f"Copied into {folder_name}")
 
     def show_loading(self):
-        self.review, self.index = None, 0
+        self.review, self.index, self.cached, self.approved = None, 0, {}, False
         for widget in (self.path_label, self.kind_label, self.counts_label, self.summary):
             widget.setText("")
         for control in (self.previous_button, self.position_label, self.next_button):
@@ -299,7 +362,7 @@ class ReviewPanel(QFrame):
         self.theme = theme
         self.setStyleSheet(
             f"#ReviewPanel {{ background: {theme.bg}; }}"
-            f"QPlainTextEdit {{ background: {theme.bg}; color: {theme.text};"
+            f"QTextEdit {{ background: {theme.bg}; color: {theme.text};"
             f" selection-background-color: {theme.accent_bg}; selection-color: {theme.text}; }}"
         )
         for rule in (self.top_rule, self.bottom_rule):

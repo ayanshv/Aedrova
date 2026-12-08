@@ -37,8 +37,24 @@ def panel(qtbot, *changes):
     return widget
 
 
+def blocks(widget):
+    block = widget.code.document().firstBlock()
+    while block.isValid():
+        yield block
+        block = block.next()
+
+
 def backgrounds(widget):
-    return {s.format.background().color().name().lower() for s in widget.code.extraSelections()}
+    return {colour.name().lower() for colour in widget.code.tints if colour is not None}
+
+
+def foregrounds(widget):
+    return {
+        r.format.foreground().color().name().lower()
+        for b in blocks(widget)
+        for r in b.layout().formats()
+        if r.format.hasProperty(r.format.Property.ForegroundBrush)
+    }
 
 
 def test_header_reads_folder_name_kind_and_counts(qtbot):
@@ -99,12 +115,7 @@ def test_added_lines_are_tinted_green_and_removed_red(qtbot):
 
 def test_code_carries_syntax_colours(qtbot):
     widget = panel(qtbot, EDIT)
-    foregrounds = {
-        s.format.foreground().color().name().lower()
-        for s in widget.code.extraSelections()
-        if s.format.hasProperty(s.format.Property.ForegroundBrush)
-    }
-    assert syntax_colors(LIGHT)["keyword"].lower() in foregrounds
+    assert syntax_colors(LIGHT)["keyword"].lower() in foregrounds(widget)
 
 
 def test_folded_runs_read_as_one_quiet_line(qtbot):
@@ -178,3 +189,54 @@ def test_loading_then_a_load_error_shows_the_message(qtbot):
     widget.set_error("Could not verify workspace access. Sign in and retry.")
     assert widget.note.text() == "Could not verify workspace access. Sign in and retry."
     assert not widget.approve_button.isEnabled()
+
+
+def test_rows_are_worked_out_once_per_file(qtbot, monkeypatch):
+    from aedrova.desktop import review_panel
+
+    calls = []
+    original = review_panel.rows
+    monkeypatch.setattr(review_panel, "rows", lambda c: calls.append(c) or original(c))
+    widget = panel(qtbot, EDIT, NEW)
+    widget.step(1)
+    widget.step(-1)
+    widget.set_theme(DARK)
+    assert len(calls) == 2
+
+
+def test_a_large_file_switches_theme_quickly(qtbot):
+    import time
+
+    big = "".join(f"def f{i}(x):\n    return 'v' + str({i})  # n\n" for i in range(12000))
+    widget = panel(qtbot, change("big.py", None, big))
+    assert widget.code.extraSelections() == []
+    start = time.monotonic()
+    widget.set_theme(DARK)
+    assert time.monotonic() - start < 3
+    assert diff_tints(DARK)["add_bg"].lower() in backgrounds(widget)
+
+
+def test_code_lines_breathe(qtbot):
+    widget = panel(qtbot, EDIT)
+    code = widget.code
+    layout, first = code.document().documentLayout(), code.document().firstBlock()
+    pitch = layout.blockBoundingRect(first.next()).top() - layout.blockBoundingRect(first).top()
+    assert pitch >= 1.5 * code.fontMetrics().height()
+    assert code.document().documentMargin() >= 20
+
+
+def test_tints_fill_the_whole_row_without_gaps(qtbot):
+    widget = panel(qtbot, change("a.py", "a = 1\nb = 2\n", "a = 3\nb = 4\n"))
+    widget.resize(600, 300)
+    widget.show()
+    qtbot.waitExposed(widget)
+    image = widget.code.viewport().grab().toImage()
+    layout = widget.code.document().documentLayout()
+    first = layout.blockBoundingRect(widget.code.document().firstBlock())
+    last = layout.blockBoundingRect(widget.code.document().lastBlock())
+    x = image.width() - 20
+    remove, add = (diff_tints(LIGHT)[k].lower() for k in ("remove_bg", "add_bg"))
+    column = {
+        image.pixelColor(x, y).name() for y in range(int(first.top()) + 1, int(last.bottom()) - 1)
+    }
+    assert column <= {remove, add}

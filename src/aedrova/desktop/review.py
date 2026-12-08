@@ -528,6 +528,7 @@ class ReviewDialog(AppDialog):
 
     def revoke(self):
         self.cancelled.set()
+        self.state.emit("revoked", None)
         if self.evidence_dialog:
             self.evidence_dialog.reject()
         if self.preview:

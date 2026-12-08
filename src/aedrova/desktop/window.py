@@ -609,9 +609,7 @@ class AedrovaWindow(QMainWindow):
         theme_shortcut = QShortcut(QKeySequence("Ctrl+Shift+L"), self)
         theme_shortcut.activated.connect(self.toggle_theme)
         escape = QShortcut(QKeySequence("Escape"), self)
-        escape.activated.connect(
-            lambda: self.tour.finish("paused") if self.tour else self.close_thread()
-        )
+        escape.activated.connect(self.handle_escape)
         account_menu = self.menuBar().addMenu("Account")
         account_menu.addAction("Account & workspaces…", self.show_account)
         settings = account_menu.addAction("Settings…", self.show_settings)
@@ -932,6 +930,14 @@ class AedrovaWindow(QMainWindow):
             self.chat_page.layout().activate()
             self._place_review_shadow()
 
+    def handle_escape(self):
+        if self.tour:
+            self.tour.finish("paused")
+        elif not self.review_panel.isHidden():
+            self.close_review_panel()
+        else:
+            self.close_thread()
+
     def open_review_panel(self, studio):
         """Show a finished build's changes beside the chat; the guarded flow loads them."""
         flow = studio.delivery_review()
@@ -941,16 +947,28 @@ class AedrovaWindow(QMainWindow):
             self.review_flow = flow
         if self.thread_id:
             self.close_thread()
+        browser = getattr(self, "browser_panel", None)
+        if browser is not None and browser.isVisible():
+            from aedrova.desktop.window_browser import set_browser_visible
+
+            set_browser_visible(self, False)  # one side panel at a time
         opening = self.review_panel.isHidden()
         self.review_panel.set_theme(self.theme)
         self.review_shadow.set_theme(self.theme)
-        self.review_panel.show_loading()
+        busy = bool(flow.job)
+        if busy and flow.review is not None:
+            # An action is running; show what it acts on and let its result finish here.
+            self.review_panel.show_review(flow.review)
+            self.review_panel.set_busy()
+        else:
+            self.review_panel.show_loading()
         self.review_panel.show()
         self._adapt_thread()
         if opening:
             self._slide_in_review()
         self.review_panel.setFocus()
-        flow.refresh()
+        if not busy:
+            flow.refresh()
 
     def close_review_panel(self):
         if not hasattr(self, "review_panel"):
@@ -959,15 +977,24 @@ class AedrovaWindow(QMainWindow):
             self.review_animation.stop()
             self._review_slide_done()
         self._release_review_flow()
+        self.review_panel.clear()
         self.review_panel.hide()
         self.review_shadow.hide()
         if not self.thread_id:
             self.chat_column.show()
 
     def approve_review(self):
-        if self.review_flow is not None:
-            self.review_panel.set_approving()
-            self.review_flow.apply(confirmed=True)
+        flow = self.review_flow
+        if flow is None:
+            return
+        if flow.cancelled.is_set():
+            self.close_review_panel()
+            return
+        if flow.job:
+            self.review_panel.set_error("Another action is still running. Try again shortly.")
+            return
+        self.review_panel.set_approving()
+        flow.apply(confirmed=True)
 
     def _review_state(self, kind, value):
         panel = self.review_panel
@@ -977,6 +1004,10 @@ class AedrovaWindow(QMainWindow):
             panel.set_approved(panel.review.source.name)
         elif kind == "error":
             panel.set_error(str(value))
+        elif kind == "revoked":
+            self.close_review_panel()
+        else:
+            panel.set_idle()
 
     def _release_review_flow(self):
         flow, self.review_flow = self.review_flow, None
@@ -2332,6 +2363,7 @@ class AedrovaWindow(QMainWindow):
         if getattr(self, "setup_dialog", None):
             self.setup_dialog.close()
         account.sign_out()
+        self.close_review_panel()
         self.update_profile_button()
 
     def toggle_browser(self, *_):

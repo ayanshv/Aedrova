@@ -83,3 +83,16 @@ def test_unknown_extensions_crlf_and_no_final_newline_render_plainly():
     assert line_spans("a\r\nb", "x.unknownext") == [(), ()]
     result = rows(change("x.unknownext", None, "a\r\nb"))
     assert [r.text for r in result] == ["a", "b"]
+
+
+def test_line_ending_changes_show_as_changed_rows():
+    crlf = Change("a.txt", FileVersion(b"a\r\nb\r\n"), FileVersion(b"a\nb\n"))
+    kinds = [r.kind for r in rows(crlf)]
+    assert kinds.count("add") == 2 and kinds.count("remove") == 2
+    assert all("\r" not in r.text for r in rows(crlf))
+
+
+def test_adding_a_final_newline_shows_as_a_changed_row():
+    change = Change("a.txt", FileVersion(b"a\nb"), FileVersion(b"a\nb\n"))
+    kinds = [r.kind for r in rows(change)]
+    assert kinds == ["context", "remove", "add"]

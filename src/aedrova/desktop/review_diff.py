@@ -55,6 +55,19 @@ def _lines(text):
     return lines
 
 
+def _raw_lines(text):
+    """Each line with its own ending, so a changed ending or final newline still differs."""
+    lines = text.split("\n")
+    raw = [line + "\n" for line in lines[:-1]]
+    if lines[-1]:
+        raw.append(lines[-1])
+    return raw
+
+
+def _shown(line):
+    return line.removesuffix("\n").removesuffix("\r")
+
+
 def line_spans(text, path):
     """One tuple of spans per line of `text`; plain text gets empty tuples."""
     count = len(_lines(text))
@@ -116,7 +129,7 @@ def rows(change):
     if texts is None:
         return change.diff()
     old_text, new_text = texts
-    old, new = _lines(old_text), _lines(new_text)
+    old, new = _raw_lines(old_text), _raw_lines(new_text)
     old_spans = line_spans(old_text, change.path) if old else []
     new_spans = line_spans(new_text, change.path) if new else []
     numbered = []
@@ -124,10 +137,10 @@ def rows(change):
     for operation, a, b, c, d in matcher.get_opcodes():
         if operation == "equal":
             for i, j in zip(range(a, b), range(c, d), strict=True):
-                numbered.append(Row("context", i + 1, j + 1, new[j], new_spans[j]))
+                numbered.append(Row("context", i + 1, j + 1, _shown(new[j]), new_spans[j]))
             continue
         for i in range(a, b):
-            numbered.append(Row("remove", i + 1, None, old[i], old_spans[i]))
+            numbered.append(Row("remove", i + 1, None, _shown(old[i]), old_spans[i]))
         for j in range(c, d):
-            numbered.append(Row("add", None, j + 1, new[j], new_spans[j]))
+            numbered.append(Row("add", None, j + 1, _shown(new[j]), new_spans[j]))
     return _fold(numbered)
