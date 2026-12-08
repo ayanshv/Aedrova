@@ -32,6 +32,8 @@ def state_text(state, error=None):
     reason = " ".join(str(error or "").split())
     if state in ("assigned", "planning", "running"):
         return "Working on it"
+    if state == "waiting_for_app":
+        return "Waiting for Aedrova to open"
     if state == "awaiting_approval":
         return "Waiting for your approval"
     if state == WAITING:
@@ -319,6 +321,10 @@ class BudTaskView(QWidget):
             if state != WAITING or not isinstance(children, list):
                 self.state_line.setText(state_text(state, self.task.get("error")))
             self.changed.emit(state)
+        if state == "waiting_for_app":
+            self.state_line.setText(
+                "Using the browser" if self.task.get("device_online") else state_text(state)
+            )
         self.show_handoff(state)
         if state in TERMINAL and not self.terminal:
             self.terminal = True

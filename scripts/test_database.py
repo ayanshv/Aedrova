@@ -141,7 +141,9 @@ try {
    'supabase/migrations/202612050001_bud_tasks_backend.sql',
    'supabase/tests/bud_tasks_backend.sql',
    'supabase/migrations/202612060001_bud_team_backend.sql',
-   'supabase/tests/bud_team_backend.sql']) {
+   'supabase/tests/bud_team_backend.sql',
+   'supabase/migrations/202612070001_bud_monitor_reports.sql',
+   'supabase/tests/bud_monitor_reports.sql']) {
   let sql = fs.readFileSync(file,'utf8');
   // Reproduce the already-activated original function, then verify its additive
   // conflict-response upgrade before running the lifecycle tests.

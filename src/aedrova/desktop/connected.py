@@ -269,6 +269,11 @@ class ConnectedDashboard(QObject):
             self.apply(self.account.snapshot, [], self.window.workspace_id, self.window.channel_id)
 
     def disconnect(self):
+        if getattr(self, "bud_device", None):
+            self.bud_device.stop()
+            self.bud_device.deleteLater()
+            self.bud_device = None
+
         from aedrova.desktop.upload_progress import UploadProgress
 
         for composer in (self.window.composer, self.window.thread_composer):
@@ -723,6 +728,9 @@ class ConnectedDashboard(QObject):
         w._save_drafts()
         w.store.workspaces = spaces
         w.workspace_id = next((x.id for x in spaces if x.id == workspace_id), spaces[0].id)
+        from aedrova.desktop.bud_device import sync_device
+
+        sync_device(self)
         self.account.remember_workspace(w.workspace_id)
         w.workspace_usage.sync_scope()
         channels = w.workspace.channels

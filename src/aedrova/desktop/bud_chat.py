@@ -10,7 +10,7 @@ from shiboken6 import isValid
 
 from aedrova.desktop.agent_activity import WorkNotes
 from aedrova.desktop.agent_stream import ActivityRow
-from aedrova.desktop.bud_task_view import POLL_INTERVAL, BudTaskView
+from aedrova.desktop.bud_task_view import POLL_INTERVAL, BudTaskView, Call
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.conversation import Composer
 from aedrova.desktop.dialogs import button, label
@@ -32,6 +32,20 @@ def task_client(service):
     return tasks if tasks.enabled() else None
 
 
+def monitor_client(tasks):
+    """The daily update client for the same signed-in service as `tasks`."""
+    from aedrova.dots.monitors import MonitorClient
+
+    return MonitorClient(tasks.api)
+
+
+def profile_client(tasks):
+    """The Bud profile client for the same signed-in service as `tasks`."""
+    from aedrova.dots.profiles import ProfileClient
+
+    return ProfileClient(tasks.api)
+
+
 class BudChat(AppDialog):
     def __init__(self, window, bud):
         super().__init__(window)
@@ -45,6 +59,8 @@ class BudChat(AppDialog):
         # None until checked once; False when this chat answers on this computer.
         self.tasks = None
         self.task_view, self.task_question = None, None
+        self.daily_tasks, self.daily_call, self.monitor_dialog = None, None, None
+        self.profile_dialog = None
         self.setWindowTitle("Aedrova · " + bud["name"])
         self.resize(760, 760)
         self.setMinimumSize(520, 520)
@@ -58,6 +74,16 @@ class BudChat(AppDialog):
         avatar.setFixedSize(48, 44)
         header.addWidget(avatar)
         header.addWidget(label(bud["name"], "title"), 1)
+        # Shown with "Daily update": the profile is read from the same task service.
+        self.profile_action = button("Profile", bud["name"] + "’s profile", "outline")
+        self.profile_action.clicked.connect(self.open_profile)
+        self.profile_action.hide()
+        header.addWidget(self.profile_action)
+        # Shown once the server says Bud tasks are on; the daily update runs as tasks.
+        self.daily_update = button("Daily update", bud["name"] + "’s daily update", "outline")
+        self.daily_update.clicked.connect(self.open_daily_update)
+        self.daily_update.hide()
+        header.addWidget(self.daily_update)
         settings = button("Configure", "Configure " + bud["name"], "outline")
         settings.clicked.connect(self.configure)
         header.addWidget(settings)
@@ -154,6 +180,54 @@ class BudChat(AppDialog):
         self.reject()
         open_dots(self.host, self.bud["id"])
 
+    def offer_daily_update(self):
+        """Show "Daily update" when the server runs Bud tasks. Checked once, off the GUI thread."""
+        if self.daily_call is not None:
+            return
+        service = self.service
+        self.daily_call = Call(lambda: task_client(service))
+
+        def checked(result):
+            if self.closed or not self.current():
+                return
+            self.daily_tasks = result.get("value")
+            self.daily_update.setVisible(bool(self.daily_tasks))
+            self.profile_action.setVisible(bool(self.daily_tasks))
+
+        self.daily_call.signals.result.connect(checked)
+        QThreadPool.globalInstance().start(self.daily_call)
+
+    def open_daily_update(self):
+        from aedrova.desktop.bud_monitor_dialog import BudMonitorDialog
+
+        if not self.daily_tasks or not self.current():
+            return
+        existing = self.monitor_dialog
+        if existing is not None and not existing.closed:
+            existing.raise_()
+            existing.activateWindow()
+            return
+        self.monitor_dialog = BudMonitorDialog(
+            self, self.bud, self.workspace, monitor_client(self.daily_tasks), self.daily_tasks
+        )
+        self.monitor_dialog.open()
+
+    def open_profile(self):
+        from aedrova.desktop.bud_profile_dialog import BudProfileDialog
+
+        if not self.daily_tasks or not self.current():
+            return
+        existing = self.profile_dialog
+        if existing is not None and not existing.closed:
+            existing.raise_()
+            existing.activateWindow()
+            return
+        tasks = self.daily_tasks
+        self.profile_dialog = BudProfileDialog(
+            self, self.bud, self.workspace, profile_client(tasks), tasks, monitor_client(tasks)
+        )
+        self.profile_dialog.open()
+
     def open_social(self):
         from aedrova.desktop.social import SocialDialog
 
@@ -236,6 +310,7 @@ class BudChat(AppDialog):
             self.render()
             self.composer.setEnabled(True)
             self.composer.editor.setFocus()
+            self.offer_daily_update()
             if self.history and self.history[-1]["role"] == "user":
                 self.reattach(self.history[-1])
             elif self.history and not self.task_view:
@@ -663,6 +738,10 @@ class BudChat(AppDialog):
             self.request_timer = None
         self.set_loading(self.feed, False)
         self.guard.stop()
+        if self.monitor_dialog is not None and not self.monitor_dialog.closed:
+            self.monitor_dialog.reject()
+        if self.profile_dialog is not None and not self.profile_dialog.closed:
+            self.profile_dialog.reject()
         if self.task_view:
             # Closing the chat stops following the task; the task itself keeps running.
             self.task_view.stop()

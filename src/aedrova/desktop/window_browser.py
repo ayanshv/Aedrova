@@ -45,7 +45,7 @@ def set_browser_visible(window, visible):
         window.select_tab(0)  # the panel sits beside the conversation
         window.chat_row.setStretchFactor(panel, BROWSER_SHARE)
         panel.show()
-        panel.address.setFocus()
+        (panel.deny if panel.pending is not None else panel.address).setFocus()
     else:
         panel.hide()
         window.chat_row.setStretchFactor(panel, 0)
