@@ -6,24 +6,48 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from aedrova.agents.permissions import normalize
+
+@contextmanager
+def session_home(runner):
+    """The Codex home for this run: kept on disk for a durable session, otherwise temporary."""
+    from aedrova.agents.runtime import codex_home
+
+    if runner.session_home is None:
+        with codex_home("aedrova-approval-runtime-") as home:
+            yield home
+        return
+    home = Path(runner.session_home)
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if sys.platform != "win32":
+        home.chmod(0o700)
+    try:
+        yield str(home)
+    finally:
+        # The sign-in copy is made fresh for every attempt and never left behind on disk.
+        (home / "auth.json").unlink(missing_ok=True)
+        if sys.platform == "win32":
+            from aedrova.agents import windows_sandbox
+
+            windows_sandbox.discard_run_state(home, keep_sessions=True)
 
 
 def run(runner, project, prompt, *, plan, command, env):
-    from aedrova.agents.runtime import BuildCancelled, pipe_events, stop_process
+    from aedrova.agents.runtime import (
+        NO_WINDOW,
+        BuildCancelled,
+        pipe_events,
+        stop_process,
+    )
 
     configs = []
     for index, arg in enumerate(command[:-1]):
         if arg == "-c" and not command[index + 1].startswith("approval_policy="):
             configs.extend(["-c", command[index + 1]])
-    selected = normalize(runner.permission_mode)
-    with TemporaryDirectory(prefix="aedrova-approval-runtime-") as home:
-        os.chmod(home, 0o700)
+    with session_home(runner) as home:
         if not runner.managed:
-
             source = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "auth.json"
             if source.is_file():
                 destination = Path(home) / "auth.json"
@@ -37,6 +61,7 @@ def run(runner, project, prompt, *, plan, command, env):
             stderr=subprocess.PIPE,
             env=clean,
             start_new_session=True,
+            creationflags=NO_WINDOW,
             **(
                 {"pass_fds": (runner.lease_fd,)}
                 if runner.lease_fd is not None and sys.platform != "win32"
@@ -45,6 +70,7 @@ def run(runner, project, prompt, *, plan, command, env):
         )
         runner.process = process
         started = time.monotonic()
+        last = started
         pending, diagnostics = b"", b""
         thread, turn, final = None, None, ""
         item_details = {}
@@ -79,8 +105,11 @@ def run(runner, project, prompt, *, plan, command, env):
                         raise BuildCancelled()
                     if time.monotonic() - started > runner.timeout:
                         raise TimeoutError("Build exceeded its configured time limit.")
+                    if time.monotonic() - last > runner.idle_timeout:
+                        raise TimeoutError(runner.idle_message())
                     if stream is None:
                         continue
+                    last = time.monotonic()
                     if stream is process.stderr:
                         diagnostics = (diagnostics + data)[-16384:]
                         continue
@@ -102,18 +131,29 @@ def run(runner, project, prompt, *, plan, command, env):
                             if phase == "initialize":
                                 send({"method": "initialized", "params": {}})
                                 requests[2] = "thread"
+                                resume = runner.resume_thread
                                 send(
                                     {
                                         "id": 2,
-                                        "method": "thread/start",
+                                        "method": "thread/resume" if resume else "thread/start",
                                         "params": {
+                                            **({"threadId": resume} if resume else {}),
                                             "cwd": str(project),
-                                            "ephemeral": True,
-                                            "approvalPolicy": "never"
-                                            if selected == "full"
-                                            else "untrusted",
+                                            # A durable session is kept on disk for resuming.
+                                            **(
+                                                {}
+                                                if resume
+                                                else {"ephemeral": runner.session_home is None}
+                                            ),
+                                            # Every mode asks Aedrova, which answers from the
+                                            # access chosen right now. Full Access answers yes
+                                            # itself, and a change mid-build applies at once.
+                                            "approvalPolicy": "untrusted",
                                             "approvalsReviewer": "user",
-                                            "baseInstructions": (
+                                            # Added to Codex's own agent prompt. Replacing
+                                            # it (baseInstructions) made builds announce a
+                                            # plan and stop without running anything.
+                                            "developerInstructions": (
                                                 "You are Aedrova. "
                                                 "Follow the supplied build instructions. "
                                                 "Do not access secrets, publish "
@@ -124,6 +164,7 @@ def run(runner, project, prompt, *, plan, command, env):
                                 )
                             elif phase == "thread":
                                 thread = event["result"]["thread"]["id"]
+                                runner.started_thread(thread)
                                 requests[next_id] = "turn"
                                 send(
                                     {
@@ -141,7 +182,6 @@ def run(runner, project, prompt, *, plan, command, env):
                             continue
                         method, params = event["method"], event.get("params") or {}
                         if "id" in event:
-
                             same_scope = (
                                 bool(thread and turn)
                                 and params.get("threadId") == thread
@@ -206,6 +246,8 @@ def run(runner, project, prompt, *, plan, command, env):
                                 )
                                 continue
                             send({"id": event["id"], "result": result})
+                            # Waiting for the person to answer is not the agent being idle.
+                            last = time.monotonic()
                             continue
                         if params.get("threadId") not in {None, thread}:
                             continue
@@ -230,16 +272,18 @@ def run(runner, project, prompt, *, plan, command, env):
                             if method == "item/completed":
                                 if kind == "agentMessage":
                                     final = item.get("text", "")
-                                    runner.emit(final)
+                                    runner.say(final)
                                 elif kind == "commandExecution":
+                                    # Silent and declined commands report null output.
+                                    output = item.get("aggregatedOutput") or ""
                                     runner.observe_command(
                                         item.get("command", ""),
-                                        item.get("aggregatedOutput", ""),
+                                        output,
                                         item.get("exitCode"),
                                     )
                                     runner.emit(
                                         f"$ {item.get('command', '')}\n"
-                                        f"{item.get('aggregatedOutput', '')[-20000:]}\n"
+                                        f"{output[-20000:]}\n"
                                         f"Exit code: {item.get('exitCode')}"
                                     )
                                 elif kind == "fileChange":

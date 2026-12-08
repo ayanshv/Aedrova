@@ -5,8 +5,8 @@ from aedrova.desktop.conversation import Composer
 def test_attachment_waits_for_send(qtbot, tmp_path):
     composer = Composer()
     qtbot.addWidget(composer)
-    path = tmp_path / 'notes.txt'
-    path.write_text('draft')
+    path = tmp_path / "notes.txt"
+    path.write_text("draft")
     sent = []
     assert stage(composer, path, lambda: sent.append(path))
     assert sent == []

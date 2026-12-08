@@ -9,8 +9,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QFrame,
     QHBoxLayout,
@@ -19,13 +19,23 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
-from aedrova.desktop.agent_activity import WorkNotes, activity_icon
+from aedrova.desktop.agent_activity import activity_icon
+from aedrova.desktop.agent_components import (
+    ApprovalCard,
+    ApprovalLog,
+    ChoiceCard,
+    FourDots,
+    PromptCard,
+    StepChecklist,
+    StepSummary,
+    UpdateRow,
+)
 from aedrova.desktop.brand import BrandMark
+from aedrova.desktop.conversation import human_time
 from aedrova.desktop.icons import assign
 from aedrova.desktop.materials import system_font
 
@@ -51,8 +61,11 @@ class ActivityRow(QFrame):
         self.character_config = dict(character_config) if character_config else None
         self.response_id = None
         self.rating = ""
+        self.copied = False
         self.file_summary = None
         self.streaming = streaming
+        self.choice_card = None
+        self.actions_label = None
         self.pending = pending
         self.status = "running" if pending else "done"
         if not pending and details.startswith("$ "):
@@ -112,13 +125,14 @@ class ActivityRow(QFrame):
             self.column = column
             column.setSpacing(6)
             header = QHBoxLayout()
+            self.header = header
             header.setSpacing(12)
             self.author = QLabel(author)
             self.author.setTextFormat(Qt.TextFormat.PlainText)
             self.author.setFont(system_font(14))
             self.author.setStyleSheet("font-weight: 600;")
             self.author.setAccessibleName("Agent sender: " + author)
-            self.timestamp = QLabel(self.sent_at.strftime("%I:%M %p · %b %d"))
+            self.timestamp = QLabel(human_time(self.sent_at.strftime("%Y-%m-%d %H:%M")))
             self.timestamp.setProperty("role", "muted")
             self.timestamp.setObjectName("MessageTimestamp")
             self.timestamp.setFont(system_font(11))
@@ -157,34 +171,81 @@ class ActivityRow(QFrame):
 
     def set_message(self, text):
 
-
         from aedrova.desktop.conversation import markdown_html
+        from aedrova.desktop.documents import split_documents
         from aedrova.desktop.response_actions import response_parts, streaming_body
 
         body = streaming_body(text) if self.streaming else text
         options = None
         if self.response_id:
             body, options = response_parts(text)
+        body, documents = split_documents(body, streaming=self.streaming)
         self.message.setProperty("aedrovaSourceText", body)
+        self.message.setProperty("aedrovaDocuments", documents)
         self.message.setProperty("aedrovaReplyOptions", options)
         self.message.setProperty("aedrovaReplyRating", self.rating)
         self.message.setProperty("aedrovaFileSummary", self.file_summary)
         self.message.setProperty("aedrovaTranslatingStream", self.streaming or self.pending)
+        self.message.setProperty("aedrovaPlainReply", self.choice_card is not None)
+        if self.choice_card is not None:
+            # Choices are buttons below the answer, so the text carries no links.
+            self.message.setText(
+                markdown_html(body, base_font=self.message.font(), agent=True, documents=documents)
+            )
+            self.actions_label.setText(
+                markdown_html(
+                    "",
+                    base_font=self.message.font(),
+                    agent=True,
+                    options=(),
+                    rating=self.rating,
+                    file_summary=self.file_summary,
+                    copied=self.copied,
+                    documents=documents,
+                )
+            )
+            return
         self.message.setText(
             markdown_html(
-                body, base_font=self.message.font(), agent=True, options=options,
-                rating=self.rating, file_summary=self.file_summary,
+                body,
+                base_font=self.message.font(),
+                agent=True,
+                options=options,
+                rating=self.rating,
+                file_summary=self.file_summary,
+                copied=self.copied,
+                documents=documents,
             )
         )
 
-    def show_action_tooltip(self, link):
-        from aedrova.desktop.response_actions import REPLY_ACTION_LABELS
+    def install_choices(self, options):
+        """Replace the choice links with buttons and a text box under the answer."""
+        if self.choice_card is not None or not options:
+            return None
+        self.choice_card = ChoiceCard(options)
+        self.actions_label = QLabel()
+        self.actions_label.setTextFormat(Qt.TextFormat.RichText)
+        self.actions_label.setFont(system_font(14))
+        self.actions_label.linkActivated.connect(self.open_source)
+        self.actions_label.linkHovered.connect(self.show_action_tooltip)
+        self.actions_label.setAccessibleName("Response actions")
+        self.actions_label.setFixedHeight(32)
+        self.actions_label.setAlignment(Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft)
+        index = self.column.indexOf(self.message) + 1
+        self.column.insertWidget(index, self.choice_card)
+        self.column.insertWidget(index + 1, self.actions_label)
+        return self.choice_card
 
-        title = REPLY_ACTION_LABELS.get(link)
-        if self.response_id and title:
-            QToolTip.showText(QCursor.pos(), title, self.message)
-        elif not link:
-            QToolTip.hideText()
+    def show_action_tooltip(self, link):
+        from aedrova.desktop.response_actions import HoverTip, reply_action_label
+
+        if getattr(self, "hover_tip", None) is None:
+            self.hover_tip = HoverTip(self)
+        label = reply_action_label(link, copied=self.copied, rating=self.rating)
+        if self.response_id and label:
+            self.hover_tip.move((link, label), label, self.message)
+        else:
+            self.hover_tip.leave()
 
     def open_source(self, value):
         from aedrova.desktop.response_actions import ACTION_PREFIX, SOURCE_PREFIX
@@ -211,7 +272,7 @@ class ActivityRow(QFrame):
     def expand(self, expanded):
         marker = {"running": "◦", "done": "✓", "failed": "!", "stopped": "□"}[self.status]
         assign(self.toggle, activity_icon(self.summary))
-        self.toggle.setText(f"{'▾' if expanded else '▸'}  {marker}  {self.summary}")
+        self.toggle.setText(f"{marker}  {self.summary}")
         self.toggle.setToolTip(self.summary)
         self.details.setVisible(expanded)
         self.toggle.setAccessibleDescription("Expanded" if expanded else "Collapsed")
@@ -226,6 +287,7 @@ class ActivityRow(QFrame):
 class AgentStream(QScrollArea):
     changed = Signal()
     reply_action = Signal(object, str)
+    choice_requested = Signal(str, str, bool, str)
 
     def __init__(self):
         super().__init__()
@@ -245,6 +307,7 @@ class AgentStream(QScrollArea):
         self.setWidget(content)
         self.status_row = None
         self.status_controls = None
+        self.personal_steps = None  # (labels, flow) written for this request, once they arrive
         self.author_name = "Aedrova"
         self.character_config = None
         self.inline = False
@@ -261,7 +324,17 @@ class AgentStream(QScrollArea):
     def minimumSizeHint(self):  # noqa: N802
         return QSize(100, self.height() if self.inline else 70)
 
+    def personalize(self, labels, flow):
+        """Show the steps written for this request, now or as soon as the task list exists."""
+        self.personal_steps = (list(labels), flow)
+        checklist = getattr(self.status_row, "checklist", None)
+        if checklist is not None:
+            checklist.personalize(*self.personal_steps)
+
     def clear(self):
+        self.retired_updates = []
+        self.personal_steps = None
+        self.resolve_cards()
         self.scroll_timer.stop()
         if self.status_controls:
             self.status_controls.hide()
@@ -321,7 +394,10 @@ class AgentStream(QScrollArea):
         self.running.clear()
 
     def add_event(self, text):
-        self.record_work(text)
+        checklist = getattr(self.status_row, "checklist", None)
+        if checklist is not None:
+            checklist.observe(text)  # steps and commands live in the task list, once
+            return
         if text.startswith("Running:"):
             command = text.removeprefix("Running:").strip()
             row = ActivityRow("Running " + command[:180], command, tool=True, pending=True)
@@ -358,7 +434,22 @@ class AgentStream(QScrollArea):
         self.layout.setContentsMargins(0, 0, 0, 0)
         self.layout.setSpacing(2)
 
+    def measured_state(self, width):
+        """Everything that can change the height. Cheap, and it disturbs no layout."""
+        state = [width, len(self.rows), self.inline]
+        for child in self.widget().findChildren(QWidget):
+            hint = child.sizeHint()
+            text = child.text() if isinstance(child, (QLabel, QAbstractButton)) else ""
+            state.append((child.isHidden(), hint.width(), hint.height(), hash(text)))
+        return state
+
     def content_height(self, width):
+        # The message list asks on every repaint, and the working spot repaints many times
+        # a second. Re-measuring invalidates layouts, which costs far more than the spot.
+        state = self.measured_state(width)
+        measured = getattr(self, "measured", None)
+        if measured is not None and measured[0] == state:
+            return measured[1]
         self.widget().setFixedWidth(max(100, width))
         self.layout.invalidate()
         self.layout.activate()
@@ -370,12 +461,107 @@ class AgentStream(QScrollArea):
             heights.append(row_height if row_height >= 0 else row_layout.sizeHint().height())
         height = max(1, sum(heights) + self.layout.spacing() * max(0, len(heights) - 1))
         if self.inline:
-
-
-
             self.widget().setFixedHeight(height)
             self.setFixedHeight(height)
+        self.measured = (self.measured_state(width), height)  # as it is after laying out
         return height
+
+    def add_approval(self, tool, data, *, can_always=False, **where):
+        """An inline Allow once / Always allow / Deny card. The caller waits for `decided`.
+
+        Earlier decided approvals fold into one summary row first, so only the question that
+        is waiting takes up room and the agent's own progress stays in view.
+        """
+        self.fold_decided_approvals()
+        card = ApprovalCard(tool, data, can_always=can_always, **where)
+        card.decided.connect(lambda *_: self.changed.emit())  # the list and the pill follow
+        self.add_row(card)
+        return card
+
+    def attach_card(self, card):
+        """Put a card under the reply and keep the stream sized to it as it changes."""
+        self.reply_row.column.addWidget(card)
+        card.changed.connect(self.changed)
+        self.changed.emit()
+
+    MAX_UPDATES = 20
+
+    def add_narration(self, text):
+        """A short update from the agent, kept in order. A repeat of the last one is skipped."""
+        last = next((row for row in reversed(self.rows) if isinstance(row, UpdateRow)), None)
+        if last is not None and last.text() == text:
+            return
+        self.fold_decided_approvals()  # approvals decided before this update become one line
+        checklist = getattr(self.status_row, "checklist", None)
+        if checklist is not None:
+            # During the building itself, an update reports finished work: move to the next
+            # written step. Before the work starts, or on its last step, nothing moves.
+            checklist.advance_work()
+        follows_an_update = bool(self.rows) and isinstance(self.rows[-1], UpdateRow)
+        self.add_row(UpdateRow(text, first=not follows_an_update))
+        if last is not None:
+            last.set_older()
+        updates = [row for row in self.rows if isinstance(row, UpdateRow)]
+        for old in updates[: -self.MAX_UPDATES]:
+            self.remove_row(old)
+
+    def fold_decided_approvals(self):
+        trailing = []
+        for row in reversed(self.rows):
+            if isinstance(row, ApprovalLog) or (isinstance(row, ApprovalCard) and row.resolved):
+                trailing.append(row)
+            else:
+                break
+        decided = [row for row in reversed(trailing) if isinstance(row, ApprovalCard)]
+        log = next((row for row in trailing if isinstance(row, ApprovalLog)), None)
+        # One decided approval is already a single quiet line; a summary of one is heavier
+        # than the line it replaces. Fold only when there is something to gather.
+        if not decided or (log is None and len(decided) < 2):
+            return
+        for card in decided:
+            self.remove_row(card)
+        if log is None:
+            log = ApprovalLog()
+            self.add_row(log)
+        for card in decided:
+            log.absorb(card)
+
+    def waiting_on_person(self):
+        return any(not card.resolved for card in self.cards())
+
+    def waiting_text(self):
+        """What the agent is waiting for, or nothing when it is simply working."""
+        for card in self.cards():
+            if not card.resolved:
+                if isinstance(card, ApprovalCard):
+                    return "Needs your approval"
+                return "Needs your answer"
+        return ""
+
+    def add_prompt(self, question):
+        """The agent's clarifying question as buttons and a text box."""
+        card = PromptCard(question)
+        card.submitted.connect(lambda *_: self.changed.emit())
+        self.add_row(card)
+        card.focus_first()
+        return card
+
+    def remove_row(self, row):
+        if row in self.rows:
+            self.rows.remove(row)
+        self.layout.removeWidget(row)
+        row.hide()
+        row.deleteLater()
+        self.changed.emit()
+
+    def cards(self):
+        return [row for row in self.rows if isinstance(row, (ApprovalCard, PromptCard))]
+
+    def resolve_cards(self):
+        """Deny anything still waiting, so no run is left blocked on a hidden card."""
+        for card in self.cards():
+            if isinstance(card, ApprovalCard) and not card.resolved:
+                card.resolve(False)
 
     def install_status_controls(self, controls):
         self.status_controls = controls
@@ -392,66 +578,128 @@ class AgentStream(QScrollArea):
             if self.status_controls is not None:
                 self.status_row.column.addWidget(self.status_controls)
                 self.status_controls.show()
-            self.status_row.work_notes = WorkNotes()
-            self.status_row.column.addWidget(self.status_row.work_notes)
-            self.status_row.work_notes.record(text)
+            self.status_row.dots = FourDots()
+            header = self.status_row.header
+            header.insertWidget(header.count() - 1, self.status_row.dots)
+            self.status_row.checklist = StepChecklist()
+            self.status_row.checklist.changed.connect(self.changed)
+            row = self.status_row
+            row.checklist.changed.connect(
+                lambda: row.dots.set_resting(row.checklist.current() is not None)
+            )
+            self.status_row.column.addWidget(self.status_row.checklist)
+            self.status_row.checklist.observe(text)
+            if self.personal_steps:
+                self.status_row.checklist.personalize(*self.personal_steps)
             self.add_row(self.status_row)
         else:
             self.status_row.summary = text
-            self.record_work(text)
+            self.status_row.checklist.observe(text)
 
     def record_work(self, text):
-        if (
-            self.status_row
-            and getattr(self, "reply_row", None) not in self.rows
-            and self.status_row.work_notes.record(text)
-        ):
-            self.changed.emit()
+        """The task list is the single record of progress; no repeated sentences."""
+        return False
+
+    def collect_updates(self):
+        """Keep what the agent said so far, so the finished answer can fold it away."""
+        said = [row.text() for row in self.rows if isinstance(row, UpdateRow)]
+        if said:
+            self.retired_updates = said
+
+    def retire_status(self):
+        """Fold the live status row into the answer so nothing jumps when it arrives."""
+        steps = []
+        self.collect_updates()
+        for update in [row for row in self.rows if isinstance(row, UpdateRow)]:
+            self.remove_row(update)  # the answer takes over; the story is kept in its summary
+        row = self.status_row
+        if row is None:
+            return steps
+        if getattr(row, "checklist", None):
+            row.checklist.finish()
+            steps = [dict(s) for s in row.checklist.steps]
+        self.layout.removeWidget(row)
+        if row in self.rows:
+            self.rows.remove(row)
+        if self.status_controls:
+            self.status_controls.hide()
+            self.status_controls.setParent(self)
+        row.hide()
+        row.deleteLater()
+        self.status_row = None
+        return steps
+
+    def attach_summary(self, steps):
+        reply = getattr(self, "reply_row", None)
+        said = getattr(self, "retired_updates", [])
+        if reply is None or (len(steps) < 2 and not said) or getattr(reply, "step_summary", None):
+            return
+        summary = StepSummary(steps, updates=said)
+        self.retired_updates = []
+        summary.changed.connect(self.changed)
+        reply.step_summary = summary
+        reply.column.insertWidget(1, summary)
 
     def finish_with_result(self, text, *, file_summary=None):
-        for transient in list(self.rows):
-            if transient is self.status_row or getattr(transient, "is_reply", False):
-                continue
-            self.layout.removeWidget(transient)
-            self.rows.remove(transient)
-            transient.hide()
-            transient.deleteLater()
-        if self.status_row is not None:
-            row = self.status_row
-            self.layout.removeWidget(row)
-            if row in self.rows:
-                self.rows.remove(row)
-            if self.status_controls:
-                self.status_controls.hide()
-                self.status_controls.setParent(self)
-            row.hide()
-            row.deleteLater()
-            self.status_row = None
-        self.set_reply(text)
-        if self.reply_row:
-            self.reply_row.response_id = "agent-" + str(uuid4())
-            self.reply_row.rating = ""
-            self.reply_row.file_summary = file_summary
-            self.reply_row.streaming = False
-            self.reply_row.set_message(text)
-            self.reply_row.message.setProperty("aedrovaTranslatingStream", False)
+        self.resolve_cards()
+        self.collect_updates()  # before the live rows are cleared away
+        content = self.widget()
+        content.setUpdatesEnabled(False)  # one clean repaint, never a half-built answer
+        try:
+            for transient in list(self.rows):
+                if transient is self.status_row or getattr(transient, "is_reply", False):
+                    continue
+                self.layout.removeWidget(transient)
+                self.rows.remove(transient)
+                transient.hide()
+                transient.deleteLater()
+            steps = self.retire_status()
+            self.set_reply(text)
+            reply = self.reply_row
+            if reply:
+                self.attach_summary(steps)
+                reply.response_id = "agent-" + str(uuid4())
+                reply.rating = ""
+                reply.file_summary = file_summary
+                reply.streaming = False
+                from aedrova.desktop.response_actions import closing_question, response_parts
+
+                options = response_parts(text)[1]
+                card = reply.install_choices(options)
+                author = reply.author.text()
+                if card is not None:
+                    question = closing_question(text)
+                    card.chosen.connect(
+                        lambda value, free: self.choice_requested.emit(
+                            author, value, free, question
+                        )
+                    )
+                reply.set_message(text)
+                reply.message.setProperty("aedrovaTranslatingStream", False)
+        finally:
+            content.setUpdatesEnabled(True)
             self.changed.emit()
 
     def set_reply(self, text):
         """Update a single streaming response without adding activity-log rows."""
-        if self.status_row and self.status_row.work_notes.notes:
-            self.status_row.work_notes.clear()
         if not getattr(self, "reply_row", None) or self.reply_row not in self.rows:
-            self.reply_row = ActivityRow(
-                text,
-                author=self.author_name,
-                character_config=self.character_config,
-                streaming=True,
-            )
-            self.reply_row.is_reply = True
-            self.reply_row.reply_action.connect(self.reply_action)
-            self.reply_row.message.setProperty("aedrovaTranslatingStream", True)
-            self.add_row(self.reply_row)
+            content = self.widget()
+            content.setUpdatesEnabled(False)
+            try:
+                steps = self.retire_status()
+                self.reply_row = ActivityRow(
+                    text,
+                    author=self.author_name,
+                    character_config=self.character_config,
+                    streaming=True,
+                )
+                self.reply_row.is_reply = True
+                self.reply_row.reply_action.connect(self.reply_action)
+                self.reply_row.message.setProperty("aedrovaTranslatingStream", True)
+                self.add_row(self.reply_row)
+                self.attach_summary(steps)
+            finally:
+                content.setUpdatesEnabled(True)
         elif self.reply_row.summary != text:
             self.reply_row.summary = text
             self.reply_row.set_message(text)

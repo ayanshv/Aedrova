@@ -123,7 +123,27 @@ try {
    'supabase/migrations/202611140003_shared_chat_activity.sql',
    'supabase/tests/shared_chat_activity.sql',
    'supabase/migrations/202611150001_chat_safety.sql',
-   'supabase/tests/chat_safety.sql']) {
+   'supabase/tests/chat_safety.sql',
+   'supabase/migrations/202611200001_shared_pin_updates.sql',
+   'supabase/tests/shared_pin_updates.sql',
+   'supabase/migrations/202611210001_slack_history.sql',
+   'supabase/tests/slack_history.sql',
+   'supabase/migrations/202611220001_slack_channels.sql',
+   'supabase/tests/slack_channels.sql',
+   'supabase/migrations/202611230001_beta_allowlist.sql',
+   'supabase/tests/beta_allowlist.sql',
+   'supabase/migrations/202611240001_mobile_push.sql',
+   'supabase/tests/mobile_push.sql',
+   'supabase/migrations/202611250001_push_sender_access.sql',
+   'supabase/migrations/202611260001_android_push.sql',
+   'supabase/migrations/202611300001_agent_names.sql',
+   'supabase/tests/agent_names.sql',
+   'supabase/migrations/202612050001_bud_tasks_backend.sql',
+   'supabase/tests/bud_tasks_backend.sql',
+   'supabase/migrations/202612060001_bud_team_backend.sql',
+   'supabase/tests/bud_team_backend.sql',
+   'supabase/migrations/202612070001_bud_monitor_reports.sql',
+   'supabase/tests/bud_monitor_reports.sql']) {
   let sql = fs.readFileSync(file,'utf8');
   // Reproduce the already-activated original function, then verify its additive
   // conflict-response upgrade before running the lifecycle tests.

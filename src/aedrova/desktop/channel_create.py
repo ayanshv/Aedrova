@@ -2,11 +2,11 @@
 
 from uuid import uuid4
 
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLineEdit, QVBoxLayout
+from PySide6.QtWidgets import QCheckBox, QLineEdit, QVBoxLayout
 from shiboken6 import isValid
 
-from aedrova.desktop.brand import BrandLockup
 from aedrova.desktop.controls import AppDialog
+from aedrova.desktop.dialog_frame import actions, frame, heading, sheet
 from aedrova.desktop.dialogs import button, label
 
 
@@ -22,11 +22,8 @@ class CreateChannelDialog(AppDialog):
         self.setWindowTitle("Aedrova · Create new channel")
         self.resize(440, 350)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 28, 28, 28)
-        layout.setSpacing(16)
-        layout.addWidget(BrandLockup(40, 20))
-        layout.addWidget(label("Create a new channel", "heading"))
-        layout.addWidget(label("A place for a project, topic or team.", "muted", wrap=True))
+        frame(layout)
+        heading(layout, "Create a new channel", "A place for a project, topic or team.")
         self.name = QLineEdit()
         self.name.setPlaceholderText("e.g. product-design")
         self.name.setAccessibleName("New channel name")
@@ -45,7 +42,6 @@ class CreateChannelDialog(AppDialog):
         layout.addWidget(self.private)
         self.notice = label("", "muted", wrap=True)
         layout.addWidget(self.notice)
-        actions = QHBoxLayout()
         cancel = button("Cancel", role="outline")
         cancel.clicked.connect(self.reject)
         self.create = button("Create channel", role="primary")
@@ -55,9 +51,9 @@ class CreateChannelDialog(AppDialog):
         self.name.textChanged.connect(
             lambda: self.create.setEnabled(bool(self.name.text().strip()) and not self.pending)
         )
-        actions.addWidget(cancel)
-        actions.addWidget(self.create)
-        layout.addLayout(actions)
+        layout.addStretch(1)
+        layout.addLayout(actions(cancel, self.create))
+        sheet(self)
 
     def submit(self):
         name = self.name.text().strip()
@@ -83,7 +79,6 @@ class CreateChannelDialog(AppDialog):
                     },
                 )
             except Exception:
-
                 return None, None
             try:
                 snapshot = self.service.snapshot()

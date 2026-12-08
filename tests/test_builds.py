@@ -288,7 +288,7 @@ def test_build_dialog_uses_nickname_and_requires_consent(qtbot, tmp_path):
     ]
     dialog = BuildDialog(window, "Build something")
     qtbot.addWidget(dialog)
-    assert dialog.provider.currentData() == "claude_code"
+    assert dialog.provider.currentData() == "codex"
     assert not dialog.consent.isChecked()
     dialog.start(True)
     assert not dialog.pending
@@ -397,6 +397,8 @@ def test_build_plan_then_approval_and_worker_cleanup(qtbot, tmp_path, monkeypatc
     from aedrova.desktop.builds import BuildDialog
 
     window, source = setup(qtbot, tmp_path)
+    # Polish rounds need the run tools; the test must not depend on this machine's sandbox.
+    monkeypatch.setattr("aedrova.runner.policy.available", lambda: True)
 
     source.context_page = service().context_page
     source.attachments_for = lambda ids: []
@@ -404,7 +406,9 @@ def test_build_plan_then_approval_and_worker_cleanup(qtbot, tmp_path, monkeypatc
 
     def run(self, provider, project, prompt, *, plan):
         plans.append(plan)
-        assert (project.parent / "workspace-context.jsonl").exists()
+        from aedrova.agents.runtime import context_path
+
+        assert context_path(project, self.run_dir).exists()
         if not plan:
             (project / "feature.py").write_text("value = 42\n")
         return (
@@ -412,8 +416,6 @@ def test_build_plan_then_approval_and_worker_cleanup(qtbot, tmp_path, monkeypatc
             if plan
             else "Implemented; tests passed."
         )
-
-
 
     from aedrova.agents.routing import Candidate
 
@@ -440,9 +442,22 @@ def test_build_plan_then_approval_and_worker_cleanup(qtbot, tmp_path, monkeypatc
     assert dialog.start_button.text() == "Approve plan and build"
     dialog.start_button.click()
     qtbot.waitUntil(lambda: not dialog.pending, timeout=10000)
-    assert plans == [True, False]
+    # The build, then one polish round that looked and changed nothing, so it stopped.
+    assert plans == [True, False, False]
     assert (dialog.project / "feature.py").read_text() == "value = 42\n"
-    assert not (repository / "feature.py").exists()
+    # A clean Git project is edited in place, on its own branch, and nothing is committed
+    # without the person's approval in the default Ask mode.
+    import subprocess
+
+    def git_output(*args):
+        return subprocess.run(
+            ["git", "-C", str(repository), *args], capture_output=True, text=True, check=True
+        ).stdout
+
+    assert dialog.project == repository.resolve()
+    assert git_output("rev-parse", "--abbrev-ref", "HEAD").startswith("aedrova/")
+    assert "feature.py" in git_output("status", "--porcelain")
+    assert "feature.py" not in git_output("ls-tree", "-r", "--name-only", "HEAD")
     assert not dialog.build_button.isEnabled()
 
 

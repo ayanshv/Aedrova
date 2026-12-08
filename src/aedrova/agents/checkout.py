@@ -1,33 +1,72 @@
 """Independent local Git copies; the user's checkout is never edited implicitly."""
 
+import functools
+import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from uuid import uuid4
 
 from aedrova.security.credentials import credential_rules
 
 
+@functools.lru_cache(maxsize=64)
+def line_endings(root):
+    """The person's own core.autocrlf for this folder, or None when it is not set.
+
+    Git for Windows turns it on for everyone in its system config, which Aedrova does not read.
+    Without it a committed CRLF file looks edited and Aedrova could commit CRLF text. Reading a
+    setting runs nothing.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "config", "--get", "core.autocrlf"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    value = result.stdout.strip().lower()
+    return value if value in {"true", "false", "input"} else None
+
+
 def git(root, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-    result = subprocess.run(
-        [
-            "git",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-            "-C",
-            str(root),
-            *args,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        env=env,
-    )
+    endings = line_endings(str(root)) if sys.platform == "win32" else None
+    command = [
+        "git",
+        *(["-c", f"core.autocrlf={endings}"] if endings else []),
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-C",
+        str(root),
+        *args,
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except FileNotFoundError as exc:
+        raise ValueError(
+            "Aedrova needs Git to work on a project. Install it from git-scm.com, "
+            "then reopen Aedrova and send the request again."
+        ) from exc
     if result.returncode:
         raise ValueError(
             "Git operation failed. Select a local repository with a committed history."
@@ -160,7 +199,7 @@ def prepare(repository, builds):
                 "This older build has no review baseline. "
                 "Select the original project and create a new plan."
             )
-        original = json.loads(inherited.read_text())["source"]
+        original = json.loads(inherited.read_text(encoding="utf-8"))["source"]
         shutil.copytree(root.parent / "baseline", destination / "baseline")
     else:
         original = str(root)
@@ -191,10 +230,60 @@ def prepare(repository, builds):
                 "The original folder is unchanged.",
             },
             indent=2,
-        )
+        ),
+        encoding="utf-8",
     )
     return project
 
 
 def changes(project):
     return git(project, "status", "--short") + "\n" + git(project, "diff", "--stat", "HEAD")
+
+
+def original_folder(project):
+    """The folder the person chose, recorded when the safe copy was made."""
+    try:
+        info = json.loads((Path(project).parent / "snapshot-info.json").read_text(encoding="utf-8"))
+        return Path(info["source"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def hoist_misplaced_project(project):
+    """Move work the agent wrote under a path like Documents/<folder> up to the project root.
+
+    The agent works inside the copy, and the project root *is* the person's folder. When the
+    request said "in Documents/Test Calc", it sometimes recreated that path inside the copy, so
+    the files would have landed in Test Calc/Documents/Test Calc/. Only a brand new directory
+    (nothing tracked under it) is moved, and nothing already in the project is overwritten.
+    Returns the prefix that was removed, or None.
+    """
+    project = Path(project)
+    original = original_folder(project)
+    if original is None or not original.parts:
+        return None
+    tail = [part for part in original.parts if part not in {"/", ""}]
+    for length in range(min(len(tail), 3), 0, -1):
+        nested = project.joinpath(*tail[-length:])
+        if not nested.is_dir() or nested.is_symlink():
+            continue
+        if git(project, "ls-files", "--", str(nested.relative_to(project))).strip():
+            continue  # a real folder that already belongs to the project
+        for source in sorted(nested.rglob("*")):
+            if source.is_symlink() or not source.is_file():
+                continue
+            target = project / source.relative_to(nested)
+            if target.exists():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(target))
+        # Remove the now-empty chain, deepest first, never anything that still has content.
+        for directory in sorted(nested.rglob("*"), key=lambda p: -len(p.parts)):
+            if directory.is_dir() and not any(directory.iterdir()):
+                directory.rmdir()
+        walk = nested
+        while walk != project and walk.is_dir() and not any(walk.iterdir()):
+            walk.rmdir()
+            walk = walk.parent
+        return "/".join(tail[-length:])
+    return None

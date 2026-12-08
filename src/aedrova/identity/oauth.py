@@ -1,14 +1,10 @@
 """Native desktop OAuth: system browser, PKCE, and a short-lived loopback callback."""
 
-import json
-import os
 import secrets
 import socket
-import sys
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 from threading import Event, Thread
 from urllib.parse import parse_qs, urlsplit
 
@@ -19,8 +15,6 @@ REDIRECT_ALLOWLIST = f"http://127.0.0.1:{PORT}/auth/**"
 
 
 class LoopbackServer(HTTPServer):
-
-
     allow_reuse_address = True
 
     def handle_error(self, request, client_address):
@@ -32,13 +26,6 @@ class LoopbackServer(HTTPServer):
         self.active_connection = connection
         connection.settimeout(1)
         return connection, address
-
-
-def apple_login_enabled():
-    config = Path(__file__).parents[1] / "desktop/assets/public-config.json"
-    if not getattr(sys, "frozen", False) and "AEDROVA_APPLE_LOGIN_ENABLED" in os.environ:
-        return os.environ["AEDROVA_APPLE_LOGIN_ENABLED"] == "true"
-    return config.is_file() and json.loads(config.read_text()).get("apple_login_enabled") is True
 
 
 def google_sign_in(service, cancel=None, **options):
@@ -114,7 +101,8 @@ def provider_sign_in(
         server.timeout = 0.25
         redirect = f"http://127.0.0.1:{server.server_port}{path}"
         url = (
-            service.google_authorization_url(redirect) if provider == "google"
+            service.google_authorization_url(redirect)
+            if provider == "google"
             else service.apple_authorization_url(redirect)
         )
         if cancel.is_set():

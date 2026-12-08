@@ -108,6 +108,18 @@ def icon(name, color):
     elif name == "chevron":
         p.drawLine(5, 8, 10, 13)
         p.drawLine(10, 13, 15, 8)
+    elif name == "microphone":
+        p.drawRoundedRect(QRectF(7.5, 2.5, 5, 9), 2.5, 2.5)
+        p.drawArc(QRectF(4.5, 6, 11, 8), 180 * 16, 180 * 16)
+        p.drawLine(10, 14, 10, 17)
+        p.drawLine(7, 17, 13, 17)
+    elif name == "screen":
+        p.drawRoundedRect(QRectF(2.5, 3.5, 15, 10), 2, 2)
+        p.drawLine(7, 17, 13, 17)
+        p.drawLine(10, 13.5, 10, 17)
+    elif name == "chevron_right":
+        p.drawLine(8, 5, 13, 10)
+        p.drawLine(13, 10, 8, 15)
     elif name == "more_chat":
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(color))
@@ -160,6 +172,10 @@ def icon(name, color):
         p.drawArc(QRectF(4, 4, 12, 12), 35 * 16, 300 * 16)
         p.drawLine(16, 3, 16, 8)
         p.drawLine(12, 8, 16, 8)
+    elif name == "globe":
+        p.drawEllipse(QRectF(3.5, 3.5, 13, 13))
+        p.drawEllipse(QRectF(7.5, 3.5, 5, 13))
+        p.drawLine(3.5, 10, 16.5, 10)
     elif name == "back":
         p.drawLine(16, 10, 4, 10)
         p.drawLine(9, 5, 4, 10)
@@ -186,7 +202,6 @@ def icon(name, color):
         path.closeSubpath()
         p.drawPath(path)
     elif name == "permission_ask":
-
         path = QPainterPath()
         path.moveTo(6, 15)
         path.lineTo(3, 17)

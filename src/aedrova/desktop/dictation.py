@@ -13,6 +13,7 @@ from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from aedrova.agents.managed import application_origin
+from aedrova.desktop import motion
 from aedrova.desktop.account import AccountJob
 from aedrova.desktop.dialogs import button
 from aedrova.desktop.meeting_icons import meeting_icon
@@ -33,7 +34,8 @@ class VoiceWave(QWidget):
 
     def advance(self):
         self.level += (self.target - self.level) * 0.3
-        self.phase += 0.15
+        if not motion.reduced():
+            self.phase += 0.15
         self.update()
 
     def paintEvent(self, event):
@@ -198,8 +200,6 @@ class Dictation(QObject):
             self.pcm.clear()
             self.source = QAudioSource(device, fmt, self)
             self.source.setBufferSize(32000)
-
-
 
             self.source.stateChanged.connect(self.audio_state)
             stream = self.source.start()

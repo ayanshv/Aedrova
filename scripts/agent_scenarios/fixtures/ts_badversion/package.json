@@ -1,0 +1,6 @@
+{
+  "name": "ts-calc",
+  "private": true,
+  "scripts": { "build": "tsc", "test": "node dist/check.js" },
+  "devDependencies": { "typescript": "99.0.0" }
+}

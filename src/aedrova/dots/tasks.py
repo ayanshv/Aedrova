@@ -1,0 +1,85 @@
+"""Bud tasks run on the server: assign one, follow it, stop it and answer its approvals."""
+
+import time
+from urllib.parse import urlencode
+from uuid import UUID
+
+TERMINAL = frozenset({"completed", "failed", "cancelled"})
+REQUEST_LIMIT = 4000
+POLL_TIMEOUT = 20
+CREATE_TIMEOUT = 25
+
+
+GONE = frozenset({401, 403, 404})
+FEATURES = "bud_tasks_enabled"  # key in the per-account catalog cache
+OFF_RECHECK = 600  # seconds a "tasks are off" answer is trusted before asking again
+
+
+def task_gone(error):
+    """True when the service refused for good: the task is missing or no longer ours to see."""
+    return getattr(error, "status", None) in GONE
+
+
+def _id(value):
+    """A task or approval id, refused unless it is a UUID so it cannot change the path."""
+    return str(UUID(str(value)))
+
+
+class TaskClient:
+    def __init__(self, bud_client):
+        self.api = bud_client
+        # Shared by every client of one signed-in account when the API provides that cache.
+        cache = getattr(bud_client, "_catalog_cache", None)
+        self._cache = cache if isinstance(cache, dict) else {}
+
+    def enabled(self):
+        """Whether the server runs Bud chat as tasks.
+
+        A yes is kept until a task route answers 404 (the server switched tasks off); a no is
+        asked again after ten minutes; a failed check is not remembered."""
+        cached = self._cache.get(FEATURES)
+        if cached is not None and (cached[0] or time.monotonic() - cached[1] < OFF_RECHECK):
+            return cached[0]
+        try:
+            features = self.api.request("/api/buds/features", timeout=POLL_TIMEOUT)
+        except Exception:
+            return False
+        on = isinstance(features, dict) and features.get("tasks") is True
+        self._cache[FEATURES] = (on, time.monotonic())
+        return on
+
+    def forget(self):
+        self._cache.pop(FEATURES, None)
+
+    def call(self, *args, **kwargs):
+        """One request to a task-flagged route; a 404 forgets that tasks are on."""
+        try:
+            return self.api.request(*args, **kwargs)
+        except Exception as error:
+            if getattr(error, "status", None) == 404:
+                self.forget()
+            raise
+
+    def create(self, workspace, dot, request, question):
+        body = {"workspace": workspace, "dot": dot, "request": request, "question": question}
+        # Shorter than the chat's 30 second request limit, so a slow service reports its own
+        # error rather than the chat's generic one.
+        return self.call("/api/buds/tasks", body, timeout=CREATE_TIMEOUT)["task"]
+
+    def listing(self, workspace, dot):
+        """This person's newest tasks for one Bud, each with the question (reply_to) it answers."""
+        query = urlencode({"workspace": _id(workspace), "dot": _id(dot)})
+        result = self.call("/api/buds/tasks?" + query, timeout=POLL_TIMEOUT)
+        items = result.get("items") if isinstance(result, dict) else None
+        return [item for item in items or () if isinstance(item, dict)]
+
+    def get(self, task_id):
+        return self.call("/api/buds/tasks/" + _id(task_id), timeout=POLL_TIMEOUT)
+
+    def cancel(self, task_id):
+        # An empty body makes this a POST; the route takes no fields.
+        return self.api.request("/api/buds/tasks/" + _id(task_id) + "/cancel", {})
+
+    def decide(self, approval_id, approve):
+        path = "/api/buds/approvals/" + _id(approval_id)
+        return self.api.request(path, {"approve": approve is True})

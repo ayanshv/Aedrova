@@ -115,8 +115,9 @@ for asset in (
     "aedrova-wordmark.svg",
     "aedrova.icns",
     "google-g.png",
-    "apple.svg",
     "google-play.svg",
+    "slack-logo.svg",
+    "apple.svg",
     "checkbox-checked.svg",
     "emoji.json",
 ):
@@ -125,6 +126,8 @@ for asset in (
     )
 asset_args.extend(
     [
+        "--add-data",
+        f"{ROOT / 'src/aedrova/desktop/assets/fonts'}:aedrova/desktop/assets/fonts",
         "--add-data",
         f"{ROOT / 'src/aedrova/desktop/assets/onboarding'}:aedrova/desktop/assets/onboarding",
         "--add-data",
@@ -144,8 +147,8 @@ if connection:
                 "managed_origin": application_origin(),
                 "connector_origin": connector_origin(),
                 "ai_access_mode": ai_mode,
-                "apple_login_enabled": os.getenv("AEDROVA_APPLE_LOGIN_ENABLED") == "true",
                 "meeting_context_enabled": os.getenv("AEDROVA_MEETING_CONTEXT_ENABLED") == "true",
+                "hosted_calls_enabled": os.getenv("AEDROVA_HOSTED_CALLS_ENABLED") == "true",
             }
         )
     )
@@ -241,6 +244,12 @@ info.update(
 info.update(install_macos_icon(ROOT, bundle / "Contents"))
 with info_path.open("wb") as stream:
     plistlib.dump(info, stream)
+if identity:
+    from web_engine_bundle import repair as repair_web_engine
+    from web_engine_bundle import sign as sign_web_engine
+
+    repair_web_engine(bundle)
+    sign_web_engine(bundle, identity, ROOT / "scripts/release-entitlements.plist")
 resign = ["codesign", "--force", "--sign", identity or "-"]
 if identity:
     resign.extend(

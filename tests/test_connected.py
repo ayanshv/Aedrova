@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 
 from aedrova.desktop.connected import message_tree, workspaces_from_snapshot
 from aedrova.desktop.window import AedrovaWindow
@@ -47,6 +47,14 @@ def setup(qtbot, tmp_path):
     window.account_dialog.loaded(snapshot())
     window.account_dialog.open_dashboard()
     window.connected.timer.stop()
+    # As a person would: the composer stays locked until the first messages arrive.
+    qtbot.waitUntil(
+        lambda: (
+            not window.composer.locked
+            and not window.account_dialog.busy
+            and not window.connected.queue
+        )
+    )
     return window, service
 
 
@@ -210,8 +218,107 @@ def test_workspace_usage_ignores_old_space_balance_and_refreshes_after_reply(
     assert meter.isHidden() and not meter.timer.isActive()
 
 
+def test_inactive_workspace_ai_turns_on_automatically_once(qtbot, tmp_path, monkeypatch):
+    from aedrova.desktop.workspace_usage import ManagedClient
+
+    window, service = setup(qtbot, tmp_path)
+    window.connected.stop_realtime()
+    meter = window.workspace_usage
+    state = {"active": False, "activations": 0}
+
+    def balance(_client, _workspace):
+        if not state["active"]:
+            return {"status": "inactive"}
+        return {"status": "active", "monthly_budget": 100, "monthly_settled": 10}
+
+    def activate(_client, workspace):
+        state["activations"] += 1
+        state["active"] = True
+        return balance(_client, workspace)
+
+    service.realtime_credentials = lambda: ("", "", "fixture-access", "u")
+    monkeypatch.setattr(ManagedClient, "balance", balance)
+    monkeypatch.setattr(ManagedClient, "activate_free", activate)
+    monkeypatch.setattr(
+        "aedrova.desktop.workspace_usage.application_origin", lambda: "https://example.test"
+    )
+    service.snapshot = lambda: snapshot()
+    window.connected.apply(snapshot(), [], "w", "c")
+    qtbot.waitUntil(lambda: meter.remaining.text() == "90% left")
+    assert state["activations"] == 1
+    meter.refresh()
+    qtbot.wait(100)
+    assert state["activations"] == 1
+    window.connected.disconnect()
+
+
+def test_workspace_without_a_plan_activates_instead_of_showing_unavailable(
+    qtbot, tmp_path, monkeypatch
+):
+    from aedrova.desktop.workspace_usage import ManagedClient
+
+    window, service = setup(qtbot, tmp_path)
+    window.connected.stop_realtime()
+    meter = window.workspace_usage
+    state = {"active": False}
+
+    def balance(_client, _workspace):
+        if not state["active"]:
+            raise RuntimeError(
+                "This Space’s included AI is not active yet. Its owner or admin can open "
+                "Settings → Your team’s plan & AI access → Activate included AI, then retry."
+            )
+        return {"status": "active", "monthly_budget": 100, "monthly_settled": 25}
+
+    def activate(client, workspace):
+        state["active"] = True
+        return balance(client, workspace)
+
+    service.realtime_credentials = lambda: ("", "", "fixture-access", "u")
+    monkeypatch.setattr(ManagedClient, "balance", balance)
+    monkeypatch.setattr(ManagedClient, "activate_free", activate)
+    monkeypatch.setattr(
+        "aedrova.desktop.workspace_usage.application_origin", lambda: "https://example.test"
+    )
+    service.snapshot = lambda: snapshot()
+    window.connected.apply(snapshot(), [], "w", "c")
+    qtbot.waitUntil(lambda: meter.remaining.text() == "75% left")
+    window.connected.disconnect()
+
+
+def test_failed_automatic_activation_stays_inactive_without_retry_loop(
+    qtbot, tmp_path, monkeypatch
+):
+    from aedrova.desktop.workspace_usage import ManagedClient
+
+    window, service = setup(qtbot, tmp_path)
+    window.connected.stop_realtime()
+    meter = window.workspace_usage
+    attempts = []
+
+    def refuse(_client, workspace):
+        attempts.append(workspace)
+        raise RuntimeError("Only owners can activate included AI.")
+
+    service.realtime_credentials = lambda: ("", "", "fixture-access", "u")
+    monkeypatch.setattr(ManagedClient, "balance", lambda *_: {"status": "inactive"})
+    monkeypatch.setattr(ManagedClient, "activate_free", refuse)
+    monkeypatch.setattr(
+        "aedrova.desktop.workspace_usage.application_origin", lambda: "https://example.test"
+    )
+    service.snapshot = lambda: snapshot()
+    window.connected.apply(snapshot(), [], "w", "c")
+    qtbot.waitUntil(lambda: bool(attempts) and meter.remaining.text() == "Inactive")
+    meter.refresh()
+    qtbot.wait(150)
+    assert attempts == ["w"]
+    window.connected.disconnect()
+
+
 def test_failed_send_keeps_draft_and_reuses_message_id(qtbot, tmp_path):
     window, service = setup(qtbot, tmp_path)
+    qtbot.waitUntil(lambda: not window.composer.locked)  # nothing sends before the chat loads
+    qtbot.waitUntil(lambda: not window.account_dialog.busy and not window.connected.queue)
     calls = []
 
     def fail(name, params):
@@ -254,6 +361,8 @@ def test_thread_tree_and_empty_guest_channel():
 
 def test_successful_send_persists_and_clears_only_sent_draft(qtbot, tmp_path):
     window, service = setup(qtbot, tmp_path)
+    qtbot.waitUntil(lambda: not window.composer.locked)  # nothing sends before the chat loads
+    qtbot.waitUntil(lambda: not window.account_dialog.busy and not window.connected.queue)
     calls = []
 
     def save(name, params):
@@ -322,3 +431,83 @@ def test_queued_refresh_after_account_destruction_stops_without_network(qtbot, t
     qtbot.waitUntil(lambda: not controller.active)
     assert not controller.timer.isActive()
     account.run.assert_not_called()
+
+
+def test_usage_meter_defaults_to_five_hours_and_opens_both_windows_on_click(qtbot, tmp_path):
+    import time
+
+    window, _ = setup(qtbot, tmp_path)
+    meter = window.workspace_usage
+    now = int(time.time())
+    data = {
+        "status": "active",
+        "weekly_budget": 2_000_000,
+        "weekly_spent": 1_000_000,
+        "weekly_reset_at": now + 86_400,
+        "five_hour_budget": 800_000,
+        "five_hour_spent": 200_000,
+        "five_hour_reset_at": now + 3_600,
+        "available": 100,
+    }
+    meter.show_balance(data)
+    assert meter.caption.text() == "Next 5 hours"
+    assert meter.remaining.text() == "75% left"  # the five-hour window, not the week's 50%
+    assert meter.bar.value() == 25
+    qtbot.mouseClick(meter, Qt.MouseButton.LeftButton)
+    popover = meter.popover
+    assert popover is not None and popover.isVisible()
+    assert [(t, left) for t, left, _ in popover.rows] == [("Next 5 hours", 75), ("This week", 50)]
+    assert "resets in" in popover.rows[0][2] and popover.rows[1][2].startswith("resets ")
+    popover.close()
+
+    # A full week stops work even though the five-hour window has room.
+    meter.show_balance({**data, "weekly_spent": 2_000_000, "available": 0})
+    assert meter.remaining.text() == "Limit reached" and meter.caption.text() == "This week"
+    assert meter.bar.value() == 100
+
+    # A full five-hour window shows the limit and explains it in the details.
+    meter.show_balance({**data, "five_hour_spent": 800_000, "available": 0})
+    assert meter.remaining.text() == "Limit reached"
+    qtbot.keyClick(meter, Qt.Key.Key_Return)
+    assert "5-hour window" in meter.popover.note
+    meter.popover.close()
+
+
+def test_a_free_workspace_is_upgraded_once_when_the_beta_allowance_is_available(
+    qtbot, tmp_path, monkeypatch
+):
+    from aedrova.desktop.workspace_usage import ManagedClient
+
+    window, service = setup(qtbot, tmp_path)
+    window.connected.stop_realtime()
+    meter = window.workspace_usage
+    state = {"upgraded": False, "calls": 0}
+
+    def balance(_client, _workspace):
+        if state["upgraded"]:
+            return {"status": "active", "monthly_budget": 100, "monthly_settled": 10}
+        return {
+            "status": "active",
+            "monthly_budget": 100,
+            "monthly_settled": 90,
+            "early_access_available": True,
+        }
+
+    def activate(_client, workspace):
+        state["calls"] += 1
+        state["upgraded"] = True
+        return balance(_client, workspace)
+
+    service.realtime_credentials = lambda: ("", "", "fixture-access", "u")
+    monkeypatch.setattr(ManagedClient, "balance", balance)
+    monkeypatch.setattr(ManagedClient, "activate_free", activate)
+    monkeypatch.setattr(
+        "aedrova.desktop.workspace_usage.application_origin", lambda: "https://example.test"
+    )
+    service.snapshot = lambda: snapshot()
+    window.connected.apply(snapshot(), [], "w", "c")
+    qtbot.waitUntil(lambda: meter.remaining.text() == "90% left")  # after the upgrade
+    meter.refresh()
+    qtbot.wait(100)
+    assert state["calls"] == 1
+    window.connected.disconnect()

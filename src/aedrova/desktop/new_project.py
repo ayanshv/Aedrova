@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout
 
 from aedrova.desktop.controls import AppDialog
+from aedrova.desktop.dialog_frame import actions, frame, heading, sheet
 from aedrova.desktop.dialogs import button, label
 
 
@@ -42,15 +43,11 @@ class NewProjectDialog(AppDialog):
         self.setWindowTitle("Start a new project")
         self.setMinimumWidth(480)
         column = QVBoxLayout(self)
-        column.setContentsMargins(28, 28, 28, 28)
-        column.setSpacing(16)
-        column.addWidget(label("Start something new", "title"))
-        column.addWidget(
-            label(
-                "Give your project a name. Aedrova creates an empty folder for your team’s work.",
-                "muted",
-                wrap=True,
-            )
+        frame(column)
+        heading(
+            column,
+            "Start something new",
+            "Give your project a name. Aedrova creates an empty folder for your team’s work.",
         )
         self.name = QLineEdit()
         self.name.setPlaceholderText("My team’s project")
@@ -70,15 +67,13 @@ class NewProjectDialog(AppDialog):
         self.status = label("No build starts until you ask Aedrova.", "muted", wrap=True)
         self.status.setAccessibleName("New project status")
         column.addWidget(self.status)
-        actions = QHBoxLayout()
         cancel = button("Cancel", role="outline")
         cancel.clicked.connect(self.reject)
-        actions.addWidget(cancel)
-        self.create = button("Create project")
+        self.create = button("Create project", role="primary")
         self.create.setDefault(True)
         self.create.clicked.connect(self.create_project)
-        actions.addWidget(self.create)
-        column.addLayout(actions)
+        column.addLayout(actions(cancel, self.create))
+        sheet(self)
         self.name.setFocus()
 
     def browse(self):

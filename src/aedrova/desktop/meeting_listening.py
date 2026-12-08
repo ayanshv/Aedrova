@@ -6,6 +6,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
+from aedrova.desktop import motion
 from aedrova.desktop.brand import BrandMark
 from aedrova.desktop.dialogs import icon_button
 from aedrova.desktop.popup_depth import paint_depth
@@ -25,7 +26,8 @@ class AudioPulse(QWidget):
         self.setAccessibleName("Waiting for audio permission")
 
     def tick(self):
-        self.phase = (self.phase + 12) % 360
+        if not motion.reduced():
+            self.phase = (self.phase + 12) % 360
         self.level += (self.target - self.level) * 0.3
         self.target *= 0.9
         self.update()
@@ -62,22 +64,24 @@ class ListeningCapsule(QWidget):
         self.setWindowTitle("Aedrova meeting notes")
         self.setFixedSize(344, 104)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(34, 20, 32, 28)
+        layout.setContentsMargins(34, 20, 34, 28)
         layout.setSpacing(10)
-        layout.addWidget(BrandMark(24))
+        layout.addWidget(BrandMark(24), 0, Qt.AlignmentFlag.AlignVCenter)
         self.pulse = AudioPulse(self)
-        layout.addWidget(self.pulse)
+        layout.addWidget(self.pulse, 0, Qt.AlignmentFlag.AlignVCenter)
         self.caption = QLabel("Allow audio access")
         self.caption.setStyleSheet("background:transparent;font-size:12px;font-weight:500;")
-        layout.addWidget(self.caption, 1)
+        self.caption.setContentsMargins(0, 0, 0, 3)  # optical centre against the logo and bars
+        self.caption.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.caption, 1, Qt.AlignmentFlag.AlignVCenter)
         self.review = icon_button("context", "Open meeting notes")
         self.review.setFixedSize(28, 28)
         self.review.clicked.connect(self.review_requested)
-        layout.addWidget(self.review)
+        layout.addWidget(self.review, 0, Qt.AlignmentFlag.AlignVCenter)
         self.stop = icon_button("stop", "Stop listening")
         self.stop.setFixedSize(28, 28)
         self.stop.clicked.connect(self.stop_requested)
-        layout.addWidget(self.stop)
+        layout.addWidget(self.stop, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def set_state(self, caption, *, listening=False):
         self.caption.setText(caption)

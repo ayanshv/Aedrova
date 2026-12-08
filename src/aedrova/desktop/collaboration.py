@@ -38,6 +38,9 @@ from aedrova.desktop.controls import AppDialog, AppMenu, ChoiceBox
 from aedrova.desktop.conversation import SafeDocument
 from aedrova.desktop.dialogs import button, label
 
+INVENTORY_PATIENCE = 20  # seconds before a silent request is asked again
+INVENTORY_KEPT = 40
+
 
 class TypingBubble(QFrame):
     def __init__(self):
@@ -150,6 +153,7 @@ class ChatPanel(AppDialog):
     def __init__(self, owner, section, channel=None):
         super().__init__(owner.window)
         self.owner, self.section, self.channel = owner, section, channel
+        self.empty_spot = None  # the Files tab adds one
         self.generation = 0
         self.setWindowTitle(
             {
@@ -179,6 +183,17 @@ class ChatPanel(AppDialog):
         layout.addWidget(self.notice)
         self.results = QListWidget()
         self.results.setObjectName("ChatResults")
+        self.results.setAccessibleName(
+            {
+                "files": "Shared files",
+                "people": "People",
+                "search": "Search results",
+                "saved": "Saved messages",
+                "pinned": "Pinned messages",
+                "activity": "Activity",
+                "recent": "Recent activity",
+            }[section]
+        )
         self.results.setSpacing(6)
         self.results.setIconSize(QSize(16, 16))
         self.results.setWordWrap(True)
@@ -224,12 +239,14 @@ class ChatPanel(AppDialog):
         generation = self.generation
         self.notice.clear()
 
-
-        cached = self.owner.local_inventory(self.search.text(), self.section, self.channel)
-        if any(cached.get(key) for key in ("messages", "channels", "people")):
+        known = self.owner.known_inventory(self.search.text(), self.section, self.channel)
+        cached = known or self.owner.local_inventory(self.search.text(), self.section, self.channel)
+        if known is not None or any(cached.get(key) for key in ("messages", "channels", "people")):
             self.loaded(cached)
-            self.notice.setText("Updating results…")
+            if known is None:
+                self.notice.setText("Updating results…")
         else:
+            self.results.show()
             self.set_loading(self.results, True, "feed")
             self.results.clear()
         self.owner.inventory(
@@ -273,17 +290,36 @@ class ChatPanel(AppDialog):
                 unseen = (
                     " · New" if self.section == "activity" and not message.get("seen_at") else ""
                 )
-                text = (
-                    f"{prefix}{unseen}   {message['author']} · "
-                    f"{message['created_at'].replace('T', ' ')[:16]}\n"
-                    f"#{message['channel']} · {message.get('filename') or snippet(message['body'])}"
-                )
+                when = message["created_at"].replace("T", " ")[:16]
+                if self.section == "files" and message.get("filename"):
+                    # The name is what you are looking for, so it comes first.
+                    text = (
+                        f"{message['filename']}\n"
+                        f"{message['author']} · #{message['channel']} · {when}"
+                    )
+                else:
+                    shown = message.get("filename") or snippet(message["body"])
+                    text = (
+                        f"{prefix}{unseen}   {message['author']} · {when}\n"
+                        f"#{message['channel']} · {shown}"
+                    )
                 self.add(text.strip(), {"message": message})
+        empty = "Nothing here yet."
+        if self.section == "files":
+            empty = (
+                "No file matches that search."
+                if self.search.text().strip()
+                else "No files shared yet. Attach one from the message box."
+            )
         self.notice.setText(
-            f"{self.results.count()} results · Click to open"
-            if self.results.count()
-            else "Nothing here yet."
+            f"{self.results.count()} results · Click to open" if self.results.count() else empty
         )
+        if self.section == "files":
+            self.results.setVisible(bool(self.results.count()))
+            if self.empty_spot is not None:
+                self.empty_spot.setVisible(
+                    not self.results.count() and not self.search.text().strip()
+                )
 
     def add(self, text, value):
         item = QListWidgetItem(text)
@@ -336,6 +372,9 @@ class Collaboration(QObject):
         self.pending_link = None
         self.scope_workspace = None
         self.allowed_channels = set()
+        self.inventory_known = {}
+        self.inventory_waiting = {}
+        self.listening_to = None
 
         for title, section in [("Activity", "activity"), ("Saved", "saved")]:
             control = button(title, role="outline")
@@ -407,21 +446,29 @@ class Collaboration(QObject):
             more.setFixedSize(30, 29)
             more.setToolTip("More message tools")
             assign(more, "more_chat")
-            more.clicked.connect(
-                lambda checked=False, c=composer, b=more: self.composer_menu(c, b)
-            )
-            composer.layout().itemAt(composer.layout().count() - 1).layout().insertWidget(
-                3, more
-            )
+            more.clicked.connect(lambda checked=False, c=composer, b=more: self.composer_menu(c, b))
+            composer.layout().itemAt(composer.layout().count() - 1).layout().insertWidget(3, more)
         self.shortcut = QShortcut(QKeySequence("Ctrl+F"), window)
         self.shortcut.activated.connect(window.open_switcher)
         self.timer = QTimer(self)
         self.timer.setInterval(2000)
         self.timer.timeout.connect(self.pulse)
         self.timer.start()
-        QApplication.instance().installEventFilter(self)
+        from aedrova.desktop.appfilters import install
+
+        install(self, self.read_pointer)
+        self.pointer = None
         self.last_input = time.monotonic()
         self.last_availability = "online"
+
+    def read_pointer(self):
+        """Stand-in for input events, while application filters are paused."""
+        from PySide6.QtGui import QCursor
+
+        position = QCursor.pos()
+        if position != self.pointer:
+            self.pointer = position
+            self.last_input = time.monotonic()
 
     def eventFilter(self, watched, event):
         if event.type() in (
@@ -463,7 +510,21 @@ class Collaboration(QObject):
         if done:
             done(result)
 
+    def inventory_key(self, query, section, channel):
+        return ("inventory", self.window.workspace_id, query, section, channel)
+
+    def known_inventory(self, query, section, channel):
+        """The last answer for this exact request, to show while a fresh one is fetched."""
+        return self.inventory_known.get(self.inventory_key(query, section, channel))
+
+    def forget_inventory(self):
+        self.inventory_known.clear()
+        self.inventory_waiting.clear()
+
     def inventory(self, query, section, channel, done):
+        self.request_inventory(query, section, channel, done, urgent=True)
+
+    def request_inventory(self, query, section, channel, done, *, urgent):
         connected = self.connected()
         if not connected:
             done(self.local_inventory(query, section, channel))
@@ -472,13 +533,42 @@ class Collaboration(QObject):
         if not hasattr(service, "chat_inventory"):
             done({"setup_required": True})
             return
-        connected.enqueue(
-            ("inventory", workspace, query, section, channel),
+        if connected.account is not self.listening_to:
+            # A failed request never calls back, so do not keep waiting for it.
+            self.listening_to = connected.account
+            connected.account.operation_failed.connect(self.inventory_waiting.clear)
+        key = self.inventory_key(query, section, channel)
+        waiting = self.inventory_waiting.get(key)
+        if waiting is not None and time.monotonic() - waiting[0] < INVENTORY_PATIENCE:
+            waiting[1].append(done)  # one request, everyone who asked gets the answer
+            return
+        listeners = [done]
+        self.inventory_waiting[key] = (time.monotonic(), listeners)
+
+        def completed(data):
+            self.inventory_waiting.pop(key, None)
+            if not self.connected() or self.window.workspace_id != workspace:
+                return
+            if not data.get("setup_required"):
+                self.inventory_known[key] = data
+                while len(self.inventory_known) > INVENTORY_KEPT:
+                    self.inventory_known.pop(next(iter(self.inventory_known)))
+            for listener in listeners:
+                listener(data)
+
+        queued = connected.enqueue(
+            key,
             lambda: service.chat_inventory(workspace, query, section, channel),
-            lambda data: (
-                done(data) if self.connected() and self.window.workspace_id == workspace else None
-            ),
+            completed,
+            priority=urgent,  # someone is looking at an empty list
         )
+        if queued is None:
+            self.inventory_waiting.pop(key, None)
+
+    def prefetch(self, channel):
+        """Files and People are asked for early, so their tabs open with something in them."""
+        for section, where in (("files", None), ("people", channel)):
+            self.request_inventory("", section, where, lambda data: None, urgent=False)
 
     def local_inventory(self, query, section, channel):
         rows = []
@@ -598,6 +688,8 @@ class Collaboration(QObject):
         ):
             for dialog in list(self.dialogs):
                 dialog.reject()
+            self.forget_inventory()  # never show what is no longer allowed
+        first_look = self.scope_workspace != scope
         self.scope_workspace = scope
         self.allowed_channels = allowed
         previous = self.data
@@ -605,6 +697,8 @@ class Collaboration(QObject):
             self.last_availability = snapshot.get("user_profile", {}).get("availability", "online")
         self.data = data
         window = self.window
+        if first_look and scope == window.workspace_id:
+            self.prefetch(window.channel_id)
         fresh = {
             r["id"]
             for r in data.get("messages", [])
@@ -619,7 +713,12 @@ class Collaboration(QObject):
             ),
             {},
         )
-        if previous and fresh - self.notification_ids and own.get("availability") != "busy":
+        if (
+            previous
+            and fresh - self.notification_ids
+            and own.get("availability") != "busy"
+            and window.settings.value("notifyActivity", True, type=bool)
+        ):
             QTimer.singleShot(
                 0,
                 lambda: (
@@ -635,8 +734,13 @@ class Collaboration(QObject):
         paths = {p["user_id"]: p["avatar_path"] for p in people if p.get("avatar_path")}
         for view in (window.messages, window.thread_messages):
             view.avatar_paths = paths
-        unloaded = [p for p in dict.fromkeys(paths.values()) if p not in self.avatar_images
-                    and p not in self.avatar_pending and p not in self.avatar_failed]
+        unloaded = [
+            p
+            for p in dict.fromkeys(paths.values())
+            if p not in self.avatar_images
+            and p not in self.avatar_pending
+            and p not in self.avatar_failed
+        ]
         for path in unloaded[:12]:
             self.load_avatar(
                 path,
@@ -651,7 +755,7 @@ class Collaboration(QObject):
             "Activity" + (f" · {data['unseen']}" if data.get("unseen") else "")
         )
         window.workspace_tools_toggle.setText(
-            "Workspace tools" + (f" · {data['unseen']}" if data.get("unseen") else "") + "  ⌄"
+            "Workspace tools" + (f" · {data['unseen']}" if data.get("unseen") else "")
         )
         self.typing_expiry.start()
         self.render_typing()
@@ -729,8 +833,9 @@ class Collaboration(QObject):
         self.channel_seen = None
         self.scope_workspace = None
         self.allowed_channels.clear()
+        self.forget_inventory()
         self.activity_button.setText("Activity")
-        self.window.workspace_tools_toggle.setText("Workspace tools  ⌄")
+        self.window.workspace_tools_toggle.setText("Workspace tools")
         self.typing_expiry.stop()
         self.typing_channel = None
         self.typing_label.setText("")
@@ -770,13 +875,15 @@ class Collaboration(QObject):
                 else ("away" if away else self.last_availability)
             )
             if own.get("availability") == availability:
-
                 self.request("heartbeat", {})
             else:
                 self.request(
                     "profile", {"status": own.get("status", ""), "availability": availability}
                 )
+
     def typing(self, composer):
+        if not self.window.settings.value("shareTyping", True, type=bool):
+            return
         if (
             not self.connected()
             or getattr(self.connected().account.service, "collaboration_available", None)
@@ -1358,7 +1465,13 @@ class Collaboration(QObject):
                 connected = self.connected()
                 service = connected.account.service
                 workspace = self.window.workspace_id
-                connected.enqueue(
+                finish = connected.dm_feedback(person.get("display_name", ""))
+
+                def opened(result):
+                    finish()
+                    connected.apply(result[1], [], workspace, result[0])
+
+                if not connected.enqueue(
                     ("profile-dm", person["user_id"]),
                     lambda: (
                         service.rpc(
@@ -1367,8 +1480,9 @@ class Collaboration(QObject):
                         ),
                         service.snapshot(),
                     ),
-                    lambda result: connected.apply(result[1], [], workspace, result[0]),
-                )
+                    opened,
+                ):
+                    finish()
                 dialog.accept()
 
             dm.clicked.connect(start)
@@ -1538,7 +1652,7 @@ class Collaboration(QObject):
         layout.addWidget(description)
         metadata = button("Load page preview", role="outline")
         layout.addWidget(metadata)
-        open_button = button("Open in browser ↗", role="primary")
+        open_button = button("Open in browser", role="primary")
         layout.addWidget(open_button)
         open_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
 

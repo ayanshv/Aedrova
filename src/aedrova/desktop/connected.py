@@ -86,7 +86,6 @@ def message_tree(rows, user_id, *, directory=None, attachments=None):
         for r in rows
     }
 
-
     ordered = sorted(
         rows,
         key=lambda r: (
@@ -166,6 +165,7 @@ class ConnectedDashboard(QObject):
         self.cache = {}
         self.files = {}
         self.history_done = set()
+        self.opened_channels = set()
         self.pages_ready = False
         self.retry_at = 0
         self.failures = 0
@@ -207,17 +207,27 @@ class ConnectedDashboard(QObject):
     def reset_notice(self):
         self.window._reset_notice()
 
-    def update_feed_loading(self):
+    def waiting_for_messages(self):
+        """True until the open conversation's messages have arrived for the first time.
+
+        A reload after an error keeps the composer open, so a failed message can be retried.
+        """
+        channel = self.window.channel_id
+        return bool(
+            self.active
+            and channel
+            and channel not in self.cache
+            and channel not in self.opened_channels
+        )
+
+    def hold_conversation(self, waiting):
+        """Show the loader and lock the composer together, so nothing is typed or sent early."""
         from aedrova.desktop.loading import set_loading
 
         w = self.window
-        loading = (
-            self.active
-            and bool(w.channel_id)
-            and w.channel_id not in self.cache
-            and not w.messages.model().rowCount()
-        )
-        set_loading(self, w.message_stack, loading, "feed")
+        w.composer.setEnabled(bool(w.channel_id))
+        w.composer.set_locked(waiting)
+        set_loading(self, w.message_stack, waiting, "feed")
 
     def stop_realtime(self):
         from aedrova.desktop.loading import set_loading
@@ -259,6 +269,11 @@ class ConnectedDashboard(QObject):
             self.apply(self.account.snapshot, [], self.window.workspace_id, self.window.channel_id)
 
     def disconnect(self):
+        if getattr(self, "bud_device", None):
+            self.bud_device.stop()
+            self.bud_device.deleteLater()
+            self.bud_device = None
+
         from aedrova.desktop.upload_progress import UploadProgress
 
         for composer in (self.window.composer, self.window.thread_composer):
@@ -305,6 +320,7 @@ class ConnectedDashboard(QObject):
         self.cache.clear()
         self.files.clear()
         self.history_done.clear()
+        self.opened_channels.clear()
         self.read_marked.clear()
         self.window.store.drafts.clear()
         self.window.composer.clear()
@@ -408,7 +424,6 @@ class ConnectedDashboard(QObject):
             )
             self.queue.insert(position, action)
         elif not passive:
-
             position = next(
                 (i for i, row in enumerate(self.queue) if passive_action(row[0])), len(self.queue)
             )
@@ -416,11 +431,24 @@ class ConnectedDashboard(QObject):
         else:
             self.queue.append(action)
         if priority:
-
             QTimer.singleShot(0, self.refresh)
         else:
             self.refresh()
         return True
+
+    def channel_changed(self):
+        """Show what is already known for the new channel, then sync it right away."""
+        if not self.active:
+            return
+        w = self.window
+
+        if w.channel_id in self.cache:
+            self.render_local_messages()
+        if w.channel_id:
+            self.hold_conversation(self.waiting_for_messages())
+        # A sync for the previous channel may still be running; stop it so this one starts now.
+        self.sync_interrupt.set()
+        self.refresh()
 
     def refresh(self):
 
@@ -455,7 +483,13 @@ class ConnectedDashboard(QObject):
         w, service = self.window, self.account.service
         workspace_id, channel_id, parent = w.workspace_id, w.channel_id, w.thread_id or None
         cached = dict(self.cache.get(channel_id, {}))
-        self.update_feed_loading()
+        from aedrova.desktop.loading import set_loading
+
+        if channel_id and channel_id not in self.cache:
+            if self.waiting_for_messages():
+                self.hold_conversation(True)
+            else:
+                set_loading(self, w.message_stack, True, "feed")
         reload_metadata = self.last_view is None
         self.sync_interrupt.clear()
 
@@ -517,11 +551,17 @@ class ConnectedDashboard(QObject):
                 with batch(self.sync_interrupt.is_set) if batch else nullcontext():
                     return collect()
             except ReadInterrupted:
-
                 return None
 
         def loaded(result):
-            if not self.active or result is None:
+            set_loading(self, w.message_stack, False)
+            if not self.waiting_for_messages():
+                self.hold_conversation(False)
+            if not self.active:
+                return
+            if result is None:
+                # Interrupted by a newer request (such as a channel switch): sync again now.
+                QTimer.singleShot(0, self.refresh)
                 return
             snapshot, incoming, files, credentials, interactions, reply_history = result
             self.failures = 0
@@ -542,6 +582,7 @@ class ConnectedDashboard(QObject):
             self.files = {m: f for m, f in self.files.items() if f["channel_id"] in allowed}
             if channel_id in allowed:
                 self.cache.setdefault(channel_id, {}).update({r["id"]: r for r in incoming})
+                self.opened_channels.add(channel_id)
                 self.files.update({f["message_id"]: f for f in files})
                 for item in interactions:
                     message_id = item["id"]
@@ -610,6 +651,17 @@ class ConnectedDashboard(QObject):
 
         self.enqueue(("older", channel, parent, before), operation, loaded)
 
+    def note_unread_line(self, w, count):
+        """Place the "New messages" line once per visit to a channel, before reading clears it."""
+        key = (w.workspace_id, w.channel_id)
+        if getattr(self, "unread_visit", None) != key:
+            self.unread_visit = key
+            self.unread_message = ""
+            theirs = [m for m in w.channel.messages if not m.mine]
+            if 0 < count <= len(theirs):
+                self.unread_message = theirs[-count].id
+        w.messages.set_unread(self.unread_message)
+
     def apply(self, snapshot, rows, workspace_id, channel_id):
         teammate_dialog = getattr(self.window, "teammates_dialog", None)
         if teammate_dialog and not teammate_dialog.closed:
@@ -659,7 +711,9 @@ class ConnectedDashboard(QObject):
         if hasattr(w, "collaboration"):
             w.collaboration.sync(snapshot)
         view = (snapshot, rows, workspace_id, channel_id, dict(self.files))
-        if view == self.last_view:
+        # Skip only when nothing changed and the window still shows that channel. Reopening a
+        # conversation the person just left gives the same view, and must still open it.
+        if view == self.last_view and (w.workspace_id, w.channel_id) == (workspace_id, channel_id):
             return
         self.last_view = view
         cursor = w.composer.editor.textCursor()
@@ -674,6 +728,9 @@ class ConnectedDashboard(QObject):
         w._save_drafts()
         w.store.workspaces = spaces
         w.workspace_id = next((x.id for x in spaces if x.id == workspace_id), spaces[0].id)
+        from aedrova.desktop.bud_device import sync_device
+
+        sync_device(self)
         self.account.remember_workspace(w.workspace_id)
         w.workspace_usage.sync_scope()
         channels = w.workspace.channels
@@ -704,6 +761,7 @@ class ConnectedDashboard(QObject):
                 if count:
                     item.setText(item.text() + f"  ({count})")
                 item.setToolTip(f"{count} unread messages")
+        self.note_unread_line(w, unread.get(w.channel_id, 0))
         w._load_channel()
         if old_workspace != w.workspace_id or not getattr(self, "pages_ready", False):
             w._render_pages()
@@ -731,7 +789,7 @@ class ConnectedDashboard(QObject):
                 if parent:
                     preview_messages.extend(parent.replies)
             w.collaboration.previews.load(preview_messages)
-        w.composer.setEnabled(bool(w.channel_id))
+        self.hold_conversation(self.waiting_for_messages())
         if not w.notice_timer.isActive():
             self.reset_notice()
 
@@ -765,7 +823,6 @@ class ConnectedDashboard(QObject):
         w.message_stack.setCurrentIndex(
             0 if w.messages.model().rowCount() or w.messages.agent_visible else 1
         )
-        self.update_feed_loading()
         if w.thread_id:
             parent = next((m for m in w.channel.messages if m.id == w.thread_id), None)
             if parent:
@@ -776,14 +833,16 @@ class ConnectedDashboard(QObject):
         parents = (None, self.window.thread_id) if self.window.thread_id else (None,)
         for parent in parents:
             for item in self.saved_agent_replies.get((workspace, channel, parent), ()):
-                replies.append({
-                    **item,
-                    "id": "agent-" + item["id"],
-                    "sender_id": "agent:" + item["agent_name"],
-                    "_bud_avatar": item.get("bud_avatar"),
-                    "_reply_to": item.get("prompt_id"),
-                    "sequence": 0,
-                })
+                replies.append(
+                    {
+                        **item,
+                        "id": "agent-" + item["id"],
+                        "sender_id": "agent:" + item["agent_name"],
+                        "_bud_avatar": item.get("bud_avatar"),
+                        "_reply_to": item.get("prompt_id"),
+                        "sequence": 0,
+                    }
+                )
         ids = {r["id"] for r in rows}
         live = getattr(self.window, "completed_agent_response", None)
         if live and live[:2] == (workspace, channel):
@@ -846,8 +905,14 @@ class ConnectedDashboard(QObject):
         service = self.account.service
         if hasattr(service, "save_agent_reply"):
             parameters = dict(
-                p_id=identifier, p_workspace=workspace, p_channel=channel, p_parent=parent,
-                p_prompt=prompt_id, p_agent=author[:80], p_body=text, p_avatar=avatar,
+                p_id=identifier,
+                p_workspace=workspace,
+                p_channel=channel,
+                p_parent=parent,
+                p_prompt=prompt_id,
+                p_agent=author[:80],
+                p_body=text,
+                p_avatar=avatar,
                 p_sources=sorted(set(source_channels or ()) - {channel}),
             )
 
@@ -874,7 +939,9 @@ class ConnectedDashboard(QObject):
                 history_saved(False)
 
         if (
-            share and parent is None and source_channels is not None
+            share
+            and parent is None
+            and source_channels is not None
             and hasattr(service, "save_shared_agent_work")
         ):
             row = next(
@@ -950,7 +1017,6 @@ class ConnectedDashboard(QObject):
                 w._save_drafts()
             self.render_local_messages()
 
-
             w.notify("Message sent.")
 
         accepted = self.enqueue(("send", message_id), operation, sent, priority=True)
@@ -1008,9 +1074,13 @@ class ConnectedDashboard(QObject):
 
         def operation():
             try:
-                service.rpc("chat_action", {
-                    "p_action": "pinned", "p_data": {"message": message_id, "present": present},
-                })
+                service.rpc(
+                    "chat_action",
+                    {
+                        "p_action": "pinned",
+                        "p_data": {"message": message_id, "present": present},
+                    },
+                )
                 return True
             except Exception:
                 return False
@@ -1143,6 +1213,22 @@ class ConnectedDashboard(QObject):
 
         self.enqueue((name, message_id, emoji, present), lambda: service.rpc(name, params), done)
 
+    def dm_feedback(self, name):
+        """Say at once that a conversation is opening; the returned call clears it."""
+        from aedrova.desktop.loading import set_loading
+
+        w = self.window
+        text = f"Opening your conversation with {name}…" if name else "Opening your conversation…"
+        w.notify(text)
+        set_loading(self, w.message_stack, True, "feed")
+
+        def finish():
+            set_loading(self, w.message_stack, False)
+            if w.notice.text() == text:
+                w.notice.hide()
+
+        return finish
+
     def start_dm(self):
         if not self.active:
             return
@@ -1188,7 +1274,11 @@ class ConnectedDashboard(QObject):
                 )
                 return identifier, service.snapshot()
 
+            person = next((p for p in people if p["user_id"] == recipient), {})
+            finish = self.dm_feedback(person.get("display_name", ""))
+
             def opened(result):
+                finish()
                 if (
                     not self.active
                     or self.window.workspace_id != workspace
@@ -1198,10 +1288,8 @@ class ConnectedDashboard(QObject):
                 identifier, data = result
                 self.apply(data, [], workspace, identifier)
 
-            self.enqueue(("dm", workspace, recipient), create, opened)
-
-
-
+            if not self.enqueue(("dm", workspace, recipient), create, opened):
+                finish()
 
         choose(self.account.snapshot)
 
@@ -1260,7 +1348,6 @@ class ConnectedDashboard(QObject):
         identifier = self.pending.setdefault(key, str(uuid4()))
         progress = UploadProgress(composer, Path(path).name)
         progress.hide()
-
 
         local_id = "upload-" + identifier
         self.outbox[local_id] = {
@@ -1367,8 +1454,6 @@ class ConnectedDashboard(QObject):
             if channel not in allowed:
                 self.outbox.pop(local_id, None)
             elif result.get("shared"):
-
-
                 self.outbox.pop(local_id, None)
                 if local:
                     local["id"] = result["message_id"]

@@ -6,11 +6,18 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSettings, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSettings, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from aedrova.desktop.brand import app_icon
 from aedrova.desktop.window import AedrovaWindow
+
+
+def first_run_onboarding(settings):
+    """Use the introduction until this installation has an account to reopen."""
+    return not settings.value("onboarding/everSignedIn", False, type=bool) and not any(
+        key.startswith(("sessionSlot/", "lastWorkspace/")) for key in settings.allKeys()
+    )
 
 
 def main():
@@ -21,16 +28,48 @@ def main():
     parser.add_argument("--thread", action="store_true")
     parser.add_argument("--demo", action="store_true", help="Open the local sample chat preview")
     parser.add_argument("--onboarding", action="store_true", help="Open the guided introduction")
+    parser.add_argument(
+        "--review-profile", action="store_true", help="Review saved profile in guided setup"
+    )
     parser.add_argument("--account", action="store_true", help="Open account and workspace setup")
     parser.add_argument("--width", type=int, default=1440)
     parser.add_argument("--height", type=int, default=940)
+    parser.add_argument("--browser-mcp", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--run-mcp", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--workspace-mcp", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.browser_mcp:  # the agent's browser tool server: no window, just the tools
+        from aedrova.browser.mcp_server import main as serve_browser_tools
+
+        serve_browser_tools()
+        return
+    if args.run_mcp:  # the agent's run-and-look tool server
+        from aedrova.runner.mcp_server import main as serve_run_tools
+
+        serve_run_tools()
+        return
+    if args.workspace_mcp:  # the agent's project, workspace and checkpoint tool server
+        from aedrova.agents.workspace_mcp import main as serve_workspace_tools
+
+        serve_workspace_tools()
+        return
 
     os.environ["QT_MEDIA_BACKEND"] = "ffmpeg"
+    # The built-in browser needs these two things before the application object exists.
+    QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+    import PySide6.QtWebEngineWidgets  # noqa: F401
+
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Aedrova")
     app.setOrganizationName("Aedrova")
     app.setStyle("Fusion")
+    from aedrova.desktop.appfilters import install as install_filter
+    from aedrova.desktop.theme import RoundedTooltips
+
+    app.tooltip_filter = RoundedTooltips(app)
+    # Through the registry, so it is lifted while a page is open: WebEngine's objects crash
+    # PySide when an application-wide filter looks at them, and a build's app preview is a page.
+    install_filter(app.tooltip_filter)
     icon = app_icon()
     if not icon.isNull():
         app.setWindowIcon(icon)
@@ -40,6 +79,8 @@ def main():
         else None
     )
     window = AedrovaWindow(settings=settings)
+    window.enable_guided_onboarding = not args.smoke_report
+    window.review_onboarding_profile = args.onboarding and args.review_profile
 
     class Links(QObject):
         def eventFilter(self, watched, event):
@@ -49,22 +90,28 @@ def main():
             return False
 
     links = Links(app)
-    app.installEventFilter(links)
+    from aedrova.desktop.appfilters import install
+
+    install(links)
     if args.theme:
         window.set_theme(args.theme, persist=False)
     window.resize(args.width, args.height)
-    account_first = args.account or (
-        not args.demo and not args.smoke_report and not args.onboarding
-    )
-    if not account_first:
+    normal_launch = not (args.account or args.demo or args.smoke_report or args.onboarding)
+    first_run = normal_launch and first_run_onboarding(window.settings)
+    show_setup = args.onboarding or first_run
+    account_first = args.account or (normal_launch and not first_run)
+    if not account_first and not show_setup:
         window.show()
-    if args.onboarding:
+    if show_setup:
+        if first_run and not args.settings_file:
+            window.ensure_account_dialog().enable_session_restore()
         QTimer.singleShot(0, window.show_setup)
     if args.thread:
         window.open_pinned()
     if account_first:
-        window.enable_guided_onboarding = not args.smoke_report
         window.show_account()
+        if not args.smoke_report and not args.settings_file:
+            window.account_dialog.enable_session_restore()
     if args.smoke_report:
 
         def capture():
@@ -86,7 +133,7 @@ def main():
                 "screenshot_saved": saved,
                 "network_services": "not connected; local preview",
             }
-            args.smoke_report.write_text(json.dumps(result, indent=2) + "\n")
+            args.smoke_report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
             app.exit(0 if saved else 1)
 
         QTimer.singleShot(500, capture)

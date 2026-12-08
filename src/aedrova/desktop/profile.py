@@ -7,7 +7,6 @@ from pathlib import Path
 from PySide6.QtCore import (
     QBuffer,
     QByteArray,
-    QEasingCurve,
     QIODevice,
     QPropertyAnimation,
     QRectF,
@@ -22,12 +21,15 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from aedrova.desktop import motion
 from aedrova.desktop.controls import AppDialog, ChoiceBox
+from aedrova.desktop.dialog_frame import show_through
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.emojis import pick_emoji
 from aedrova.desktop.materials import system_font
@@ -168,8 +170,9 @@ class ProfileDialog(AppDialog):
         def step(title, subtitle):
             content = QWidget()
             layout = QVBoxLayout(content)
-            layout.setContentsMargins(20, 16, 20, 24)
-            layout.setSpacing(18)
+            margins = (0, 0, 0, 0) if embedded else (0, 0, 8, 12)  # room for the scrollbar
+            layout.setContentsMargins(*margins)
+            layout.setSpacing(12 if embedded else 18)
             layout.addWidget(label(title, "heading"))
             layout.addWidget(label(subtitle, "muted", wrap=True))
             if embedded:
@@ -178,7 +181,8 @@ class ProfileDialog(AppDialog):
                 scroll = QScrollArea()
                 scroll.setWidgetResizable(True)
                 scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-                scroll.setWidget(content)
+                content.setObjectName("DialogContent")
+                show_through(scroll, content)
                 self.stack.addWidget(scroll)
             self.steps.append(content)
             return layout
@@ -191,6 +195,10 @@ class ProfileDialog(AppDialog):
         self.avatar = Avatar()
         preview.addWidget(self.avatar)
         preview_text = QVBoxLayout()
+        if embedded:
+            preview.setSpacing(16)
+            preview_text.setSpacing(4)
+            preview_text.addStretch()
         self.preview_name = label("", "title")
         self.preview_username = label("", "muted")
         preview_text.addWidget(self.preview_name)
@@ -227,8 +235,11 @@ class ProfileDialog(AppDialog):
         self.username.setMaxLength(32)
         self.username.setAccessibleName("Username")
         for title, field in [("Display name", self.name), ("Username", self.username)]:
-            identity.addWidget(label(title))
-            identity.addWidget(field)
+            row = QVBoxLayout()
+            row.setSpacing(6)
+            row.addWidget(label(title))
+            row.addWidget(field)
+            identity.addLayout(row)
         identity.addWidget(
             label("Your @username is unique. Letters, numbers and underscores.", "muted", wrap=True)
         )
@@ -238,7 +249,11 @@ class ProfileDialog(AppDialog):
         language.clicked.connect(lambda: show_language_settings(self.window))
         identity.addWidget(language)
         language.setVisible(not self.compact)
-        identity.addStretch()
+        if embedded:
+            identity.addStretch(1)
+        else:
+            identity.insertStretch(0, 1)
+            identity.addStretch(1)
         about = step(
             "Your status",
             "A little context helps your teammates get to know you. These details are optional.",
@@ -302,12 +317,17 @@ class ProfileDialog(AppDialog):
         clear = button("Clear status emoji", role="outline")
         clear.clicked.connect(self.clear_emoji)
         status.addWidget(clear)
-        status.addStretch()
         status.addWidget(
             label(
                 "Everything here can be changed later from your account menu.", "muted", wrap=True
             )
         )
+        if not embedded:
+            status.insertStretch(0, 1)
+            status.addStretch(1)
+        elif self.compact:
+            for unused_step in self.steps[1:]:
+                unused_step.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.error = label("", "error", wrap=True)
         self.error.hide()
         outer.addWidget(self.error)
@@ -321,6 +341,8 @@ class ProfileDialog(AppDialog):
         self.controls.addStretch()
         self.next = button("Continue", role="primary")
         self.next.clicked.connect(self.advance)
+        for control in (self.back, cancel, self.next):
+            control.setMinimumHeight(36)
         if self.compact:
             self.next.setProperty("onboardingAction", True)
             cancel.setProperty("onboardingAction", True)
@@ -331,7 +353,7 @@ class ProfileDialog(AppDialog):
         self.progress.setGraphicsEffect(self.fade)
         self.animation = QPropertyAnimation(self.fade, b"opacity", self)
         self.animation.setDuration(260)
-        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation.setEasingCurve(motion.ease_out())
         self.name.textChanged.connect(self.preview)
         self.username.textChanged.connect(self.preview)
         self.bio.textChanged.connect(self.count_bio)
@@ -469,8 +491,10 @@ class ProfileDialog(AppDialog):
                     else "Could not save your profile. Try again."
                 }
 
-        action = "Open workspace" if self.compact else (
-            "Continue" if self.onboarding else "Save profile"
+        action = (
+            "Open workspace"
+            if self.compact
+            else ("Continue" if self.onboarding else "Save profile")
         )
 
         def restore_controls():

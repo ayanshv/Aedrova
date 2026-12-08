@@ -7,7 +7,6 @@ from PySide6.QtCore import QEvent, QObject, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractButton,
-    QApplication,
     QCheckBox,
     QComboBox,
     QHBoxLayout,
@@ -45,6 +44,7 @@ HINDI = {
     "Open workspace": "कार्यस्थान खोलें",
     "Create a workspace": "कार्यस्थान बनाएँ",
     "Invite teammates": "टीम के सदस्यों को आमंत्रित करें",
+    "Share join code": "जॉइन कोड साझा करें",
     "Workspace settings": "कार्यस्थान की सेटिंग",
     "Archived": "संग्रहीत",
     "Restore workspace": "कार्यस्थान वापस लाएँ",
@@ -96,6 +96,7 @@ HINDI = {
     "Retry translations": "अनुवाद फिर से करें",
     "Search your workspace": "अपने कार्यस्थान में खोजें",
     "Invite teammates…": "टीम के सदस्यों को आमंत्रित करें…",
+    "Share join code…": "जॉइन कोड साझा करें…",
     "Workspace tools": "कार्यस्थान के उपकरण",
     "Team workspace": "टीम का कार्यस्थान",
     "Team channel": "टीम का चैनल",
@@ -128,9 +129,16 @@ class Localizer(QObject):
         self.scan_timer = QTimer(self)
         self.scan_timer.setSingleShot(True)
         self.scan_timer.timeout.connect(self.scan)
-        QApplication.instance().installEventFilter(self)
+        from aedrova.desktop.appfilters import install
+
+        install(self, self.rescan)
         self.changed.connect(self.repaint_messages)
         self.scan_timer.start(0)
+
+    def rescan(self):
+        """Stand-in for the Show and layout events, while application filters are paused."""
+        if not self.applying and not self.scan_timer.isActive():
+            self.scan_timer.start(100)
 
     def bind(self, account):
         account.snapshot_loaded.connect(self.restore_preference)
@@ -259,14 +267,24 @@ class Localizer(QObject):
                     from aedrova.desktop.conversation import markdown_html
 
                     translated = self.text(source)
-                    rendered = markdown_html(
-                        translated,
-                        base_font=widget.font(),
-                        agent=True,
-                        options=widget.property("aedrovaReplyOptions"),
-                        rating=widget.property("aedrovaReplyRating") or "",
-                        file_summary=widget.property("aedrovaFileSummary"),
-                    )
+                    if widget.property("aedrovaPlainReply"):
+                        # Choices and actions live in their own widgets under the answer.
+                        rendered = markdown_html(
+                            translated,
+                            base_font=widget.font(),
+                            agent=True,
+                            documents=widget.property("aedrovaDocuments") or (),
+                        )
+                    else:
+                        rendered = markdown_html(
+                            translated,
+                            base_font=widget.font(),
+                            agent=True,
+                            options=widget.property("aedrovaReplyOptions"),
+                            rating=widget.property("aedrovaReplyRating") or "",
+                            file_summary=widget.property("aedrovaFileSummary"),
+                            documents=widget.property("aedrovaDocuments") or (),
+                        )
                     if widget.text() != rendered:
                         widget.setText(rendered)
                     continue
@@ -573,8 +591,6 @@ def show_language_settings(window):
         def operation():
             clone = None
             try:
-
-
                 clone = service.fork_for_context()
                 if not clone.user or str(clone.user.id) != user_id:
                     return {"error": True}

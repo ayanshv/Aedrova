@@ -93,8 +93,6 @@ class VoicePlayer(QWidget):
         self.player.setSource(QUrl())
         self.player.setAudioOutput(None)
 
-
-
         delete(self.player)
         self.temporary.cleanup()
         self.deleteLater()

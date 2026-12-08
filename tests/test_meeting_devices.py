@@ -13,10 +13,10 @@ from aedrova.meetings.devices import DeviceCheck
 
 class Device:
     def description(self):
-        return 'Test device'
+        return "Test device"
 
     def name(self):
-        return 'Test screen'
+        return "Test screen"
 
 
 class Handle:
@@ -45,7 +45,7 @@ class Backend:
 
     def start(self, kind, device, frame, level, failed):
         if self.broken:
-            raise RuntimeError('Sensitive native/provider details')
+            raise RuntimeError("Sensitive native/provider details")
         handle = Handle()
         self.started.append((kind, handle, frame, level, failed))
         return handle
@@ -67,7 +67,7 @@ def test_opening_setup_never_requests_permission_or_captures(qtbot):
     assert dialog.camera_preview.image.isNull() and dialog.screen_preview.image.isNull()
 
 
-@pytest.mark.parametrize('kind', ['camera', 'microphone', 'screen', 'speaker'])
+@pytest.mark.parametrize("kind", ["camera", "microphone", "screen", "speaker"])
 def test_user_action_starts_only_selected_device_and_stop_releases_it(qtbot, kind):
     backend, check, dialog = setup(qtbot)
     qtbot.mouseClick(dialog.actions[kind], Qt.MouseButton.LeftButton)
@@ -79,7 +79,7 @@ def test_user_action_starts_only_selected_device_and_stop_releases_it(qtbot, kin
 
 def test_closing_during_permission_prompt_cannot_start_capture(qtbot):
     backend, check, dialog = setup(qtbot, delayed=True)
-    qtbot.mouseClick(dialog.actions['camera'], Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(dialog.actions["camera"], Qt.MouseButton.LeftButton)
     dialog.reject()
     backend.pending(True)
     assert check.closed and not backend.started
@@ -87,26 +87,26 @@ def test_closing_during_permission_prompt_cannot_start_capture(qtbot):
 
 def test_cancelled_permission_cannot_resurrect_a_check(qtbot):
     backend, check, dialog = setup(qtbot, delayed=True)
-    qtbot.mouseClick(dialog.actions['camera'], Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(dialog.actions["camera"], Qt.MouseButton.LeftButton)
     old = backend.pending
-    qtbot.mouseClick(dialog.actions['camera'], Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(dialog.actions["camera"], Qt.MouseButton.LeftButton)
     old(True)
-    assert not backend.started and dialog.states['camera'] == 'off'
+    assert not backend.started and dialog.states["camera"] == "off"
 
 
 def test_permission_denial_and_device_failure_do_not_expose_native_details(qtbot):
-    for options in ({'allowed': False}, {'broken': True}):
+    for options in ({"allowed": False}, {"broken": True}):
         backend, check, dialog = setup(qtbot, **options)
-        qtbot.mouseClick(dialog.actions['microphone'], Qt.MouseButton.LeftButton)
-        assert not check.handles and dialog.states['microphone'] == 'off'
-        assert 'Privacy & Security' in dialog.status.text()
-        assert 'Sensitive' not in dialog.status.text()
+        qtbot.mouseClick(dialog.actions["microphone"], Qt.MouseButton.LeftButton)
+        assert not check.handles and dialog.states["microphone"] == "off"
+        assert "Privacy & Security" in dialog.status.text()
+        assert "Sensitive" not in dialog.status.text()
         dialog.reject()
 
 
 def test_close_clears_previews_levels_and_all_resources(qtbot):
     backend, check, dialog = setup(qtbot)
-    for kind in ('camera', 'microphone', 'screen'):
+    for kind in ("camera", "microphone", "screen"):
         qtbot.mouseClick(dialog.actions[kind], Qt.MouseButton.LeftButton)
     image = QImage(64, 48, QImage.Format.Format_RGBA8888)
     image.fill(Qt.GlobalColor.red)
@@ -126,7 +126,7 @@ def test_close_clears_previews_levels_and_all_resources(qtbot):
 
 def test_unplugging_stops_capture_and_refreshes_available_devices(qtbot):
     backend, check, dialog = setup(qtbot)
-    qtbot.mouseClick(dialog.actions['camera'], Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(dialog.actions["camera"], Qt.MouseButton.LeftButton)
     backend.empty = True
     check.devices_changed()
     assert backend.started[0][1].stopped
@@ -135,8 +135,8 @@ def test_unplugging_stops_capture_and_refreshes_available_devices(qtbot):
 
 def test_speaker_test_finishes_automatically(qtbot):
     backend, check, dialog = setup(qtbot)
-    qtbot.mouseClick(dialog.actions['speaker'], Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: 'speaker' not in check.handles, timeout=2000)
+    qtbot.mouseClick(dialog.actions["speaker"], Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: "speaker" not in check.handles, timeout=2000)
     assert backend.started[0][1].stopped
 
 
@@ -148,29 +148,31 @@ def test_empty_inventory_has_no_inert_start_buttons(qtbot):
 
 def test_stop_all_does_not_close_setup(qtbot):
     backend, check, dialog = setup(qtbot)
-    qtbot.mouseClick(dialog.actions['camera'], Qt.MouseButton.LeftButton)
-    stop = next(b for b in dialog.findChildren(QPushButton) if b.text() == 'Stop all')
+    qtbot.mouseClick(dialog.actions["camera"], Qt.MouseButton.LeftButton)
+    stop = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Stop all")
     qtbot.mouseClick(stop, Qt.MouseButton.LeftButton)
     assert not check.closed and not check.handles and dialog.isVisible()
 
 
-@pytest.mark.parametrize('kind', ['UInt8', 'Int16', 'Int32', 'Float'])
+@pytest.mark.parametrize("kind", ["UInt8", "Int16", "Int32", "Float"])
 def test_meter_and_tone_support_real_device_formats(kind):
     tone = speaker_tone(48000, 2, kind)
     assert 0 < audio_level(tone[:65536], kind) <= 12
-    silence = bytes([128]) * 64 if kind == 'UInt8' else bytes(64)
+    silence = bytes([128]) * 64 if kind == "UInt8" else bytes(64)
     assert audio_level(silence, kind) == 0
 
 
 def test_meter_bounds_noise_and_rejects_nonfinite_samples():
-    assert audio_level(struct.pack('<fff', math.nan, math.inf, -math.inf), 'Float') == 0
-    assert audio_level(struct.pack('<ff', 50, -50), 'Float') == 100
-    assert audio_level(b'\xff', 'Int16') == 0
-    assert audio_level(b'anything', 'unknown') == 0
+    assert audio_level(struct.pack("<fff", math.nan, math.inf, -math.inf), "Float") == 0
+    assert audio_level(struct.pack("<ff", 50, -50), "Float") == 100
+    assert audio_level(b"\xff", "Int16") == 0
+    assert audio_level(b"anything", "unknown") == 0
 
 
-@pytest.mark.parametrize('args', [(1000, 1, 'Int16'), (48000, 50, 'Float'),
-                                  (48000, 1, 'unknown'), (48000, 1, 'Float', 20)])
+@pytest.mark.parametrize(
+    "args",
+    [(1000, 1, "Int16"), (48000, 50, "Float"), (48000, 1, "unknown"), (48000, 1, "Float", 20)],
+)
 def test_speaker_test_rejects_unbounded_or_unsupported_formats(args):
     with pytest.raises(ValueError):
         speaker_tone(*args)
@@ -212,7 +214,7 @@ def test_screen_permission_checks_before_prompt_and_denial_is_returned(monkeypat
 
     from aedrova.meetings import permissions
 
-    monkeypatch.setattr(permissions.sys, 'platform', 'darwin')
+    monkeypatch.setattr(permissions.sys, "platform", "darwin")
 
     class Function:
         def __init__(self, result):
@@ -223,8 +225,9 @@ def test_screen_permission_checks_before_prompt_and_denial_is_returned(monkeypat
             return self.result
 
     check, request = Function(True), Function(False)
-    library = SimpleNamespace(CGPreflightScreenCaptureAccess=check,
-                              CGRequestScreenCaptureAccess=request)
+    library = SimpleNamespace(
+        CGPreflightScreenCaptureAccess=check, CGRequestScreenCaptureAccess=request
+    )
     assert permissions.screen_access(library=library)
     assert check.calls == 1 and request.calls == 0
     check.result = False
@@ -234,33 +237,33 @@ def test_screen_permission_checks_before_prompt_and_denial_is_returned(monkeypat
 
 def test_screen_without_frames_times_out_and_stops_capture(qtbot):
     backend, check, dialog = setup(qtbot)
-    dialog.actions['screen'].click()
-    check.watchdogs['screen'].setInterval(1)
-    qtbot.waitUntil(lambda: 'screen' not in check.handles)
+    dialog.actions["screen"].click()
+    check.watchdogs["screen"].setInterval(1)
+    qtbot.waitUntil(lambda: "screen" not in check.handles)
     assert backend.started[0][1].stopped
-    assert 'permission was granted' in dialog.status.text()
-    assert 'System Settings' not in dialog.status.text()
+    assert "permission was granted" in dialog.status.text()
+    assert "System Settings" not in dialog.status.text()
     assert not check.watchdogs
 
 
 def test_first_valid_frame_cancels_watchdog_and_null_frame_does_not(qtbot):
     backend, check, dialog = setup(qtbot)
-    dialog.actions['screen'].click()
+    dialog.actions["screen"].click()
     callback = backend.started[0][2]
     callback(QImage())
-    assert 'screen' in check.watchdogs
+    assert "screen" in check.watchdogs
     callback(QImage(20, 20, QImage.Format.Format_RGBA8888))
-    assert 'screen' not in check.watchdogs and not dialog.screen_preview.image.isNull()
+    assert "screen" not in check.watchdogs and not dialog.screen_preview.image.isNull()
     dialog.close()
     assert not check.watchdogs
 
 
 def test_screen_denial_explains_stale_build_without_starting_capture(qtbot):
     backend, check, dialog = setup(qtbot, allowed=False)
-    dialog.actions['screen'].click()
+    dialog.actions["screen"].click()
     assert not backend.started and not check.handles
-    assert 'has not granted screen access' in dialog.status.text()
-    assert 'remove the old Aedrova entry' in dialog.status.text()
+    assert "has not granted screen access" in dialog.status.text()
+    assert "remove the old Aedrova entry" in dialog.status.text()
 
 
 def test_setup_inherits_explicit_workspace_palette(qtbot):
@@ -268,6 +271,7 @@ def test_setup_inherits_explicit_workspace_palette(qtbot):
     from PySide6.QtWidgets import QWidget
 
     from aedrova.desktop.theme import DARK
+
     parent = QWidget()
     parent.theme = DARK
     qtbot.addWidget(parent)

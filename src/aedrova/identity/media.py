@@ -15,7 +15,6 @@ class MediaClient:
 
     def request(self, path, body=None):
 
-
         timeout = httpx.Timeout(90 if path == "/api/files/verify" else 35, connect=10)
         with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
             with client.stream(

@@ -92,7 +92,7 @@ def maintain(directory, *, now=None, dry_run=False, max_snapshots=3, protected=(
     cursor = root / ".retention-cursor"
     last = ""
     if cursor.is_file() and not cursor.is_symlink() and cursor.stat().st_size <= 36:
-        last = cursor.read_text()
+        last = cursor.read_text(encoding="utf-8")
     candidates = sorted(root.iterdir(), key=lambda p: p.name)
     candidates = [p for p in candidates if p.name > last] + [
         p for p in candidates if p.name <= last
@@ -135,7 +135,7 @@ def maintain(directory, *, now=None, dry_run=False, max_snapshots=3, protected=(
                 }:
                     continue
                 compared += 1
-                source = Path(json.loads(marker.read_text())["source"])
+                source = Path(json.loads(marker.read_text(encoding="utf-8"))["source"])
                 if (
                     source.is_symlink()
                     or not source.is_absolute()
@@ -157,14 +157,12 @@ def maintain(directory, *, now=None, dry_run=False, max_snapshots=3, protected=(
                     continue
                 result["snapshots"].append(str(parent))
                 if not dry_run:
-
                     trash = root / (".expired-" + str(uuid4()))
                     parent.rename(trash)
                     shutil.rmtree(trash)
             finally:
                 lease.close()
         except (OSError, ValueError, KeyError, TypeError):
-
             continue
     if candidates and not dry_run:
         try:

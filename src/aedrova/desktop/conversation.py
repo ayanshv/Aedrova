@@ -3,20 +3,21 @@
 import re
 from collections import OrderedDict
 from datetime import datetime
-from html import escape
 from math import ceil
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
     QAbstractListModel,
-    QEasingCurve,
     QEvent,
+    QLocale,
     QPersistentModelIndex,
     QPoint,
     QPointF,
+    QRect,
     QRectF,
     QSize,
     Qt,
+    QTime,
     QTimer,
     QVariantAnimation,
     Signal,
@@ -24,7 +25,6 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QAbstractTextDocumentLayout,
     QColor,
-    QCursor,
     QFont,
     QFontMetrics,
     QIcon,
@@ -32,13 +32,16 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPalette,
+    QPen,
     QPixmap,
     QTextBlockFormat,
+    QTextCharFormat,
     QTextCursor,
     QTextDocument,
     QTextOption,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QFrame,
     QHBoxLayout,
@@ -48,38 +51,91 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
+    QPushButton,
     QSizePolicy,
     QStyle,
     QStyledItemDelegate,
-    QToolTip,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
+from aedrova.desktop import motion
 from aedrova.desktop.attachment_previews import preview_height
 from aedrova.desktop.brand import paint_brand_mark
 from aedrova.desktop.controls import AppMenu
+from aedrova.desktop.documents import (
+    append_document_cards,
+    plain_markdown,
+    preview_document,
+    save_document,
+    split_documents,
+)
 from aedrova.desktop.emojis import QUICK_EMOJI, pick_emoji
 from aedrova.desktop.materials import SpringButton, system_font
 from aedrova.desktop.response_actions import (
     ACTION_PREFIX,
-    REPLY_ACTION_LABELS,
     SOURCE_PREFIX,
+    HoverTip,
     append_response_actions,
     citations,
+    closing_question,
     compact_citations,
+    reply_action_label,
     reply_anchor_at,
     response_parts,
 )
-from aedrova.desktop.theme import LIGHT, Theme
+from aedrova.desktop.theme import LIGHT, Theme, link_color
 
 MESSAGE_ROLE = Qt.ItemDataRole.UserRole + 1
+UNREAD_HEIGHT = 38  # room above the first unread message for the "New messages" line
+
+
+TEXT_SCALE = 1.0
+
+
+def set_text_scale(value):
+    """Scales every message font. Views must be laid out again after a change."""
+    global TEXT_SCALE
+    TEXT_SCALE = min(1.6, max(0.8, float(value)))
+
+
+CLOCK_FORMAT = "system"
+
+
+def set_clock_format(value):
+    """'system', '12h' or '24h': how times of day read in messages."""
+    global CLOCK_FORMAT
+    CLOCK_FORMAT = value if value in ("system", "12h", "24h") else "system"
 
 
 def font(size=13, bold=False):
-    result = system_font(size)
+    result = system_font(max(9, round(size * TEXT_SCALE)))
     result.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
     return result
+
+
+def paint_unread_line(painter, rect, theme):
+    """A hairline either side of a quiet label, between what you have seen and what you have not."""
+    painter.save()
+    color = QColor(theme.link)
+    hairline = QColor(color)
+    hairline.setAlpha(90)
+    label = "New messages"
+    painter.setFont(font(11, True))
+    width = QFontMetrics(font(11, True)).horizontalAdvance(label)
+    left, right = rect.x() + 28, rect.right() - 28
+    middle = (left + right) / 2
+    y = rect.y() + UNREAD_HEIGHT / 2 + 5
+    painter.setPen(QPen(hairline, 1))
+    painter.drawLine(QPointF(left, y), QPointF(middle - width / 2 - 12, y))
+    painter.drawLine(QPointF(middle + width / 2 + 12, y), QPointF(right, y))
+    painter.setPen(color)
+    painter.drawText(
+        QRectF(middle - width / 2 - 4, y - 11, width + 8, 22), Qt.AlignmentFlag.AlignCenter, label
+    )
+    painter.restore()
 
 
 class ConversationModel(QAbstractListModel):
@@ -102,7 +158,7 @@ class ConversationModel(QAbstractListModel):
             view = self.parent()
             body = view.display_body(message) if hasattr(view, "display_body") else message.body
             return (
-                f"{message.author}, {message.time}. {decision}{body}. "
+                f"{message.author}, {human_time(message.time)}. {decision}{body}. "
                 f"{message.attachment} {len(message.replies)} replies."
             )
         if role == Qt.ItemDataRole.AccessibleDescriptionRole:
@@ -145,8 +201,80 @@ def reaction_chips(message, width, top):
     return result
 
 
+_CODE = re.compile(r"(```.*?```|~~~.*?~~~|`[^`\n]*`)", re.S)
+_BARE_URL = re.compile(r"(?<![\w/@<\[\"'=])(?<!\]\()(https?://[^\s<>]+)", re.I)
+_OPENING = {")": "(", "]": "[", "}": "{"}
+_TRAILING = ".,;:!?'\"*_~"
+
+
+def _link_end(url):
+    """Trim sentence punctuation and an unmatched closing bracket from a pasted address."""
+    while url:
+        last = url[-1]
+        if last in _TRAILING or (last in _OPENING and url.count(last) > url.count(_OPENING[last])):
+            url = url[:-1]
+            continue
+        break
+    return url
+
+
+def autolink_urls(text):
+    """Wrap bare web addresses as <links>, leaving code, existing links and images alone."""
+
+    def wrap(match):
+        url = _link_end(match.group(1))
+        if len(url) <= len("https://") or not urlsplit(url).hostname:
+            return match.group(0)
+        return "<" + url + ">" + match.group(1)[len(url) :]
+
+    pieces = _CODE.split(text)
+    for index in range(0, len(pieces), 2):  # odd pieces are code
+        pieces[index] = _BARE_URL.sub(wrap, pieces[index])
+    return "".join(pieces)
+
+
 def message_urls(body):
     return list(dict.fromkeys(re.findall(r"https?://[^\s<>\)]+", body)))[:3]
+
+
+def human_time(raw, now=None, *, clock_only=False):
+    """'5:00 AM', 'Yesterday 5:00 AM', 'Mon 5:00 AM' or 'Sep 27, 5:00 AM' from a stored time."""
+    moment = None
+    for pattern in ("%Y-%m-%d %H:%M", "%H:%M", "%I:%M %p"):
+        try:
+            moment = datetime.strptime(raw, pattern)
+            break
+        except ValueError:
+            continue
+    if moment is None:
+        return raw
+    if CLOCK_FORMAT == "24h":
+        clock = f"{moment.hour:02d}:{moment.minute:02d}"
+    elif CLOCK_FORMAT == "12h":
+        clock = f"{moment.hour % 12 or 12}:{moment.minute:02d} {'AM' if moment.hour < 12 else 'PM'}"
+    else:
+        clock = QLocale.system().toString(
+            QTime(moment.hour, moment.minute), QLocale.FormatType.ShortFormat
+        )
+    if clock_only or "-" not in raw:
+        return clock
+    now = now or datetime.now()
+    days = (now.date() - moment.date()).days
+    if days == 0:
+        return clock
+    if days == 1:
+        return "Yesterday " + clock
+    if 1 < days < 7:
+        return moment.strftime("%a ") + clock
+    date = f"{moment.strftime('%b')} {moment.day}"
+    if moment.year != now.year:
+        date += f" {moment.year}"
+    return date + ", " + clock
+
+
+def agent_words(body):
+    """What the agent said, without its choices or the documents it created."""
+    return split_documents(response_parts(body)[0])[0]
 
 
 class SafeDocument(QTextDocument):
@@ -159,48 +287,99 @@ def markdown_document(text, *, base_font=None):
     document = SafeDocument()
     if base_font is not None:
         document.setDefaultFont(base_font)
-    document.setMarkdown(text, QTextDocument.MarkdownFeature.MarkdownNoHTML)
+    document.setMarkdown(autolink_urls(text), QTextDocument.MarkdownFeature.MarkdownNoHTML)
     return document
 
 
 def space_agent_response(document):
+    """Agent replies read as quiet, scannable text: headings become bold lead-ins."""
+    base = document.defaultFont().pointSizeF()
     block = document.begin()
     while block.isValid():
+        lists = block.textList()
+        if lists is not None:
+            shape = lists.format()
+            if shape.indent() > 1:
+                shape.setIndent(1)
+                lists.setFormat(shape)
         layout = block.blockFormat()
         list_item = block.textList() is not None
-        top_margin = 14 if layout.headingLevel() else 6
+        heading = bool(layout.headingLevel())
+        top_margin = 10 if heading else 6
         if block.blockNumber() == 0 or list_item:
             top_margin = 0
+        if heading:
+            layout.setHeadingLevel(0)
         layout.setTopMargin(top_margin)
-        layout.setBottomMargin(3 if list_item else 6)
+        layout.setBottomMargin(2 if heading else 4 if list_item else 8)
         layout.setLineHeight(130, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
         layout.setNonBreakableLines(False)
-        QTextCursor(block).setBlockFormat(layout)
+        cursor = QTextCursor(block)
+        cursor.setBlockFormat(layout)
+        if heading:
+            cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
+            cursor.movePosition(
+                QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor
+            )
+            quiet = QTextCharFormat()
+            quiet.setFontWeight(QFont.Weight.DemiBold)
+            if base > 0:
+                quiet.setFontPointSize(base)
+            cursor.mergeCharFormat(quiet)
         block = block.next()
 
 
-def markdown_html(text, *, base_font=None, agent=False, options=None, rating="", file_summary=None):
+def markdown_html(
+    text,
+    *,
+    base_font=None,
+    agent=False,
+    options=None,
+    rating="",
+    file_summary=None,
+    show_choices=True,
+    copied=False,
+    documents=(),
+):
     document = markdown_document(text, base_font=base_font)
     action_images = set()
     if options is not None:
         palette = QApplication.palette()
         dark = palette.color(QPalette.ColorRole.Window).lightness() < 128
         action_images = append_response_actions(
-            document, options, rating,
-            choice_color="#8fbcff" if dark else "#1759bf",
+            document,
+            options,
+            rating,
+            choice_color=link_color(dark),
             action_color=palette.color(QPalette.ColorRole.PlaceholderText).name(),
             file_summary=file_summary,
             card_background=palette.color(QPalette.ColorRole.AlternateBase).name(),
+            show_choices=show_choices,
+            copied=copied,
+            documents=documents,
         )
     elif agent:
         compact_citations(document, color=QApplication.palette().link().color().name())
+        if documents:
+            append_document_cards(
+                QTextCursor(document),
+                documents,
+                prefix=ACTION_PREFIX,
+                link_color=QApplication.palette().link().color().name(),
+                background=QApplication.palette().color(QPalette.ColorRole.AlternateBase).name(),
+            )
     if agent:
         space_agent_response(document)
+
     def keep_action_image(match):
         source = re.search(r'\bsrc="([^"]+)"', match.group())
         return match.group() if source and source[1] in action_images else ""
 
     return re.sub(r"<img\b[^>]*>", keep_action_image, document.toHtml(), flags=re.IGNORECASE)
+
+
+def choice_card_height(count):
+    return count * 45 + 52 + 8
 
 
 class MessageDelegate(QStyledItemDelegate):
@@ -215,13 +394,24 @@ class MessageDelegate(QStyledItemDelegate):
         display = self.view.display_body(message)
         hint = self.view.translation_hint(message)
         rating = self.view.reply_feedback.get(message.id, "")
+        copied = message.id in self.view.reply_copied
         summary = self.view.build_summaries.get(message.id, (None, None, None))[1]
-        key = (message.id, display, hint, width, self.theme.name, message.agent, rating, summary)
+        key = (
+            message.id,
+            display,
+            hint,
+            width,
+            self.theme.name,
+            message.agent,
+            rating,
+            summary,
+            copied,
+        )
         if key not in self.documents:
             document = SafeDocument()
             document.setDefaultFont(font(14))
             document.setDefaultStyleSheet(
-                "a { color: " + self.theme.accent + "; } pre { white-space: pre-wrap; }"
+                "a { color: " + self.theme.link + "; } pre { white-space: pre-wrap; }"
             )
             document.setDocumentMargin(0)
             wrap = document.defaultTextOption()
@@ -240,30 +430,19 @@ class MessageDelegate(QStyledItemDelegate):
                 hint = ""
             if hint:
                 text += "\n\n_" + hint + "_"
-            document.setMarkdown(text, QTextDocument.MarkdownFeature.MarkdownNoHTML)
-            previews = ""
-            for url in message_urls(message.body) if not message.agent else ():
-                parsed = urlsplit(url)
-                if parsed.hostname:
-                    title = parsed.hostname + (parsed.path[:70] if parsed.path != "/" else "")
-                    previews += (
-                        '<p style="margin-top:12px;">↗ <a href="'
-                        + escape(url, quote=True)
-                        + '">'
-                        + escape(title)
-                        + "</a><br><small>Link preview</small></p>"
-                    )
-            if previews:
-                preview_cursor = QTextCursor(document)
-                preview_cursor.movePosition(QTextCursor.MoveOperation.End)
-                preview_cursor.insertHtml(previews)
+            document.setMarkdown(autolink_urls(text), QTextDocument.MarkdownFeature.MarkdownNoHTML)
             if message.agent:
                 append_response_actions(
-                    document, response_parts(message.body)[1], rating,
-                    choice_color="#8fbcff" if self.theme.name == "dark" else "#1759bf",
+                    document,
+                    response_parts(message.body)[1],
+                    rating,
+                    choice_color=link_color(self.theme.name == "dark"),
                     action_color=self.theme.secondary,
                     file_summary=summary,
                     card_background=self.theme.surface,
+                    show_choices=False,  # the newest reply offers buttons instead
+                    copied=copied,
+                    documents=split_documents(response_parts(message.body)[0])[1],
                 )
                 space_agent_response(document)
             block = document.begin()
@@ -283,21 +462,26 @@ class MessageDelegate(QStyledItemDelegate):
                     fragment = fragments.fragment()
                     if fragment.isValid() and fragment.charFormat().isAnchor():
                         action = fragment.charFormat().anchorHref()
-                        color = self.theme.accent
+                        color = self.theme.link
                         if action.startswith(ACTION_PREFIX):
-                            if not action.startswith(ACTION_PREFIX + "choice-"):
+                            if not action.startswith(
+                                (ACTION_PREFIX + "choice-", ACTION_PREFIX + "document-")
+                            ):
                                 color = self.theme.muted
                             elif self.theme.name == "dark":
-                                color = "#8fbcff"
-                        anchor_ranges.append((fragment.position(), fragment.length(), color))
+                                color = link_color(True)
+                        web = urlsplit(action).scheme in ("http", "https")
+                        anchor_ranges.append((fragment.position(), fragment.length(), color, web))
                     fragments += 1
                 block = block.next()
-            for start, length, color in anchor_ranges:
+            for start, length, color, web in anchor_ranges:
                 cursor = QTextCursor(document)
                 cursor.setPosition(start)
                 cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
                 style = cursor.charFormat()
                 style.setForeground(QColor(color))
+                if web:
+                    style.setFontUnderline(True)  # an address reads as a link, as in any messenger
                 cursor.mergeCharFormat(style)
             document.setTextWidth(width)
             self.documents[key] = document
@@ -306,11 +490,17 @@ class MessageDelegate(QStyledItemDelegate):
         self.documents.move_to_end(key)
         return self.documents[key]
 
+    def unread_extra(self, index):
+        message = index.data(MESSAGE_ROLE)
+        return UNREAD_HEIGHT if message and message.id == getattr(self.view, "unread_id", "") else 0
+
     def grouped(self, index):
         """Group nearby messages by actual sender, without merging their data or actions."""
         if index.row() == 0:
             return False
         message = index.data(MESSAGE_ROLE)
+        if message.id == getattr(self.view, "unread_id", ""):
+            return False
         previous = index.model().index(index.row() - 1, 0).data(MESSAGE_ROLE)
         if (
             not previous
@@ -341,7 +531,8 @@ class MessageDelegate(QStyledItemDelegate):
         return False
 
     def body_offset(self, index):
-        return 5 if self.grouped(index) else 14 + QFontMetrics(font(14, True)).height() + 6
+        base = 5 if self.grouped(index) else 14 + QFontMetrics(font(14, True)).height() + 6
+        return base + self.unread_extra(index)
 
     def sizeHint(self, option, index):  # noqa: N802
         message = index.data(MESSAGE_ROLE)
@@ -354,6 +545,9 @@ class MessageDelegate(QStyledItemDelegate):
         )
         chips = reaction_chips(message, width, 0)
         reaction_height = int(chips[-1][0].bottom()) + 8 if chips else 0
+        options = self.view.interactive_choices(message)
+        if options:
+            extra += choice_card_height(len(options))
         return QSize(
             width,
             self.body_offset(index) + ceil(document.size().height()) + extra + 10 + reaction_height,
@@ -368,20 +562,20 @@ class MessageDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = option.rect
         painter.setClipRect(rect)
+        extra = self.unread_extra(index)
+        if extra:
+            paint_unread_line(painter, rect, t)
+            rect = rect.adjusted(0, extra, 0, 0)
+        offset = self.body_offset(index) - extra
         animation = self.view.send_animations.get(message.id)
-        if animation is not None:
+        if animation is not None:  # a rise into place, never a scale: text stays sharp
             progress = float(animation.currentValue() or 0)
-            scale = 0.96 + 0.04 * progress
-            origin = QRectF(rect).bottomRight()
-            painter.translate(origin.x(), origin.y() + 12 * (1 - progress))
-            painter.scale(scale, scale)
-            painter.translate(-origin.x(), -origin.y())
-            painter.setOpacity(0.4 + 0.6 * progress)
+            painter.translate(0, round(animation.rise * (1 - progress)))
+            painter.setOpacity(progress)
         selected = option.state & QStyle.StateFlag.State_Selected
         hovered = option.state & QStyle.StateFlag.State_MouseOver
-        if (selected or hovered) and t.name == "light":
-            painter.fillRect(rect, QColor(t.surface))
-        if selected and t.name == "dark":
+        # No block behind a message: its edges showed as hard lines across the background.
+        if selected:
             painter.fillRect(
                 QRectF(rect.x() + 8, rect.y() + 12, 2, rect.height() - 24), QColor(t.accent)
             )
@@ -394,14 +588,14 @@ class MessageDelegate(QStyledItemDelegate):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(focus, 7, 7)
         grouped = self.grouped(index)
-        x, y = rect.x() + 74, rect.y() + self.body_offset(index)
+        x, y = rect.x() + 74, rect.y() + offset
         if grouped and hovered:
             painter.setPen(QColor(t.secondary))
             painter.setFont(font(9))
             painter.drawText(
-                QRectF(rect.x() + 10, rect.y() + 5, 54, 18),
+                QRectF(rect.x() + 6, rect.y() + 5, 62, 18),
                 Qt.AlignmentFlag.AlignCenter,
-                message.time[-5:],
+                human_time(message.time, clock_only=True),
             )
         if not grouped:
             x, y = rect.x() + 28, rect.y() + 14
@@ -440,7 +634,7 @@ class MessageDelegate(QStyledItemDelegate):
             badge_width = 76 if message.decision else 0
             delivery = message.delivery
             timestamp = delivery or (
-                message.time
+                human_time(message.time)
                 + (" · edited" if message.edited else "")
                 + (" · pinned" if message.pinned else "")
                 + (" · saved" if message.saved else "")
@@ -492,7 +686,7 @@ class MessageDelegate(QStyledItemDelegate):
                 )
         document = self.document(message, rect.width() - 94)
         painter.save()
-        painter.translate(rect.x() + 74, rect.y() + self.body_offset(index))
+        painter.translate(rect.x() + 74, rect.y() + offset)
         self.view.paint_text_selection(painter, message, document)
         context = QAbstractTextDocumentLayout.PaintContext()
         context.palette.setColor(
@@ -501,7 +695,7 @@ class MessageDelegate(QStyledItemDelegate):
         document.documentLayout().draw(painter, context)
         painter.restore()
         x = rect.x() + 74
-        bottom = rect.y() + self.body_offset(index) + document.size().height()
+        bottom = rect.y() + offset + document.size().height()
         if message.attachment:
             voice = message.attachment.lower().endswith(".wav")
             playback = getattr(self.view, "voice_playback", {})
@@ -563,7 +757,6 @@ class MessageDelegate(QStyledItemDelegate):
                         Qt.TransformationMode.SmoothTransformation,
                     )
 
-
                     painter.fillRect(
                         QRectF(
                             area.x(),
@@ -613,6 +806,101 @@ class MessageDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class UnreadJump(QToolButton):
+    """A small round up arrow that returns to the first unread message."""
+
+    SIZE = 34
+
+    def __init__(self, view):
+        super().__init__(view.viewport())
+        self.view = view
+        self.setObjectName("UnreadJump")
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Jump to first unread message")
+        self.setAccessibleName("Jump to first unread message")
+        self.hide()
+
+    def paintEvent(self, event):  # noqa: N802
+        t = self.view.delegate.theme
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        painter.setBrush(QColor(t.surface))
+        painter.setPen(QPen(QColor(t.border), 1))
+        painter.drawEllipse(box)
+        painter.setPen(QPen(QColor(t.link), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        cx, cy = box.center().x(), box.center().y()
+        painter.drawLine(QPointF(cx, cy + 6), QPointF(cx, cy - 6))
+        painter.drawLine(QPointF(cx - 5, cy - 1), QPointF(cx, cy - 6))
+        painter.drawLine(QPointF(cx + 5, cy - 1), QPointF(cx, cy - 6))
+
+
+class WorkingPill(QPushButton):
+    """A small, quiet cue that the agent is still working, shown when its feed is off screen.
+
+    It is the same four dots as the live feed and the latest step, nothing more. Clicking it
+    returns to the live end of the conversation.
+    """
+
+    HEIGHT = 32
+    PAD = 12
+    ARROW = 22
+
+    def __init__(self, view):
+        super().__init__(view.viewport())
+        from aedrova.desktop.agent_components import FourDots
+
+        self.view = view
+        self.setObjectName("WorkingPill")
+        self.setFixedHeight(self.HEIGHT)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName("The agent is still working. Show the latest.")
+        self.dots = FourDots(self, spacing=7, radius=2.2)
+        self.dots.move(self.PAD, (self.HEIGHT - self.dots.height()) // 2)
+        self.hide()
+
+    def set_waiting(self, waiting):
+        """Waiting for the person is not working: the dots rest and the colour changes."""
+        self.setProperty("waiting", bool(waiting))
+        self.dots.set_resting(bool(waiting))
+        self.update()
+
+    def fit(self, available):
+        """Wide enough for the step, never wider than the list."""
+        metrics = self.fontMetrics()
+        room = max(120, available - 24)
+        left = self.PAD + self.dots.width() + 8
+        wanted = left + metrics.horizontalAdvance(self.text()) + self.ARROW + self.PAD + 8
+        width = min(room, wanted)
+        self.setFixedWidth(max(width, left + self.ARROW + self.PAD + 40))
+
+    def paintEvent(self, event):  # noqa: N802
+        t = self.view.delegate.theme
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        painter.setBrush(QColor(t.surface))
+        painter.setPen(QPen(QColor(t.border), 1))
+        painter.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        left = self.PAD + self.dots.width() + 8
+        painter.setPen(QColor(t.link if self.property("waiting") else t.secondary))
+        painter.setFont(self.font())
+        text = self.fontMetrics().elidedText(
+            self.text(), Qt.TextElideMode.ElideRight, self.width() - left - self.ARROW - self.PAD
+        )
+        painter.drawText(
+            QRectF(left, 0, self.width() - left, self.height()),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            text,
+        )
+        painter.setPen(QPen(QColor(t.muted), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        cx, cy = self.width() - self.PAD - 4, self.height() / 2
+        painter.drawLine(QPointF(cx - 4, cy - 2), QPointF(cx, cy + 2))
+        painter.drawLine(QPointF(cx + 4, cy - 2), QPointF(cx, cy + 2))
+
+
 class MessageView(QListView):
     thread_requested = Signal(str)
     reaction_requested = Signal(str, str, bool)
@@ -621,6 +909,7 @@ class MessageView(QListView):
     files_dropped = Signal(list)
     link_requested = Signal(str)
     agent_choice_requested = Signal(str, str)
+    agent_choice_submitted = Signal(str, str, bool, str)
 
     def __init__(self, parent=None, *, allow_threads=True):
         super().__init__(parent)
@@ -630,7 +919,10 @@ class MessageView(QListView):
         self._scroll_timer = QTimer(self)
         self._scroll_timer.setSingleShot(True)
         self._scroll_timer.timeout.connect(self._finish_scroll)
-        self.verticalScrollBar().rangeChanged.connect(lambda *_: self._scroll_timer.start(0))
+        self.verticalScrollBar().rangeChanged.connect(self._schedule_scroll)
+        self.verticalScrollBar().valueChanged.connect(
+            lambda *_: self._schedule_scroll() if self._following_bottom() else None
+        )
         self.verticalScrollBar().sliderPressed.connect(self._cancel_scroll)
         self.verticalScrollBar().actionTriggered.connect(lambda *_: self._cancel_scroll())
         self.agent_feed = None
@@ -639,6 +931,8 @@ class MessageView(QListView):
         self.agent_anchor = None
         self.bud_avatars = {}
         self.reply_feedback = {}
+        self.reply_copied = set()
+        self.answered_choices = set()
         self.build_summaries = OrderedDict()
         self.source_messages = []
         self.text_selection = None
@@ -663,6 +957,17 @@ class MessageView(QListView):
         self.setModel(self.conversation_model)
         self.delegate = MessageDelegate(self)
         self.setItemDelegate(self.delegate)
+        self.unread_id = ""
+        self.unread_jump = UnreadJump(self)
+        self.unread_jump.clicked.connect(self.jump_to_unread)
+        self.verticalScrollBar().valueChanged.connect(lambda *_: self.update_unread_jump())
+        self.agent_working = False
+        self.agent_hint = ""
+        self.jump_animation = None
+        self.working_pill = WorkingPill(self)
+        self.working_pill.clicked.connect(self.show_latest)
+        self.verticalScrollBar().valueChanged.connect(lambda *_: self.update_working_pill())
+        self.verticalScrollBar().rangeChanged.connect(lambda *_: self.update_working_pill())
         self.clicked.connect(self._clicked_message)
         self.reaction_bar = QFrame(self.viewport())
         self.reaction_bar.setObjectName("ReactionBar")
@@ -819,7 +1124,6 @@ class MessageView(QListView):
                 event.accept()
                 return
 
-
             hit = self.text_hit(event.position().toPoint())
             if hit:
                 index, document, _ = hit
@@ -872,9 +1176,16 @@ class MessageView(QListView):
             self.activate_reply_action(message.id, message.author, message.body, link)
             return True
         if link and urlsplit(link).scheme in ("https", "http"):
-            self.link_requested.emit(link)
+            self.open_link(link)
             return True
         return False
+
+    def open_link(self, url):
+        """A tapped address goes straight to the site in the person's browser."""
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl(url))
 
     def activate_reply_action(self, identifier, author, raw, link, *, row=None):
         if link.startswith(SOURCE_PREFIX):
@@ -885,13 +1196,15 @@ class MessageView(QListView):
         action = link.removeprefix(ACTION_PREFIX)
         body, options = response_parts(raw)
         if action in ("copy", "copy-markdown"):
-            text = body if action == "copy-markdown" else markdown_document(body).toPlainText()
+            text = plain_markdown(body)
+            if action == "copy":
+                text = markdown_document(text).toPlainText()
             if options:
                 text += "\n\n" + "\n".join(f"{i}. {option}" for i, option in enumerate(options, 1))
             QApplication.clipboard().setText(text)
-            window = self.window()
-            if hasattr(window, "notify"):
-                window.notify("Response copied.")
+            self.show_copied(identifier, row)
+        elif action.startswith("document-"):
+            self.open_document(body, action.removeprefix("document-"))
         elif action in ("good", "bad"):
             rating = "" if self.reply_feedback.get(identifier) == action else action
             self.reply_feedback[identifier] = rating
@@ -901,34 +1214,6 @@ class MessageView(QListView):
                 self.agent_feed.changed.emit()
             else:
                 self.viewport().update()
-        elif action == "more":
-            menu = AppMenu(self)
-            for key, label in (
-                ("copy", "Copy response"),
-                ("copy-markdown", "Copy as Markdown"),
-                ("good", "Good response"),
-                ("bad", "Bad response"),
-            ):
-                menu.addAction(
-                    label,
-                    lambda checked=False, key=key: self.activate_reply_action(
-                        identifier, author, raw, ACTION_PREFIX + key, row=row
-                    ),
-                )
-            for option in options:
-                menu.addAction(
-                    option.replace("&", "&&"),
-                    lambda checked=False, option=option:
-                    self.agent_choice_requested.emit(author, option),
-                )
-            if identifier in self.build_summaries:
-                menu.addAction(
-                    "View changes",
-                    lambda: self.activate_reply_action(
-                        identifier, author, raw, ACTION_PREFIX + "changes", row=row
-                    ),
-                )
-            menu.exec(QCursor.pos())
         elif action == "changes":
             item = self.build_summaries.get(identifier)
             window = self.window()
@@ -938,6 +1223,38 @@ class MessageView(QListView):
             index = int(action[7:])
             if index < len(options):
                 self.agent_choice_requested.emit(author, options[index])
+
+    def open_document(self, body, action):
+        index, _, what = action.partition("-")
+        documents = split_documents(body)[1]
+        if index.isdigit() and int(index) < len(documents):
+            if what == "pdf":
+                save_document(self, *documents[int(index)])
+            elif what == "preview":
+                preview_document(self, *documents[int(index)])
+
+    def show_copied(self, identifier, row=None):
+        """The copy icon becomes a check for a moment, right where the person clicked."""
+
+        def refresh():
+            if row is not None:
+                row.copied = identifier in self.reply_copied
+                row.set_message(row.summary)
+                self.agent_feed.changed.emit()
+            else:
+                self.viewport().update()
+
+        self.reply_copied.add(identifier)
+        refresh()
+
+        def revert():
+            if not isValid(self):
+                return
+            self.reply_copied.discard(identifier)
+            if row is None or isValid(row):
+                refresh()
+
+        QTimer.singleShot(1600, self, revert)  # tied to the view, so it never outlives it
 
     def remember_build_summary(self, identifier, workspace, summary, open_changes):
         self.build_summaries[identifier] = (workspace, summary, open_changes)
@@ -965,9 +1282,9 @@ class MessageView(QListView):
                 return
             from aedrova.desktop.collaboration import message_link
 
-            window.collaboration.open_link(message_link(
-                workspace, source["channel_id"], source.get("message_id", identifier)
-            ))
+            window.collaboration.open_link(
+                message_link(workspace, source["channel_id"], source.get("message_id", identifier))
+            )
 
         def fetch():
             try:
@@ -1008,20 +1325,52 @@ class MessageView(QListView):
         if emoji:
             self.react(identifier, emoji)
 
+    def action_under(self, position):
+        """(link, tooltip) for the reply action icon under the pointer, else None."""
+        hit = self.text_hit(position)
+        if not hit:
+            return None
+        index, document, _ = hit
+        rect = self.visualRect(index)
+        point = QPointF(
+            position.x() - rect.x() - 74,
+            position.y() - rect.top() - self.delegate.body_offset(index),
+        )
+        link = reply_anchor_at(document, point)
+        message = index.data(MESSAGE_ROLE)
+        label = reply_action_label(
+            link,
+            copied=message.id in self.reply_copied,
+            rating=self.reply_feedback.get(message.id, ""),
+        )
+        return (link, label) if label else None
+
+    def web_link_under(self, position):
+        hit = self.text_hit(position)
+        if not hit:
+            return False
+        index, document, _ = hit
+        rect = self.visualRect(index)
+        link = document.documentLayout().anchorAt(
+            QPointF(
+                position.x() - rect.x() - 74,
+                position.y() - rect.top() - self.delegate.body_offset(index),
+            )
+        )
+        return bool(link) and urlsplit(link).scheme in ("http", "https")
+
+    def update_action_tip(self, position):
+        found = self.action_under(position)
+        if getattr(self, "hover_tip", None) is None:
+            self.hover_tip = HoverTip(self)
+        if found:
+            self.hover_tip.move(found, found[1], self.viewport())
+        else:
+            self.hover_tip.leave()
+
     def viewportEvent(self, event):  # noqa: N802
-        if event.type() == QEvent.Type.ToolTip:
-            hit = self.text_hit(event.pos())
-            if hit:
-                index, document, _ = hit
-                rect = self.visualRect(index)
-                point = QPointF(
-                    event.pos().x() - rect.x() - 74,
-                    event.pos().y() - rect.top() - self.delegate.body_offset(index),
-                )
-                title = REPLY_ACTION_LABELS.get(reply_anchor_at(document, point))
-                if title:
-                    QToolTip.showText(event.globalPos(), title, self.viewport())
-                    return True
+        if event.type() == QEvent.Type.ToolTip and self.action_under(event.pos()):
+            return True  # the paced tooltip above is the only one shown over these icons
         return super().viewportEvent(event)
 
     def mouseMoveEvent(self, event):  # noqa: N802
@@ -1037,6 +1386,12 @@ class MessageView(QListView):
             self.reaction_bar.hide()
             return
         super().mouseMoveEvent(event)
+        self.update_action_tip(event.position().toPoint())
+        self.viewport().setCursor(
+            Qt.CursorShape.PointingHandCursor
+            if self.web_link_under(event.position().toPoint())
+            else Qt.CursorShape.ArrowCursor
+        )
         index = self.indexAt(event.position().toPoint())
         if not index.isValid():
             self.reaction_bar.hide()
@@ -1056,6 +1411,8 @@ class MessageView(QListView):
         self.reaction_bar.raise_()
 
     def leaveEvent(self, event):  # noqa: N802
+        if getattr(self, "hover_tip", None) is not None:
+            self.hover_tip.leave()
         if not self.reaction_bar.underMouse():
             self.reaction_bar.hide()
         super().leaveEvent(event)
@@ -1225,7 +1582,7 @@ class MessageView(QListView):
         self._scroll_target = QPersistentModelIndex(index)
         self._scroll_hint = hint
         super().scrollTo(index, hint)
-        self._scroll_timer.start(0)
+        self._schedule_scroll()
 
     def scrollToBottom(self):  # noqa: N802
         if self.model() is not None and self.model().rowCount():
@@ -1234,6 +1591,18 @@ class MessageView(QListView):
                 QListView.ScrollHint.PositionAtBottom,
             )
 
+    def _schedule_scroll(self, *_):
+        if not self._scroll_timer.isActive():
+            self._scroll_timer.start(16)
+
+    def _following_bottom(self):
+        return (
+            self._scroll_target is not None
+            and self._scroll_target.isValid()
+            and self._scroll_hint == QListView.ScrollHint.PositionAtBottom
+            and self._scroll_target.row() == self.model().rowCount() - 1
+        )
+
     def _finish_scroll(self):
         if self._scroll_target is None:
             return
@@ -1241,14 +1610,10 @@ class MessageView(QListView):
             self._scroll_target = None
             return
         index = self.model().index(self._scroll_target.row())
-        super().scrollTo(index, self._scroll_hint)
-        if (
-            self._scroll_hint == QListView.ScrollHint.PositionAtBottom
-            and self.visualRect(index).height() > self.viewport().height()
-        ):
+        if self._following_bottom():
             self.verticalScrollBar().setValue(self.verticalScrollBar().maximum())
-
-
+            return
+        super().scrollTo(index, self._scroll_hint)
 
         if (
             self._scroll_hint != QListView.ScrollHint.PositionAtBottom
@@ -1261,8 +1626,7 @@ class MessageView(QListView):
 
     def wheelEvent(self, event):  # noqa: N802
         self._scroll_target = None
-
-
+        self.stop_jump()  # the person is steering now
 
         pixel, angle = event.pixelDelta(), event.angleDelta()
         if event.modifiers() & (
@@ -1293,16 +1657,24 @@ class MessageView(QListView):
             super().wheelEvent(event)
 
     def animate_sent(self, identifier):
-        """A short, compositor-free message pop; reduced motion stays instantaneous."""
-        if getattr(self.window(), "reduced_motion", False):
-            return
+        """A message you send travels up from the composer and settles into the conversation.
+
+        With reduced motion it only fades in, briefly, without moving.
+        """
         if identifier in self.send_animations:
             return
+        if getattr(self.window(), "reduced_motion", False) or motion.reduced():
+            motion.take_departure()  # nothing travels; the message simply appears
+            return
+        # Words the person just sent fly here from the composer; anything else, such as a
+        # teammate's message, rises a few points into place.
+        departure = motion.take_departure()
         animation = QVariantAnimation(self)
-        animation.setDuration(260)
+        animation.rise = 0 if departure else motion.RISE
+        animation.setDuration(motion.LAND if departure else motion.BASE)
         animation.setStartValue(0.0)
         animation.setEndValue(1.0)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setEasingCurve(motion.ease_out())
         animation.valueChanged.connect(lambda _: self.viewport().update())
         self.send_animations[identifier] = animation
 
@@ -1312,7 +1684,45 @@ class MessageView(QListView):
             self.viewport().update()
 
         animation.finished.connect(finished)
-        animation.start()
+        if departure is None:
+            animation.start()
+            return
+        # The row waits, unseen, while the words travel to it; then it takes over.
+        QTimer.singleShot(0, self, lambda: self.land(identifier, departure, animation))
+
+    def land(self, identifier, departure, animation):
+        """Fly the sent words from the composer to where this message's text begins."""
+        if self.send_animations.get(identifier) is not animation:
+            return
+        self.scrollToBottom()
+        landing = self.landing_point(identifier)
+        if landing is None:
+            animation.start()  # nowhere visible to land: it simply fades in
+            return
+        last = [landing]
+
+        def target():
+            # Asked on every frame: the list scrolls, and is rebuilt, while the words travel.
+            found = self.landing_point(identifier)
+            if found is not None:
+                last[0] = found
+            return last[0]
+
+        motion.fly(self.window(), departure, target, animation.start)
+
+    def landing_point(self, identifier):
+        """Screen position of a message's first letter, if it is on screen."""
+        model = self.model()
+        for row in range(model.rowCount() - 1, max(-1, model.rowCount() - 60), -1):
+            index = model.index(row, 0)
+            if getattr(index.data(MESSAGE_ROLE), "id", None) != identifier:
+                continue
+            rect = self.visualRect(index)
+            if rect.isEmpty() or not self.viewport().rect().intersects(rect):
+                return None
+            offset = self.delegate.body_offset(index)
+            return self.viewport().mapToGlobal(QPoint(rect.x() + 74, rect.y() + offset))
+        return None
 
     def set_theme(self, theme: Theme):
         self.delegate.theme = theme
@@ -1341,6 +1751,7 @@ class MessageView(QListView):
     def set_agent_visible(self, visible):
         self.agent_visible = visible
         self.show_messages(self.source_messages)
+        self.update_working_pill()
 
     def refresh_agent(self):
         if not self.agent_feed.toPlainText():
@@ -1353,6 +1764,23 @@ class MessageView(QListView):
             self.agent_message_id = "agent-" + str(uuid4())
             self.agent_anchor = self.source_messages[-1].id if self.source_messages else None
         self.show_messages(self.source_messages, force=True)
+        self.update_working_pill()
+        # Rows added just now are not shown yet, so they were not counted. Ask once more
+        # when they are, or the end of the message ends up beyond what can be scrolled.
+        QTimer.singleShot(0, self, self.confirm_agent_height)
+
+    def confirm_agent_height(self):
+        if not self.agent_visible or not self.agent_message_id or not self.agent_feed:
+            return
+        width = self.viewport().width()
+        measured = getattr(self.agent_feed, "measured", None)
+        if measured is not None and measured[0] == self.agent_feed.measured_state(width):
+            return
+        bar = self.verticalScrollBar()
+        at_bottom = self._following_bottom() or bar.value() >= bar.maximum() - 24
+        self.doItemsLayout()
+        if at_bottom:
+            self.scrollToBottom()
 
     def reader_localizer(self):
         node = self
@@ -1364,7 +1792,7 @@ class MessageView(QListView):
         return None
 
     def display_body(self, message):
-        body = response_parts(message.body)[0] if message.agent else message.body
+        body = agent_words(message.body) if message.agent else message.body
         localizer = self.reader_localizer()
         if not localizer or message.id in localizer.originals or message.unsent:
             return body
@@ -1376,7 +1804,7 @@ class MessageView(QListView):
             return ""
         from aedrova.localization import LANGUAGES
 
-        original = response_parts(message.body)[0] if message.agent else message.body
+        original = agent_words(message.body) if message.agent else message.body
         translated = self.display_body(message)
         if translated != original:
             return (
@@ -1399,6 +1827,48 @@ class MessageView(QListView):
             else:
                 localizer.originals.add(identifier)
             self.show_messages(self.source_messages, force=True)
+
+    def interactive_choices(self, message):
+        """Options to offer as buttons: only under the newest, still-unanswered agent reply."""
+        rows = self.conversation_model.messages
+        if (
+            not self.allow_threads
+            or not rows
+            or rows[-1].id != message.id
+            or not message.agent
+            or message.id == self.agent_message_id
+            or message.id in self.answered_choices
+        ):
+            return ()
+        return response_parts(message.body)[1]
+
+    def sync_choice_card(self):
+        rows = self.conversation_model.messages
+        if not rows:
+            return
+        message = rows[-1]
+        options = self.interactive_choices(message)
+        if not options:
+            return
+        from aedrova.desktop.agent_components import ChoiceCard
+
+        holder = QWidget()
+        holder.setAutoFillBackground(False)
+        layout = QVBoxLayout(holder)
+        layout.setContentsMargins(74, 0, 20, 4)
+        layout.addStretch()
+        card = ChoiceCard(options)
+        card.setFixedHeight(choice_card_height(len(options)) - 8)
+        layout.addWidget(card)
+        author = message.author
+
+        def chosen(value, free, identifier=message.id):
+            self.answered_choices.add(identifier)
+            self.agent_choice_submitted.emit(author, value, free, closing_question(message.body))
+            self.show_messages(self.source_messages, force=True)
+
+        card.chosen.connect(chosen)
+        self.setIndexWidget(self.model().index(len(rows) - 1), holder)
 
     def show_messages(self, messages, *, force=False):
         from aedrova.desktop.state import Message
@@ -1424,14 +1894,12 @@ class MessageView(QListView):
         if not force and self.conversation_model.messages == rows:
             return
         bar = self.verticalScrollBar()
-        at_bottom = bar.value() >= bar.maximum() - 4
+        at_bottom = self._following_bottom() or bar.value() >= bar.maximum() - 4
         index = self.indexAt(QPoint(self.viewport().width() // 2, 1))
         anchor = index.data(MESSAGE_ROLE).id if index.isValid() else None
         offset = self.visualRect(index).top() if index.isValid() else 0
         self._scroll_target = None
         if self.agent_feed:
-
-
             self.agent_feed.hide()
             self.agent_feed.setParent(self)
         if self.agent_feed and self.agent_visible:
@@ -1444,8 +1912,14 @@ class MessageView(QListView):
             and rows[: len(old)] == old
         )
         if append_only:
-            for message in rows[len(old) :]:
+            arrived = rows[len(old) :]
+            for message in arrived:
                 self.conversation_model.append(message)
+            # Only what lands while you are watching moves: not a channel being opened (old
+            # is empty then), not a backlog, and not messages below where you are reading.
+            if old and at_bottom and len(arrived) <= 3 and self.isVisible():
+                for message in arrived:
+                    self.animate_sent(message.id)
         else:
             self.conversation_model.replace(rows)
         if self.agent_visible and self.agent_message_id:
@@ -1458,8 +1932,7 @@ class MessageView(QListView):
                     self.setIndexWidget(self.model().index(row), holder)
                     self.agent_feed.show()
                     break
-
-
+        self.sync_choice_card()
         self.doItemsLayout()
         if at_bottom:
             self.scrollToBottom()
@@ -1470,13 +1943,128 @@ class MessageView(QListView):
                     self.doItemsLayout()
                     bar.setValue(bar.value() + self.visualRect(index).top() - offset)
                     break
+        self.update_unread_jump()
+
+    def set_unread(self, message_id):
+        """Mark where the "New messages" line goes for this visit ('' for none)."""
+        if message_id == self.unread_id:
+            return
+        self.unread_id = message_id
+        self.doItemsLayout()
+        self.viewport().update()
+        self.update_unread_jump()
+
+    def unread_index(self):
+        if not self.unread_id:
+            return None
+        for row, message in enumerate(self.conversation_model.messages):
+            if message.id == self.unread_id:
+                return self.model().index(row)
+        return None
+
+    def update_unread_jump(self):
+        index = self.unread_index()
+        above = index is not None and self.visualRect(index).top() + UNREAD_HEIGHT <= 0
+        self.unread_jump.setVisible(above)
+        if above:
+            self.unread_jump.move(self.viewport().width() - self.unread_jump.width() - 16, 12)
+            self.unread_jump.raise_()
+
+    def set_working(self, working, text=""):
+        """Whether the agent is working, and its latest step, for the cue below."""
+        self.agent_working = bool(working)
+        self.agent_hint = text or ""
+        self.update_working_pill()
+
+    def update_working_pill(self):
+        """Shown only while the agent works here and its end is scrolled out of view."""
+        bar = self.verticalScrollBar()
+        pill = self.working_pill
+        # It takes a real scroll to bring the pill up and a real return to take it away, so it
+        # never flickers while the person hovers near the end.
+        distance = bar.maximum() - bar.value()
+        away = bar.maximum() > 0 and distance >= (24 if pill.isVisible() else 80)
+        feed = getattr(self, "agent_feed", None)
+        waiting = feed.waiting_text() if feed is not None else ""
+        if not ((self.agent_working or waiting) and self.agent_visible and away):
+            pill.hide()
+            return
+        pill.set_waiting(bool(waiting))
+        pill.setText(waiting or self.agent_hint or "Working…")
+        pill.fit(self.viewport().width())
+        pill.move(
+            (self.viewport().width() - pill.width()) // 2,
+            self.viewport().height() - pill.height() - 14,
+        )
+        arriving = not pill.isVisible()
+        pill.show()
+        pill.raise_()
+        if arriving:
+            motion.fade_in(pill, motion.FAST)  # it arrives; it never pops
+
+    def stop_jump(self):
+        if self.jump_animation is not None:
+            self.jump_animation.stop()
+            self.jump_animation.deleteLater()
+            self.jump_animation = None
+
+    def show_latest(self):
+        """Glide to the live end, so you can see where you were. Reduced motion just jumps."""
+        self._cancel_scroll()
+        self.stop_jump()
+        bar = self.verticalScrollBar()
+        if motion.reduced() or bar.maximum() - bar.value() < 2:
+            self.scrollToBottom()
+            return
+        animation = QVariantAnimation(self)
+        animation.setDuration(240)
+        animation.setStartValue(bar.value())
+        animation.setEndValue(bar.maximum())
+        animation.setEasingCurve(motion.ease_out())
+        animation.valueChanged.connect(lambda value: bar.setValue(int(value)))
+
+        def landed():
+            self.jump_animation = None
+            animation.deleteLater()
+            self.scrollToBottom()  # the end may have moved while it glided
+
+        animation.finished.connect(landed)
+        self.jump_animation = animation
+        animation.start()
+
+    def jump_to_unread(self):
+        index = self.unread_index()
+        if index is not None:
+            self._cancel_scroll()
+            self.scrollTo(index, QListView.ScrollHint.PositionAtTop)
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
         self.scheduleDelayedItemsLayout()
+        self.update_unread_jump()
+        self.update_working_pill()
+
+    def updateGeometries(self):  # noqa: N802
+        super().updateGeometries()
+        self.anchor_to_bottom()
+
+    def anchor_to_bottom(self):
+        """A short conversation sits just above the composer, where the eyes and hands are."""
+        model = self.model()
+        available = self.height() - 2 * self.frameWidth()
+        used = 0
+        for row in range(model.rowCount() if model else 0):
+            used += self.sizeHintForRow(row)
+            if used >= available:
+                break
+        top = max(0, available - used - 8) if used else 0
+        if top != self.viewportMargins().top():
+            self.setViewportMargins(0, top, 0, 0)
 
 
 class MessageEditor(QPlainTextEdit):
+    send_requires_modifier = False
+
     files_dropped = Signal(list)
 
     def dragEnterEvent(self, event):
@@ -1514,7 +2102,6 @@ class MessageEditor(QPlainTextEdit):
 
     def event(self, event):
 
-
         if (
             event.type() == QEvent.Type.ShortcutOverride
             and self.completion
@@ -1534,7 +2121,6 @@ class MessageEditor(QPlainTextEdit):
             event.accept()
             return True
 
-
         if (
             event.type() == QEvent.Type.KeyPress
             and event.key() == Qt.Key.Key_Tab
@@ -1547,10 +2133,15 @@ class MessageEditor(QPlainTextEdit):
     def keyPressEvent(self, event):  # noqa: N802
         if self.completion and self.completion(event):
             return
-        if (
-            event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
-            and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier
-        ):
+        modifiers = event.modifiers()
+        sends = (
+            bool(
+                modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
+            )
+            if MessageEditor.send_requires_modifier
+            else not modifiers & Qt.KeyboardModifier.ShiftModifier
+        )
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and sends:
             if not event.isAutoRepeat():
                 self.submitted.emit()
             event.accept()
@@ -1623,6 +2214,7 @@ class Composer(QFrame):
         self.mention.setFixedHeight(30)
         self.mention.setMaximumWidth(180)
         self.mention.setText("Ask Aedrova")
+        self.mention.setObjectName("AskAgent")
         self.mention.setAccessibleName("Mention Aedrova")
         self.mention.setToolTip("Insert @Aedrova · ask your agent to build")
         self.mention.clicked.connect(self.insert_mention)
@@ -1807,7 +2399,6 @@ class Composer(QFrame):
             if query and not any(query in str(alias).casefold() for alias in aliases):
                 continue
             if section == "People" and query and query not in name.casefold():
-
                 name = config["username"]
                 token = "<@" + config["user_id"] + "|" + name + ">"
             if group != section:
@@ -1905,15 +2496,49 @@ class Composer(QFrame):
         self.editor.setTextCursor(cursor)
         self.editor.setFocus()
 
+    locked = False
+
+    def set_locked(self, locked):
+        """Nothing can be typed or sent, while focus stays put.
+
+        Disabling the composer instead hands focus to the search field, which opens its popup.
+        """
+        if locked == self.locked:
+            return
+        self.locked = locked
+        self.editor.setReadOnly(locked)
+        if locked:
+            self._placeholder = self.editor.placeholderText()
+            self.editor.setPlaceholderText("Loading conversation…")
+            self._held = [
+                control
+                for control in [*self.findChildren(QAbstractButton), self.permissions]
+                if control is not self.send and control.isEnabledTo(self)
+            ]
+            for control in self._held:
+                control.setEnabled(False)
+            self.suggestion.hide()
+            self.mention_list.hide()
+        else:
+            if self.editor.placeholderText() == "Loading conversation…":
+                self.editor.setPlaceholderText(self._placeholder)
+            for control in self._held:
+                control.setEnabled(True)
+        self._changed()
+
     def _changed(self):
         self.update_suggestion()
         text = self.editor.toPlainText().strip()
         self.send.setEnabled(
-            (bool(text) or bool(getattr(self, "attachment_drafts", []))) and len(text) <= 10_000
+            not self.locked
+            and (bool(text) or bool(getattr(self, "attachment_drafts", [])))
+            and len(text) <= 10_000
         )
         self.message_limit.setVisible(len(text) > 10_000)
 
     def _submit(self):
+        if self.locked:
+            return
         for card, publish in list(getattr(self, "attachment_drafts", [])):
             publish()
             card.deleteLater()
@@ -1924,7 +2549,18 @@ class Composer(QFrame):
             if hasattr(self, "dictation"):
                 self.dictation.cancel()
             self.submission = (text, self.editor.document().revision())
+            # The words travel to the conversation, passing under the composer's label.
+            if motion.depart(self.editor, self.label_area) is not None:
+                motion.hint_after(self.editor)
             self.submitted.emit(text)
+
+    def label_area(self):
+        """Screen area of the composer above its text, which sent words pass under."""
+        cursor = self.editor.textCursor()
+        cursor.setPosition(0)
+        top = self.mapToGlobal(QPoint(0, 0))
+        text = self.editor.viewport().mapToGlobal(self.editor.cursorRect(cursor).topLeft())
+        return QRect(top.x(), top.y(), self.width(), max(0, text.y() - top.y()))
 
     def submission_text(self):
         text = self.editor.toPlainText().strip()

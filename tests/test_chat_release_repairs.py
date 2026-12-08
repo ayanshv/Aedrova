@@ -68,7 +68,6 @@ def test_each_reply_stays_between_its_prompt_and_the_next_prompt(qtbot, tmp_path
     window.connected.render_local_messages()
     messages = window.channel.messages[0].replies if thread else window.channel.messages
 
-
     for r in window.connected.agent_replies[("w", "c")]:
         if r["body"] == "Second answer":
             r["created_at"] = (now + timedelta(seconds=2)).isoformat()
@@ -228,3 +227,73 @@ def test_completed_build_answer_survives_next_request_and_signout_clears_it(qtbo
     window.connected.disconnect()
     assert window.completed_agent_response is None
     assert not window.connected.agent_replies
+
+
+def test_a_self_contained_plan_may_declare_that_it_needs_no_sources():
+    import inspect
+
+    from test_context_retrieval import corpus
+
+    from aedrova.agents import runtime
+
+    context = corpus()
+    with pytest.raises(ValueError, match="omitted source citations"):
+        validate_citations(context, "Create the folder Test Calc.")
+    assert validate_citations(context, "Create the folder Test Calc.\n\nSources: none needed") == []
+    assert validate_citations(context, "Plan.\n- Sources: None needed.") == []
+    assert validate_citations(context, "Create hello.py. Sources: none needed") == []
+    # Mentioning the phrase mid-sentence is not a declaration.
+    with pytest.raises(ValueError, match="omitted"):
+        validate_citations(context, "We discussed whether sources: none needed would be fine.")
+    assert "Sources: none needed" in inspect.getsource(runtime)
+
+
+def test_a_reply_may_cite_nothing_but_never_an_invented_source():
+    from test_context_retrieval import corpus
+
+    context = corpus()
+    assert validate_citations(context, "Here is how I would start.", require=False) == []
+    with pytest.raises(ValueError, match="unknown source"):
+        validate_citations(context, "Based on [message:invented].", require=False)
+
+
+@pytest.mark.parametrize("label", ["message:user", "message:request", "message:current"])
+def test_naming_the_request_itself_is_not_an_invented_source(label):
+    from test_context_retrieval import corpus
+
+    context = corpus()
+    assert validate_citations(context, f"Build the app [{label}].", require=False) == []
+    # It is not evidence either: a plan that cites only the request still cites nothing.
+    with pytest.raises(ValueError, match="omitted source citations"):
+        validate_citations(context, f"Build the app [{label}].")
+
+
+def test_a_plan_with_a_wrong_citation_is_asked_again_once():
+    from test_context_retrieval import corpus
+
+    from aedrova.agents.retrieval import cited_plan
+
+    context = corpus()
+    asked = []
+
+    def again(reply):
+        def ask(note):
+            asked.append(note)
+            return reply
+
+        return ask
+
+    fixed = cited_plan(context, "Based on [message:invented].", again("Sources: none needed"))
+    assert fixed == "Sources: none needed" and len(asked) == 1
+    assert "message:invented" in asked[0] and "never cite it" in asked[0]
+    # Invented a second time: still refused, and not asked a third time.
+    asked.clear()
+    with pytest.raises(ValueError, match="unknown source"):
+        cited_plan(context, "[message:invented]", again("Still [message:madeup]."))
+    assert len(asked) == 1
+    # A plan that is already fine is left alone.
+    asked.clear()
+    assert cited_plan(context, "Sources: none needed", again("x")) == "Sources: none needed"
+    assert not asked
+    # Asked about missing citations, and still none: kept, and labelled for the reader.
+    assert cited_plan(context, "A plan.", again("A plan.")).endswith("Sources: none cited")

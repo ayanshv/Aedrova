@@ -24,7 +24,8 @@ def camera_look(image, *, monochrome=False, light=0):
     result = image.copy()
     if monochrome:
         result = result.convertToFormat(QImage.Format.Format_Grayscale8).convertToFormat(
-            QImage.Format.Format_RGBA8888)
+            QImage.Format.Format_RGBA8888
+        )
     if light:
         painter = QPainter(result)
         painter.setOpacity(max(0, min(25, light)) / 100)
@@ -42,8 +43,13 @@ def annotate(image, strokes):
     for color, points in strokes[:64]:
         if not points:
             continue
-        pen = QPen(QColor(color), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-                   Qt.PenJoinStyle.RoundJoin)
+        pen = QPen(
+            QColor(color),
+            4,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
         painter.setPen(pen)
         path = QPainterPath(QPointF(points[0][0] * result.width(), points[0][1] * result.height()))
         for x, y in points[1:2048]:
@@ -76,8 +82,9 @@ class SharingCanvas(FramePreview):
 
     def mousePressEvent(self, event):  # noqa: N802
         point = self.normalized(event.position())
-        self.dragging = (self.drawing and event.button() == Qt.MouseButton.LeftButton
-                         and point is not None)
+        self.dragging = (
+            self.drawing and event.button() == Qt.MouseButton.LeftButton and point is not None
+        )
         if self.dragging:
             self.point.emit(point, True)
             event.accept()
@@ -116,9 +123,14 @@ class MeetingPresentation(AppDialog):
         layout.setSpacing(14)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
-        layout.addWidget(label("These choices apply to this call. Camera adjustments and your "
-                               "screen annotations are visible to the other participants.",
-                               "muted", wrap=True))
+        layout.addWidget(
+            label(
+                "These choices apply to this call. Camera adjustments and your "
+                "screen annotations are visible to the other participants.",
+                "muted",
+                wrap=True,
+            )
+        )
         layout.addWidget(label("Your view", "section"))
         self.receive = QCheckBox("Receive participant video")
         self.receive.setChecked(call.receive_video)
@@ -159,16 +171,22 @@ class MeetingPresentation(AppDialog):
         self.color.setCurrentIndex(self.color.findData(call.annotation_color))
         self.color.setAccessibleName("Screen annotation color")
         self.color.currentIndexChanged.connect(
-            lambda _: setattr(call, "annotation_color", self.color.currentData()))
+            lambda _: setattr(call, "annotation_color", self.color.currentData())
+        )
         row.addWidget(self.color)
         clear = button("Clear drawings", role="outline")
         clear.clicked.connect(call.clear_annotations)
         row.addWidget(clear)
         layout.addLayout(row)
-        layout.addWidget(label("Draw in the large preview while sharing your own screen. "
-                               "Pause sharing stops capture and removes the shared track; "
-                               "resume requests capture again. Audio stays connected.",
-                               "muted", wrap=True))
+        layout.addWidget(
+            label(
+                "Draw in the large preview while sharing your own screen. "
+                "Pause sharing stops capture and removes the shared track; "
+                "resume requests capture again. Audio stays connected.",
+                "muted",
+                wrap=True,
+            )
+        )
         done = button("Done", role="primary")
         done.clicked.connect(self.accept)
         outer.addWidget(done)

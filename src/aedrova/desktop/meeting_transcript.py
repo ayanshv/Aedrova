@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from aedrova.desktop.controls import AppDialog, ChoiceBox
 from aedrova.desktop.design_system import FlowActions
 from aedrova.desktop.dialogs import button, label
+from aedrova.desktop.jobs import deliver
 
 
 class ReviewSignals(QObject):
@@ -34,7 +35,7 @@ class ReviewJob(QRunnable):
                 or "Could not load or save this transcript. Your access, consent "
                 "or its version may have changed. Refresh and try again."
             }
-        self.signals.result.emit(result)
+        deliver(self.signals.result, result)
 
 
 class TranscriptReview(AppDialog):
@@ -173,7 +174,6 @@ class TranscriptReview(AppDialog):
             self.refresh.setEnabled(True)
             self.meetings.setEnabled(True)
             if "error" in result:
-
                 self.drafts.clear()
                 self.selected_id = None
                 self.rows.clear()

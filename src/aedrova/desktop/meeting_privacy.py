@@ -129,8 +129,12 @@ class MeetingPrivacy(AppDialog):
         self.timeout.start()
 
     def completed(self, request_id, operation, success):
-        if (self.closed or request_id != self.request_id
-                or operation != self.pending or self.pending is None):
+        if (
+            self.closed
+            or request_id != self.request_id
+            or operation != self.pending
+            or self.pending is None
+        ):
             return
         self.timeout.stop()
         self.pending = None

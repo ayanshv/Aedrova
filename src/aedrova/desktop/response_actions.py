@@ -9,6 +9,7 @@ from html import escape
 from PySide6.QtCore import QBuffer, QIODevice, QRectF, QUrl
 from PySide6.QtGui import QColor, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument
 
+from aedrova.desktop.documents import append_document_cards
 from aedrova.desktop.icons import icon
 
 ACTION_PREFIX = "aedrova-reply:"
@@ -25,9 +26,64 @@ REPLY_ACTIONS = (
     ("copy", "Copy response", "copy"),
     ("good", "Good response", "thumb_up"),
     ("bad", "Bad response", "thumb_down"),
-    ("more", "More options", "more_chat"),
 )
 REPLY_ACTION_LABELS = {ACTION_PREFIX + action: title for action, title, _ in REPLY_ACTIONS}
+
+
+def reply_action_label(link, *, copied=False, rating=""):
+    """The tooltip for an action icon, matching what the icon shows right now."""
+    title = REPLY_ACTION_LABELS.get(link)
+    if not title:
+        return None
+    if link == ACTION_PREFIX + "copy" and copied:
+        return "Copied"
+    for action in ("good", "bad"):
+        if link == ACTION_PREFIX + action and rating == action:
+            return title + " (selected)"
+    return title
+
+
+class HoverTip:
+    """One tooltip at a time: after a short pause on an icon, once, and gone when you leave.
+
+    Showing a tooltip on every hover event made labels flash repeatedly when the pointer
+    crossed the icons, and showed a stale label after an icon had changed.
+    """
+
+    DELAY = 450
+
+    def __init__(self, owner):
+        from PySide6.QtCore import QTimer
+
+        self.key, self.pending = None, None
+        self.timer = QTimer(owner)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(self.DELAY)
+        self.timer.timeout.connect(self.show)
+
+    def move(self, key, text, widget):
+        """Call on every pointer move with the icon under it (key None when over none)."""
+        from PySide6.QtWidgets import QToolTip
+
+        if key == self.key:
+            return
+        self.key = key
+        self.timer.stop()
+        QToolTip.hideText()
+        self.pending = (text, widget) if key is not None and text else None
+        if self.pending:
+            self.timer.start()
+
+    def show(self):
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QToolTip
+
+        if self.pending:
+            text, widget = self.pending
+            QToolTip.showText(QCursor.pos(), text, widget)
+
+    def leave(self):
+        self.move(None, None, None)
 
 
 def reply_anchor_at(document, point):
@@ -81,10 +137,11 @@ def compact_citations(document, *, color):
                     for match in _SOURCE.finditer(text):
                         source = match[0].translate(_DASHES).lower()
                         number = numbered.setdefault(source, len(numbered) + 1)
-                        start = len(text[:match.start()].encode("utf-16-le")) // 2
-                        end = len(text[:match.end()].encode("utf-16-le")) // 2
-                        edits.append((fragment.position() + start, fragment.position() + end,
-                                      source, number))
+                        start = len(text[: match.start()].encode("utf-16-le")) // 2
+                        end = len(text[: match.end()].encode("utf-16-le")) // 2
+                        edits.append(
+                            (fragment.position() + start, fragment.position() + end, source, number)
+                        )
                 fragments += 1
         block = block.next()
     cursor = QTextCursor(document)
@@ -113,6 +170,42 @@ def streaming_body(text):
     if separator and line and CHOICE_MARKER.startswith(line):
         return body.rstrip()
     return text.partition("\n" + CHOICE_MARKER)[0]
+
+
+YES_NO = ("Yes, go ahead", "No, change something")
+EITHER_OR = ("You choose the best option", "Explain the difference")
+# How an agent asks the person to decide. Offers such as "Let me know if…" are not questions.
+_ASKS = re.compile(
+    r"(?:^|(?<=[.!:\n]))[ \t]*(?:\*\*)?"
+    r"(?P<opener>do you want|do you need|should i|shall i|would you like|would you prefer|"
+    r"can you confirm|could you confirm|can i|may i|want me to|is that|does that|"
+    r"ok(?:ay)? to|ready for me to|which|what)\b",
+    re.IGNORECASE,
+)
+
+
+def _asked(text):
+    """The decision the agent ends on, as one line, or "" when it does not ask for one."""
+    visible = re.sub(r"```[\s\S]*?(?:```|$)", " ", str(text or ""))
+    visible = visible.split("\n## Recorded command results")[0].split(f"\n{CHOICE_MARKER}")[0]
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", visible) if p.strip()]
+    if not paragraphs or not paragraphs[-1].rstrip("*_` ").endswith("?"):
+        return ""
+    tail = "\n".join(paragraphs[-4:])  # a question may wrap a short list of what it means
+    found = list(_ASKS.finditer(tail))
+    if not found:
+        return ""
+    question = " ".join(tail[found[-1].start("opener") :].replace("**", "").split())
+    return question if len(question) <= 300 else "…" + question[-299:]
+
+
+def closing_question(text):
+    """The question an answer button or typed reply is answering."""
+    body, marker, _ = str(text or "").rpartition("\n" + CHOICE_MARKER)
+    if not marker:
+        return _asked(text)
+    lines = [line.strip().replace("**", "") for line in body.splitlines() if line.strip()]
+    return _asked(body) or (lines[-1][-300:] if lines and lines[-1].endswith("?") else "")
 
 
 def response_parts(text):
@@ -144,8 +237,13 @@ def response_parts(text):
         r"(?P<options>(?:[ \t]*\d+[.)][ \t]+[^\n]+\n?){2,})",
         text,
     )
-    if not match or text[:match.start()].count("```") % 2:
-        return text, ()
+    if not match or text[: match.start()].count("```") % 2:
+        question = _asked(text)
+        if not question:
+            return text, ()
+        # The model did not mark its choices: still give buttons, and the card's text box.
+        choosing = re.match(r"(?i)(which|what|should i|would you prefer)\b", question)
+        return text, EITHER_OR if choosing and re.search(r"\bor\b", question) else YES_NO
     options = tuple(
         re.sub(r"^[ \t]*\d+[.)][ \t]+", "", line).replace("**", "").strip()
         for line in match.group("options").splitlines()
@@ -157,8 +255,17 @@ def response_parts(text):
 
 
 def append_response_actions(
-    document, options, rating, *, choice_color="#1759bf", action_color="#525d6b",
-    file_summary=None, card_background="",
+    document,
+    options,
+    rating,
+    *,
+    choice_color="#1759bf",
+    action_color="#525d6b",
+    file_summary=None,
+    card_background="",
+    show_choices=True,
+    copied=False,
+    documents=(),
 ):
     block = document.begin()
     while block.isValid():
@@ -184,12 +291,20 @@ def append_response_actions(
     compact_citations(document, color=choice_color)
     cursor = QTextCursor(document)
     cursor.movePosition(QTextCursor.MoveOperation.End)
-    for index, option in enumerate(options):
+    for index, option in enumerate(options if show_choices else ()):
         cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
         cursor.insertHtml(
             f'<a href="{ACTION_PREFIX}choice-{index}" '
             f'style="text-decoration:none;font-weight:600;color:{choice_color}">'
-            f'›&nbsp; {escape(option)}</a>'
+            f"›&nbsp; {escape(option)}</a>"
+        )
+    if documents:
+        append_document_cards(
+            cursor,
+            documents,
+            prefix=ACTION_PREFIX,
+            link_color=choice_color,
+            background=card_background,
         )
     if file_summary:
         append_file_summary(cursor, file_summary, card_background)
@@ -197,12 +312,15 @@ def append_response_actions(
     links, images = [], set()
     for action, title, glyph in REPLY_ACTIONS:
         selected = rating == action
-        label = title + (" (selected)" if selected else "")
-        url, image = action_image(glyph, choice_color if selected else action_color)
+        done = copied and action == "copy"
+        label = "Copied" if done else title + (" (selected)" if selected else "")
+        url, image = action_image(
+            "check" if done else glyph, choice_color if selected or done else action_color
+        )
         document.addResource(QTextDocument.ResourceType.ImageResource, QUrl(url), image)
         images.add(url)
         links.append(
-            f'<a href="{ACTION_PREFIX}{action}" title="{label}">'
+            f'<a href="{ACTION_PREFIX}{action}">'
             f'<img src="{url}" width="19" height="19" alt="{label}" /></a>'
         )
     cursor.insertHtml("&nbsp;&nbsp;&nbsp;".join(links))
@@ -215,22 +333,27 @@ def append_file_summary(cursor, summary, background):
     rows = []
     for path, plus, minus in files:
         numbers = change_numbers(plus, minus)
-        wrapped_path = "&#8203;".join(
-            escape(path[i : i + 28]) for i in range(0, len(path), 28)
-        )
-        rows.append(
-            f'<tr><td>{wrapped_path}</td><td align="right">{numbers}</td></tr>'
-        )
+        wrapped_path = "&#8203;".join(escape(path[i : i + 28]) for i in range(0, len(path), 28))
+        rows.append(f'<tr><td>{wrapped_path}</td><td align="right">{numbers}</td></tr>')
     remaining = total - len(files)
     footer = f"<tr><td>+ {remaining} more</td><td></td></tr>" if remaining else ""
     cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
     cursor.insertHtml(
         f'<table cellspacing="0" cellpadding="6" width="100%" bgcolor="{background}">'
-        f'<tr><td><b>{title}</b> &nbsp; {change_numbers(additions, deletions)}</td>'
+        f"<tr><td><b>{title}</b> &nbsp; {change_numbers(additions, deletions)}</td>"
         f'<td align="right"><a href="{ACTION_PREFIX}changes">Review changes</a></td></tr>'
-        + "".join(rows) + footer + "</table>"
+        + "".join(rows)
+        + footer
+        + "</table>"
     )
     cursor.movePosition(QTextCursor.MoveOperation.End)
+    if total:
+        cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
+        cursor.insertHtml(
+            "Your folder is unchanged so far. Choose <b>Review changes</b> to check these files "
+            "and apply them."
+        )
+        cursor.movePosition(QTextCursor.MoveOperation.End)
 
 
 def change_numbers(plus, minus):

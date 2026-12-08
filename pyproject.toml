@@ -21,6 +21,9 @@ dependencies = [
     "sacremoses==0.1.1",
     "faster-whisper==1.2.1",
     "av>=14,<19",
+    "numpy>=2",
+    # Windows ships no IANA time zone data for Python's zoneinfo.
+    "tzdata>=2025.2; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

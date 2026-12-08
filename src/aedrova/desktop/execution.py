@@ -4,14 +4,14 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, QSettings, QTimer, QUrl
+from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QListWidget, QPlainTextEdit, QVBoxLayout
 
 from aedrova.agents.context import authorize
 from aedrova.agents.ledger import RunLedger
 from aedrova.desktop.controls import AppDialog
-from aedrova.desktop.design_system import FlowActions
+from aedrova.desktop.dialog_frame import actions, frame
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.projects import binding
 
@@ -57,10 +57,18 @@ class ExecutionQueue(QObject):
         return str(user.id) if user else ""
 
     def submit(self, task, *, teammate=None, bud=None):
+        self.window.build_refusal = ""
         if not self.lease:
-            self.window.notify(
-                "Another Aedrova instance owns the build queue. Close it and reopen this app."
+            # The copy that held the queue when this one opened may have quit since.
+            self.lease = self.ledger.lock()
+            if self.lease:
+                self.ledger.recover()
+        if not self.lease:
+            self.window.build_refusal = (
+                "another copy of Aedrova is open and running builds. "
+                "Quit that copy, then send this again."
             )
+            self.window.notify("Another copy of Aedrova is open. Quit it to build here.")
             return False
         user = self.identity()
         saved = scope(binding(self.window))
@@ -86,6 +94,10 @@ class ExecutionQueue(QObject):
         )
         self.tick()
         return True
+
+    @Slot()
+    def wake(self):
+        QTimer.singleShot(0, self, self.tick)
 
     def tick(self):
         if getattr(self.window, "dot_query", None):
@@ -172,6 +184,8 @@ class ExecutionQueue(QObject):
             options = {"origin_channel": origin_channel} if origin_channel else {}
             if bud:
                 options["bud"] = bud
+            if row.get("resume"):
+                options["resume"] = json.loads(row["resume"])
             started = _start_background_build(self.window, row["task"], **options)
         except Exception:
             self.ledger.update(row["id"], "failed")
@@ -208,7 +222,7 @@ class RunHistory(AppDialog):
         self.setWindowTitle("Aedrova · Builds")
         self.resize(720, 600)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
+        frame(layout)
         layout.addWidget(label("Builds & usage", "heading"))
         layout.addWidget(
             label(
@@ -221,22 +235,21 @@ class RunHistory(AppDialog):
         )
         shared = button("Shared build reviews…", role="outline")
         shared.clicked.connect(self.open_shared)
-        layout.addWidget(shared)
+        layout.addWidget(shared, alignment=Qt.AlignmentFlag.AlignLeft)
         self.list = QListWidget()
         self.list.setProperty("accountList", True)
+        self.list.setAccessibleName("Your builds")
         layout.addWidget(self.list, 1)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
+        self.details.setAccessibleName("Build details")
         self.details.setMaximumHeight(160)
         layout.addWidget(self.details)
-        row = FlowActions()
         self.retry = button("Retry / resume", role="primary")
         self.cancel = button("Cancel queued", role="outline")
         self.folder = button("Open saved files", role="outline")
         self.review = button("Review result", role="outline")
-        for control in (self.retry, self.cancel, self.folder, self.review):
-            row.addWidget(control)
-        layout.addLayout(row)
+        layout.addLayout(actions(self.cancel, self.folder, self.review, self.retry))
         self.list.currentRowChanged.connect(self.select)
         self.retry.clicked.connect(self.resume)
         self.cancel.clicked.connect(self.cancel_selected)
@@ -311,6 +324,8 @@ class RunHistory(AppDialog):
             if latest.output.toPlainText().strip():
                 lines.extend(["Build activity", latest.output.toPlainText(), ""])
         elif row["state"] in {"failed", "interrupted", "cancelled"}:
+            if row.get("problem"):
+                lines.extend(["Why it stopped", row["problem"], ""])
             lines.extend(
                 [
                     "This run stopped. Inspect saved files before retrying. "
@@ -362,9 +377,15 @@ class RunHistory(AppDialog):
         if row["state"] == "paused":
             self.queue.ledger.update(row["id"], "queued")
         else:
+            # A stopped build with a saved session carries on where it was, not from scratch.
+            session = self.queue.ledger.session(row["id"]) if row["state"] != "cancelled" else {}
             try:
                 self.queue.ledger.enqueue(
-                    self.user, self.workspace, row["task"], json.loads(row["settings"])
+                    self.user,
+                    self.workspace,
+                    row["task"],
+                    json.loads(row["settings"]),
+                    resume=session if session.get("thread") else None,
                 )
             except ValueError as exc:
                 self.queue.window.notify(str(exc))
@@ -440,7 +461,7 @@ class RunHistory(AppDialog):
         studio.context = SimpleNamespace(channel_ids=channels)
         try:
             studio.command_results = json.loads(
-                (studio.project.parent / "observed-checks.json").read_text()
+                (studio.project.parent / "observed-checks.json").read_text(encoding="utf-8")
             )
         except (OSError, ValueError):
             studio.command_results = []

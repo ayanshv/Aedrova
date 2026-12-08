@@ -1,15 +1,19 @@
 """Non-blocking account and workspace administration, separate from sample chat."""
 
+import errno
 import json
 from pathlib import Path
 from threading import Event
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from PySide6.QtCore import (
+    QLockFile,
     QObject,
     QRunnable,
     QSettings,
     QSize,
+    QStandardPaths,
     Qt,
     QThreadPool,
     QTimer,
@@ -36,11 +40,20 @@ from shiboken6 import isValid
 
 from aedrova.desktop.brand import BrandLockup
 from aedrova.desktop.controls import AppDialog, ChoiceBox, CodingProviderChoice
-from aedrova.desktop.dialogs import apple_sign_in_button, button, icon_button, label
+from aedrova.desktop.dialogs import (
+    InsetRow,
+    apple_sign_in_button,
+    button,
+    icon_button,
+    inset_group,
+    label,
+)
 from aedrova.desktop.onboarding_motion import OnboardingStack
 from aedrova.desktop.welcome_surface import WelcomeSurface
-from aedrova.identity.oauth import apple_login_enabled, apple_sign_in, google_sign_in
+from aedrova.identity.names import name_problem
+from aedrova.identity.oauth import apple_sign_in, google_sign_in
 from aedrova.identity.service import Connection, IdentityService
+from aedrova.identity.session_vault import SessionVault, SessionVaultUnavailable
 from aedrova.localization import choice_source
 
 
@@ -78,9 +91,14 @@ class AccountJob(QRunnable):
             elif status == "403" or code == "42501" or isinstance(error, PermissionError):
                 reason = "denied"
             result, success = {"retryable": retryable(error), "reason": reason}, False
+            # Only these exact types carry sentences written by Aedrova for people.
+            result["error_name"] = type(error).__name__
+            if type(error) in (PermissionError, RuntimeError, TimeoutError):
+                if getattr(error, "errno", None) is None:
+                    result["detail"] = str(error)
+            result["port_busy"] = getattr(error, "errno", None) == errno.EADDRINUSE
         finally:
             self.operation = None
-
 
         if isValid(self.signals):
             try:
@@ -90,12 +108,32 @@ class AccountJob(QRunnable):
                     raise
 
 
+def sign_in_problem(result):
+    """What to tell someone whose sign-in stopped: the real cause, in plain words."""
+    detail = result.get("detail", "")
+    if detail == "Sign-in timed out":
+        return "The browser did not finish signing in within three minutes. Try again."
+    if detail == "Could not open system browser":
+        return "Aedrova could not open your browser. Check your default browser and try again."
+    if result.get("port_busy"):
+        return (
+            "Another sign-in is still open on this computer. Quit other copies of Aedrova, "
+            "then try again."
+        )
+    if detail:
+        return detail  # our own words: not on the beta list, or declined in the browser
+    if result.get("reason") in ("offline", "timeout"):
+        return "Couldn’t reach the sign-in service. Check your connection and try again."
+    return f"Sign-in didn’t finish ({result.get('error_name', 'unknown error')}). Try again."
+
+
 class AccountDialog(AppDialog):
     dashboard_requested = Signal()
     session_closed = Signal()
     operation_failed = Signal()
     snapshot_loaded = Signal()
     sign_in_ready = Signal()
+    quiet = False
     operation_finished = Signal()
 
     def __init__(self, parent=None, *, settings=None, factory=IdentityService):
@@ -111,7 +149,13 @@ class AccountDialog(AppDialog):
         self.creation_workspace = None
         self.pending_team_invite_workspace = None
         self.oauth_cancel = None
+        self.queued_provider = None  # a sign-in asked for while something else was running
+        self.last_sign_in_problem = ""
         self.awaiting_sign_in_snapshot = False
+        self.session_vault = None
+        self.session_lock = None
+        self.session_connection = None
+        self.session_restore_failed = False
         QApplication.instance().aboutToQuit.connect(self.cancel_google)
         self.snapshot = {
             "workspaces": [],
@@ -137,8 +181,16 @@ class AccountDialog(AppDialog):
             wrap=True,
         )
         layout.addWidget(self.status)
+        original_set_text = self.status.setText
+
+        def quiet_status(text):
+            """Say something only when there is something to say; 'Connected' is not news."""
+            original_set_text(text)
+            self.status.setVisible(bool(text) and text != "Connected")
+
+        self.status.setText = quiet_status
         self.recover_workspace = button("Reload workspaces", role="outline")
-        self.recover_workspace.clicked.connect(self.refresh)
+        self.recover_workspace.clicked.connect(self.recover)
         self.recover_workspace.hide()
         layout.addWidget(self.recover_workspace, alignment=Qt.AlignmentFlag.AlignLeft)
         self.pages = OnboardingStack(self)
@@ -148,8 +200,8 @@ class AccountDialog(AppDialog):
         self._workspace_page()
         self._onboarding_page()
         self._home_page()
-        self.pages.currentChanged.connect(lambda page: brand.setVisible(page != 0))
-        brand.setVisible(self.pages.currentIndex() != 0)
+        self.pages.currentChanged.connect(lambda page: brand.setVisible(page not in (0, 1, 2, 3)))
+        brand.setVisible(self.pages.currentIndex() not in (0, 1, 2, 3))
         self.cancel_login = button("Cancel sign-in")
         self.cancel_login.hide()
         self.cancel_login.clicked.connect(self.cancel_google)
@@ -164,13 +216,13 @@ class AccountDialog(AppDialog):
             control.setAutoDefault(False)
         self.onboarding_workspace.returnPressed.connect(self.advance_onboarding)
 
-    def add_page(self, page):
+    def add_page(self, page, *, stack=None):
         page.setObjectName("AccountPage")
         scroll = QScrollArea()
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         scroll.setWidget(page)
-        self.pages.addWidget(scroll)
+        (self.pages if stack is None else stack).addWidget(scroll)
 
     def field(self, placeholder, *, password=False):
         result = QLineEdit()
@@ -207,7 +259,6 @@ class AccountDialog(AppDialog):
         column.addWidget(self.google_button)
         self.apple_button = apple_sign_in_button()
         self.apple_button.clicked.connect(self.start_apple)
-        self.apple_button.setVisible(apple_login_enabled())
         column.addWidget(self.apple_button)
         note = label(
             "Sign in securely in your browser.\nWe’ll bring you straight back to setup.",
@@ -226,45 +277,151 @@ class AccountDialog(AppDialog):
         self.start_provider("google")
 
     def start_apple(self):
-        if apple_login_enabled():
-            self.start_provider("apple")
+        self.start_provider("apple")
 
     def start_provider(self, provider):
         if self.busy:
+            signing = self.job_kind == "sign_in"
+            cancelled = self.oauth_cancel is not None and self.oauth_cancel.is_set()
+            if signing and not cancelled:
+                return  # already waiting for the browser
+            # Reconnecting, or a cancelled attempt still closing: keep the click for after.
+            self.queued_provider = provider
+            self.status.setText("Finishing a connection first…")
             return
+        self.queued_provider = None
+        self.last_sign_in_problem = ""
         try:
             connection = Connection.for_application()
             if connection is None:
                 raise ValueError("Unconfigured build")
         except (ValueError, KeyError, OSError):
-            self.status.setText(
-                "Sign-in is not available in this preview yet. Please try a configured build."
-            )
+            self.status.setText("Sign-in isn’t available in this build.")
             return
         self.oauth_cancel = Event()
         self.cancel_login.show()
         appearance = self.settings.value("appearance", "system", type=str)
+        vault = self.session_vault if connection == self.session_connection else None
+        previous = self.saved_session_slot() if vault else None
+        slot = uuid4().hex if vault else None
 
         def operation():
             self.service = self.factory(connection)
             sign_in = apple_sign_in if provider == "apple" else google_sign_in
-            return sign_in(self.service, self.oauth_cancel, appearance=appearance)
+            user = sign_in(self.service, self.oauth_cancel, appearance=appearance)
+            saved = bool(user and vault and self.service.remember_session(vault, slot))
+            if user and previous:
+                vault.discard(previous)
+            return user, saved
 
-        self.run(operation, self.authenticated)
+        def completed(result):
+            user, saved = result
+            if user and vault:
+                self.session_restore_failed = False
+                self.recover_workspace.setText("Reload workspaces")
+                self.set_session_slot(slot if saved else None)
+            self.authenticated(user)
+
+        self.run(operation, completed, kind="sign_in")
         self.status.show()
         self.status.setText(
             f"Continue with {provider.title()} in your browser. We’ll bring your workspace here."
         )
 
     def cancel_google(self):
+        self.queued_provider = None
         if self.oauth_cancel is not None:
             self.oauth_cancel.set()
             self.status.setText("Cancelling sign-in…")
 
+    def enable_session_restore(self):
+        try:
+            connection = Connection.for_application()
+            vault = SessionVault.for_connection(connection) if connection else None
+            if vault is None:
+                return
+            location = QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)
+            if not location:
+                return
+            directory = Path(location)
+            directory.mkdir(parents=True, exist_ok=True)
+            lock = QLockFile(str(directory / f"session-{vault.scope}.lock"))
+            lock.setStaleLockTime(0)
+            if not lock.tryLock(0):
+                return
+        except (ImportError, KeyError, OSError, RuntimeError, ValueError):
+            return
+        self.session_lock = lock
+        self.session_vault = vault
+        self.session_connection = connection
+        self.restore_session()
+
+    def saved_session_slot(self):
+        if self.session_vault is None:
+            return None
+        slot = self.settings.value(f"sessionSlot/{self.session_vault.scope}", "", type=str)
+        if len(slot) == 32 and all(char in "0123456789abcdef" for char in slot):
+            return slot
+        return None
+
+    def set_session_slot(self, slot):
+        key = f"sessionSlot/{self.session_vault.scope}"
+        if slot:
+            self.settings.setValue(key, slot)
+        else:
+            self.settings.remove(key)
+        self.settings.sync()
+        return self.settings.status() == QSettings.Status.NoError
+
+    def recover(self):
+        if self.session_restore_failed:
+            self.restore_session()
+        else:
+            self.refresh()
+
+    def restore_session(self):
+        slot = self.saved_session_slot()
+        if self.busy or not slot:
+            return
+        self.session_restore_failed = False
+        self.recover_workspace.setText("Reload workspaces")
+        self.status.setText("Reconnecting to your workspace…")
+
+        def operation():
+            service = self.factory(self.session_connection)
+            try:
+                user, saved = service.restore_session(self.session_vault, slot)
+            except SessionVaultUnavailable:
+                return None, None, False
+            return service, user, saved
+
+        def completed(result):
+            service, user, saved = result
+            if service is None:
+                self.show_session_retry("Unlock your system credential store and retry sign-in.")
+                return
+            if not saved:
+                self.set_session_slot(None)
+            if user is None:
+                self.status.setText("Sign in to open your workspace.")
+                return
+            self.service = service
+            self.authenticated(user)
+
+        self.run(operation, completed, kind="session_restore")
+
+    def show_session_retry(self, message):
+        self.session_restore_failed = True
+        self.status.setText(message)
+        self.recover_workspace.setText("Retry sign-in")
+        self.recover_workspace.show()
+
     def _workspace_page(self):
         from aedrova.desktop.workspace_settings import WorkspaceSettingsView
 
-        self.workspace_settings = WorkspaceSettingsView()
+        self.workspace_settings = WorkspaceSettingsView(
+            "Manage workspace", "Channels, invitations and access. Changes here affect your team."
+        )
         page = self.workspace_settings
         self.workspaces = ChoiceBox()
         self.workspaces.setAccessibleName("Your connected workspaces")
@@ -294,35 +451,59 @@ class AccountDialog(AppDialog):
             self.workspace_metrics[key] = value
             metrics.addWidget(card, 1)
         overview.addLayout(metrics)
+        overview.addSpacing(10)
+        overview.addWidget(label("Your role", "section"))
+        self.workspace_role = label("", wrap=True)
+        overview.addWidget(self.workspace_role)
+        overview.addSpacing(6)
+        overview.addWidget(label("Channels", "section"))
+        self.workspace_channel_names = label("", "muted", wrap=True)
+        overview.addWidget(self.workspace_channel_names)
+        overview.addSpacing(6)
+        overview.addWidget(label("People", "section"))
+        self.workspace_people = label("", wrap=True)
+        overview.addWidget(self.workspace_people)
         overview.addStretch(1)
 
+        history = page.add_section(
+            "slack-history",
+            "Imported history",
+            "Bring your team’s Slack history into Aedrova.",
+            "archive",
+        )
+        from aedrova.desktop.slack_logo import slack_icon
+
+        self.slack_import_button = button("Import from Slack", role="primary")
+        self.slack_import_button.setIcon(slack_icon(18))
+        self.slack_manage_button = button("Manage Slack imports", role="outline")
+        self.slack_history_button = button("View imported history", role="outline")
+        for control, mode in (
+            (self.slack_import_button, "import"),
+            (self.slack_manage_button, "manage"),
+            (self.slack_history_button, "history"),
+        ):
+            control.clicked.connect(lambda _checked=False, mode=mode: self.open_slack(mode))
+            history.addWidget(control)
+        history.addStretch(1)
+
         agent = page.add_section(
-            "agent", "AI & model routing", "Workspace defaults for your main agent.", "work"
+            "agent", "Aedrova agent", "Workspace defaults for your main agent.", "work"
         )
         agent.addSpacing(8)
         agent.addWidget(label("Agent name", "muted"))
         self.agent_name = self.field("Agent nickname")
         self.agent_name.setMaxLength(32)
         agent.addWidget(self.agent_name)
-        agent.addWidget(label("Powered by", "muted"))
+        agent.addWidget(label("Agent", "muted"))
         self.agent_provider = self.provider_choice()
         agent.addWidget(self.agent_provider)
         self.save_agent = button("Save agent", role="primary")
-        self.save_agent.clicked.connect(
-            lambda: self.mutate(
-                "set_agent_preferences",
-                {
-                    "p_workspace": self.workspace_id(),
-                    "p_nickname": self.agent_name.text().strip(),
-                    "p_provider": self.agent_provider.currentData(),
-                },
-            )
-        )
+        self.save_agent.clicked.connect(self.save_agent_name)
         agent.addWidget(self.save_agent)
         agent.addStretch(1)
 
         channels = page.add_section(
-            "channels", "Channels", "Give each conversation a place.", "context"
+            "channels", "Channels", "Give each conversation a place.", "mention"
         )
         self.channels = QListWidget()
         self.channels.setProperty("accountList", True)
@@ -452,7 +633,7 @@ class AccountDialog(AppDialog):
         invites.addWidget(revoke)
 
         account = page.add_section(
-            "account", "Account", "Manage your session and workspaces.", "spaces"
+            "account", "Account", "Manage your session and workspaces.", "enter"
         )
         account.addWidget(self.account_label)
         actions = QHBoxLayout()
@@ -490,6 +671,7 @@ class AccountDialog(AppDialog):
         from aedrova.desktop.dots import open_dots
         from aedrova.desktop.product_memory import open_memory
 
+        self.tool_rows = {}
         for key, title, detail, symbol, callback in (
             (
                 "buds",
@@ -509,7 +691,7 @@ class AccountDialog(AppDialog):
                 "knowledge",
                 "Knowledge & context",
                 "Review shared product memory and project decisions.",
-                "context",
+                "meeting_notes",
                 lambda: open_memory(self.parentWidget()),
             ),
             (
@@ -521,11 +703,12 @@ class AccountDialog(AppDialog):
             ),
         ):
             column = page.add_section(key, title, detail, symbol)
-            action = button("Open " + title.lower(), role="primary")
-            action.clicked.connect(
+            row = InsetRow(symbol, "Manage " + title.lower(), "")
+            row.clicked.connect(
                 lambda checked=False, target=callback: self.open_workspace_tool(target)
             )
-            column.addWidget(action)
+            self.tool_rows[key] = row
+            column.addWidget(inset_group([row]))
             column.addStretch(1)
         page.show_section("overview")
         self.add_page(page)
@@ -551,42 +734,49 @@ class AccountDialog(AppDialog):
 
     def provider_choice(self):
         choice = CodingProviderChoice()
-        choice.setAccessibleName("Preferred building agent")
+        choice.setAccessibleName("Aedrova agent")
         return choice
 
     def _onboarding_page(self):
-        page = WelcomeSurface()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 24, 24, 24)
         self.onboarding_steps = OnboardingStack(self)
-        self.onboarding_steps.setMinimumWidth(400)
-        self.onboarding_steps.setMaximumWidth(460)
-        layout.addWidget(
-            self.onboarding_steps,
-            alignment=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-        )
 
-        def step(title, subtitle):
+        def step(title, subtitle, *, stack=None):
+            page = WelcomeSurface()
+            layout = QVBoxLayout(page)
+            layout.setContentsMargins(24, 28, 24, 28)
             panel = QWidget()
+            panel.setMinimumWidth(400)
+            panel.setMaximumWidth(460)
+            layout.addWidget(panel, alignment=Qt.AlignmentFlag.AlignHCenter)
             column = QVBoxLayout(panel)
-            column.setSpacing(14)
+            column.setSpacing(16)
+            column.addStretch(1)
+            column.addWidget(BrandLockup(29, 18), alignment=Qt.AlignmentFlag.AlignHCenter)
             column.addSpacing(8)
             heading = label(title, "title", wrap=True)
             heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
             column.addWidget(heading)
-            column.addWidget(label(subtitle, "muted", wrap=True))
-            self.onboarding_steps.addWidget(panel)
+            description = label(subtitle, "muted", wrap=True)
+            description.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            column.addWidget(description)
+            self.add_page(page, stack=stack)
             return column
 
-        first = step("Name your workspace", "Give your team a place to work together.")
+        first = step(
+            "Name your workspace",
+            "Give your team a place to work together.",
+            stack=self.onboarding_steps,
+        )
         self.onboarding_workspace = self.field("e.g. Northstar Labs")
         self.onboarding_workspace.setMaxLength(80)
         self.onboarding_workspace.setMinimumHeight(48)
+        self.onboarding_workspace.setAccessibleName("Workspace name")
         first.addWidget(self.onboarding_workspace)
         self.space_parent = ChoiceBox()
         self.space_parent.setAccessibleName("Independent Space or shared subspace")
         self.space_parent.addItem("Independent Space · separate plan and AI", None)
         first.addWidget(self.space_parent)
+        self.space_parent.hide()
         self.space_note = label(
             "A subspace shares its parent’s plan and AI capacity.", "muted", wrap=True
         )
@@ -602,18 +792,21 @@ class AccountDialog(AppDialog):
         join = button("Have an invitation? Join your team")
         join.clicked.connect(lambda: self.pages.setCurrentIndex(3))
         first.addWidget(join)
-        first.addStretch()
+        first.addStretch(1)
 
         self.ai_review_step = self.onboarding_steps.count()
-        review = step("Set up your agent", "Choose how Aedrova can work in this workspace.")
-        review.setSpacing(11)
+        review = step(
+            "Set up your agent",
+            "Choose how Aedrova can work in this workspace.",
+            stack=self.onboarding_steps,
+        )
         review.addWidget(label("Agent nickname"))
         self.onboarding_nickname = self.field("Aedrova")
         self.onboarding_nickname.setAccessibleName("Agent nickname")
         self.onboarding_nickname.setMaxLength(32)
         self.onboarding_nickname.setText("Aedrova")
         review.addWidget(self.onboarding_nickname)
-        review.addWidget(label("Model"))
+        review.addWidget(label("Agent"))
         self.onboarding_provider = self.provider_choice()
         review.addWidget(self.onboarding_provider)
         self.onboarding_model = label("", "muted", wrap=True)
@@ -626,6 +819,12 @@ class AccountDialog(AppDialog):
         review.addWidget(self.onboarding_workflow)
         self.onboarding_permission = label("", "muted", wrap=True)
         review.addWidget(self.onboarding_permission)
+        self.onboarding_manual_notice = label(
+            "Automatic execution is off. Start builds manually when you’re ready.",
+            "error",
+            wrap=True,
+        )
+        review.addWidget(self.onboarding_manual_notice)
         review.addWidget(
             label(
                 "Applying changes to original files and publishing still require approval.",
@@ -645,25 +844,33 @@ class AccountDialog(AppDialog):
         actions.addWidget(back_ai)
         actions.addWidget(self.finish_onboarding, 1)
         review.addLayout(actions)
+        review.addStretch(1)
         self.onboarding_ack.toggled.connect(self.finish_onboarding.setEnabled)
         self.onboarding_workflow.currentIndexChanged.connect(self.update_ai_review)
         self.onboarding_provider.currentIndexChanged.connect(self.update_ai_review)
         self.update_ai_review()
 
         ready = step(
-            "Your workspace is ready", "Start a conversation or invite your team."
+            "Your workspace is ready",
+            "Bring your team and their context with you.",
+            stack=self.onboarding_steps,
         )
         self.ready_summary = label("", "title", wrap=True)
+        self.ready_summary.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ready.addWidget(self.ready_summary)
         self.ready_continue = button("Open workspace", role="primary")
         self.ready_continue.setMinimumHeight(48)
         self.ready_continue.clicked.connect(self.open_dashboard)
         ready.addWidget(self.ready_continue)
-        ready.addStretch()
+        self.ready_slack = button("Import from Slack", role="outline")
+        self.ready_slack.clicked.connect(lambda: self.open_slack("import", onboarding=True))
+        ready.addWidget(self.ready_slack, alignment=Qt.AlignmentFlag.AlignHCenter)
+        ready.addStretch(1)
 
         invitations = step(
             "Invite teammates",
             "Create a private invitation for a teammate's email address.",
+            stack=self.onboarding_steps,
         )
         self.setup_email = self.field("Teammate’s email address")
         invitations.addWidget(self.setup_email)
@@ -702,18 +909,11 @@ class AccountDialog(AppDialog):
         self.invite_dashboard.clicked.connect(self.open_dashboard)
         invitations.addWidget(self.invite_dashboard)
         invitations.addWidget(label("You can invite more people anytime.", "muted"))
-        invitations.addStretch()
+        invitations.addStretch(1)
 
+        self.pages.addWidget(self.onboarding_steps)
 
-
-        self.add_page(page)
-
-        join_page = QWidget()
-        join_layout = QVBoxLayout(join_page)
-        join_layout.setSpacing(20)
-        join_layout.setContentsMargins(24, 24, 24, 24)
-        join_layout.addWidget(label("Join your team", "heading"))
-        join_layout.addWidget(label("Use the code your teammate shared with you.", "muted"))
+        join_layout = step("Join your team", "Use the code your teammate shared with you.")
         join_layout.addWidget(
             label(
                 "For A2 codes, keep the dashes. Capitalization doesn’t matter.", "muted", wrap=True
@@ -731,8 +931,7 @@ class AccountDialog(AppDialog):
         back = button("Back")
         back.clicked.connect(lambda: self.pages.setCurrentIndex(2))
         join_layout.addWidget(back)
-        join_layout.addStretch()
-        self.add_page(join_page)
+        join_layout.addStretch(1)
 
     def workspace_icon(self, name, title, *, primary=False):
         return icon_button(name, title, primary=primary)
@@ -805,8 +1004,9 @@ class AccountDialog(AppDialog):
         centered.addStretch()
         centered.addWidget(content, 1)
         centered.addStretch()
+        layout.addStretch(1)
         layout.addLayout(centered)
-        layout.addStretch()
+        layout.addStretch(1)
         self.add_page(page)
 
     def confirm_archive(self):
@@ -887,7 +1087,7 @@ class AccountDialog(AppDialog):
         self.finish_onboarding.setText("Create workspace")
         self.onboarding_steps.setCurrentIndex(0)
         self.pages.setCurrentIndex(2)
-        self.status.setText("Let's make room for your team.")
+        self.status.clear()
         self.onboarding_workspace.setFocus()
 
     def advance_onboarding(self):
@@ -918,6 +1118,7 @@ class AccountDialog(AppDialog):
         )
 
         self.onboarding_permission.setMinimumHeight(self.onboarding_permission.sizeHint().height())
+        self.onboarding_manual_notice.setHidden(bool(self.onboarding_workflow.currentData()))
 
     def review_ai_setup(self):
         self.update_ai_review()
@@ -990,6 +1191,15 @@ class AccountDialog(AppDialog):
             return
         workspace = self.workspace_id()
         show_join_code = self.pending_team_invite_workspace == workspace and bool(workspace)
+        flow = getattr(window, "setup_dialog", None)
+        if (
+            show_join_code
+            and flow is not None
+            and not flow.closed
+            and getattr(getattr(flow, "setup", None), "workspace_dialog", None) is self
+        ):
+            flow.created_workspace = workspace
+            show_join_code = False
         service = self.service
         self.pending_team_invite_workspace = None
         self.pending_intent = None
@@ -1001,7 +1211,7 @@ class AccountDialog(AppDialog):
 
             def invite():
                 if self.service is service:
-                    open_workspace_join_code(window, workspace)
+                    open_workspace_join_code(window, workspace, new_workspace=True)
 
             QTimer.singleShot(0, invite)
 
@@ -1090,6 +1300,39 @@ class AccountDialog(AppDialog):
     def workspace_id(self):
         return self.workspaces.currentData()
 
+    def save_agent_name(self, checked=False):
+        workspace = self.workspace_id()
+        name = " ".join(self.agent_name.text().split())
+        current = next(
+            (
+                p["nickname"]
+                for p in self.snapshot.get("agent_preferences", [])
+                if p["workspace_id"] == workspace
+            ),
+            None,
+        )
+        problem = name_problem(self.snapshot, workspace, name, kind="agent", previous=current)
+        if problem:
+            self.status.setText(problem)
+            return
+        self.mutate(
+            "set_agent_preferences",
+            {
+                "p_workspace": workspace,
+                "p_nickname": name,
+                "p_provider": self.agent_provider.currentData(),
+            },
+        )
+
+    def open_slack(self, mode, *, onboarding=False):
+        from aedrova.desktop.slack_history import open_slack_history
+
+        workspace = self.pending_team_invite_workspace if onboarding else self.workspace_id()
+        if workspace != self.workspace_id():
+            self.status.setText("Refresh your workspace list before importing Slack history.")
+            return
+        open_slack_history(self, self.service, workspace, mode=mode)
+
     def run(self, operation, success, *, background=False, kind=None):
         if self.busy:
             return
@@ -1129,11 +1372,27 @@ class AccountDialog(AppDialog):
         ):
             self.show_workspace_intent(self.pending_intent, self.pending_workspace)
         self.operation_finished.emit()
+        if self.queued_provider:
+            QTimer.singleShot(0, self, self.start_queued_sign_in)
+
+    def start_queued_sign_in(self):
+        provider, self.queued_provider = self.queued_provider, None
+        if provider and not (self.service and self.service.user):
+            self.start_provider(provider)
 
     def show_request_failure(self, result, cancelled):
         self.last_error_retryable = bool(result.get("retryable"))
         reason = result.get("reason")
+        if self.job_kind == "session_restore":
+            self.show_session_retry("Couldn’t reconnect. Check your connection and retry sign-in.")
+            return
         signed_in = bool(self.service and self.service.user)
+        if self.job_kind == "sign_in" and not cancelled and not signed_in:
+            self.last_sign_in_problem = sign_in_problem(result)
+            self.clear_connected()
+            self.status.setText(self.last_sign_in_problem)
+            self.status.show()
+            return
         if getattr(self, "background_job", False) and signed_in:
             return
         write = self.job_kind == "workspace_write"
@@ -1159,11 +1418,7 @@ class AccountDialog(AppDialog):
             message = "Loading your workspaces took too long. Reload to try again."
         else:
             message = "Couldn’t load your workspaces. Reload to try again."
-        if (
-            not signed_in
-            or reason == "session"
-            or (not write and not self.last_error_retryable)
-        ):
+        if not signed_in or reason == "session" or (not write and not self.last_error_retryable):
             self.clear_connected()
         self.status.setText(message)
         if signed_in and self.job_kind in ("workspace_read", "workspace_write"):
@@ -1174,9 +1429,11 @@ class AccountDialog(AppDialog):
             self.status.setText("Sign-in did not finish. Please try again.")
             return
         self.awaiting_sign_in_snapshot = True
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        self.settings.setValue("onboarding/everSignedIn", True)
+        if not self.quiet:  # setup draws its own screens and keeps this window out of the way
+            self.show()
+            self.raise_()
+            self.activateWindow()
         self.account_label.setText(user.email or "Signed in")
         self.pages.setCurrentIndex(1)
         self.refresh()
@@ -1233,6 +1490,21 @@ class AccountDialog(AppDialog):
         if self.awaiting_sign_in_snapshot and self.service and self.service.user:
             self.awaiting_sign_in_snapshot = False
             self.sign_in_ready.emit()
+            window = self.parentWidget()
+            profile = snapshot.get("user_profile") or {}
+            flow = getattr(window, "setup_dialog", None)
+            if (
+                self.isVisible()
+                and getattr(window, "enable_guided_onboarding", False)
+                and (flow is None or flow.closed)
+                and not profile.get("setup_required")
+                and not profile.get("profile_completed")
+            ):
+                from aedrova.desktop.zen_setup import ACCOUNT
+
+                self.accept()
+                window.show_setup(stage=ACCOUNT)
+                return
             if restore and self.isVisible() and self.pages.currentIndex() == 4:
                 self.open_dashboard()
 
@@ -1246,6 +1518,7 @@ class AccountDialog(AppDialog):
                     self.space_parent.addItem(
                         "Subspace of " + space["name"] + " · shared plan", space["id"]
                     )
+        self.space_parent.setVisible(self.space_parent.count() > 1)
         self.workspaces.blockSignals(True)
         self.workspaces.clear()
         for workspace in snapshot["workspaces"]:
@@ -1298,6 +1571,50 @@ class AccountDialog(AppDialog):
             self.show_simple_invite()
             self.status.setText("Choose your connected workspace above, then invite a teammate.")
 
+    def render_workspace_people(self, workspace):
+        """Fills the overview with your role, the channels and the first few people."""
+        snapshot = self.snapshot
+        user_id = str(self.service.user.id) if self.service and self.service.user else None
+        members = [m for m in snapshot.get("members", []) if m["workspace_id"] == workspace]
+        mine = next((m for m in members if str(m["user_id"]) == user_id), {})
+        self.workspace_role.setText((mine.get("role") or "member").title())
+        names = [
+            "# " + c["name"]
+            for c in snapshot.get("channels", [])
+            if c["workspace_id"] == workspace and not c.get("private")
+        ]
+        private = sum(
+            1
+            for c in snapshot.get("channels", [])
+            if c["workspace_id"] == workspace and c.get("private")
+        )
+        text = "   ".join(names[:8]) or "No channels yet."
+        if len(names) > 8:
+            text += f"   and {len(names) - 8} more"
+        if private:
+            text += f"\n{private} private channel{'s' if private != 1 else ''} you can see"
+        self.workspace_channel_names.setText(text)
+        directory = {
+            str(d["user_id"]): d.get("display_name") or "Teammate"
+            for d in snapshot.get("directory", [])
+            if d["workspace_id"] == workspace
+        }
+        rows = []
+        for member in sorted(
+            members,
+            key=lambda m: (
+                ("owner", "admin", "member").index(m["role"])
+                if m["role"] in ("owner", "admin", "member")
+                else 3,
+                directory.get(str(m["user_id"]), "").casefold(),
+            ),
+        )[:6]:
+            name = directory.get(str(member["user_id"]), "Teammate")
+            rows.append(f"{name}  ·  {member['role'].title()}")
+        if len(members) > 6:
+            rows.append(f"and {len(members) - 6} more")
+        self.workspace_people.setText("\n".join(rows) or "No one has joined yet.")
+
     def render_workspace(self):
         workspace = self.workspace_id()
         if hasattr(self, "workspace_summary"):
@@ -1307,8 +1624,25 @@ class AccountDialog(AppDialog):
                 r["workspace_id"] == workspace for r in self.snapshot.get("channels", [])
             )
             self.workspace_summary.setText(self.workspaces.currentText())
+            rows = getattr(self, "tool_rows", {})
+            if "buds" in rows:
+                rows["buds"].set_detail(
+                    f"{buds} Bud{'s' if buds != 1 else ''} in this workspace"
+                    if buds
+                    else "No Buds yet. Add one to get started."
+                )
+                rows["integrations"].set_detail("Connections each Bud can use")
+                rows["knowledge"].set_detail("Decisions and product memory your team approved")
+                window = self.parentWidget()
+                meter = getattr(window, "workspace_usage", None)
+                rows["billing"].set_detail(
+                    (meter.caption.text() + " · " + meter.remaining.text())
+                    if meter is not None and meter.remaining.text()
+                    else "Plan, AI capacity and billing"
+                )
             for key, count in (("members", members), ("channels", channels), ("buds", buds)):
                 self.workspace_metrics[key].setText(str(count))
+            self.render_workspace_people(workspace)
 
         self.generated_code.clear()
         preference = next(
@@ -1331,6 +1665,9 @@ class AccountDialog(AppDialog):
             and m["role"] in ("owner", "admin")
             for m in self.snapshot["members"]
         )
+        self.slack_import_button.setVisible(can_edit)
+        self.slack_manage_button.setVisible(can_edit)
+        self.slack_history_button.setEnabled(bool(workspace))
         self.can_manage_roles = any(
             m["workspace_id"] == workspace and m["user_id"] == user_id and m["role"] == "owner"
             for m in self.snapshot["members"]
@@ -1452,13 +1789,10 @@ class AccountDialog(AppDialog):
                         },
                     )
                 except Exception:
-
-
                     configuration["ai_setup_pending"] = True
             try:
                 snapshot = self.service.snapshot()
             except Exception:
-
                 snapshot = None
             return value, snapshot
 
@@ -1606,7 +1940,8 @@ class AccountDialog(AppDialog):
     def sign_out(self):
         connected = getattr(self.parent(), "connected", None)
         saving_replies = (
-            connected and connected.active
+            connected
+            and connected.active
             and any(action[0][0] == "agent-reply" for action in connected.queue)
         )
         if self.busy or saving_replies:
@@ -1617,8 +1952,13 @@ class AccountDialog(AppDialog):
                 connected.refresh()
             return
         service = self.service
+        vault = self.session_vault
+        slot = self.saved_session_slot()
+        forgotten = self.set_session_slot(None) if slot else True
         self.service = None
         self.awaiting_sign_in_snapshot = False
+        self.session_restore_failed = False
+        self.recover_workspace.setText("Reload workspaces")
         self.session_closed.emit()
         self.clear_connected()
         self.onboarding_workspace.clear()
@@ -1628,21 +1968,24 @@ class AccountDialog(AppDialog):
         self.pending_workspace = None
         self.pending_team_invite_workspace = None
 
-        def completed(_):
+        def completed(removed):
             self.pages.setCurrentIndex(0)
-            self.status.setText("Signed out. Your session has been removed from this app.")
+            self.status.setText(
+                "Signed out. Your session has been removed from this app."
+                if removed
+                else "Signed out here. The saved session couldn’t be removed."
+            )
             if self.parent():
                 self.parent().update_profile_button()
 
         def revoke():
-            if service is None:
-                return
-            try:
-                service.sign_out()
-            except Exception:
-
-
-                return
+            deleted = vault.discard(slot) if slot else True
+            if service is not None:
+                try:
+                    service.sign_out()
+                except Exception:
+                    pass
+            return forgotten or deleted
 
         self.run(revoke, completed)
 

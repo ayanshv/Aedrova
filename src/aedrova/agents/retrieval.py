@@ -33,7 +33,8 @@ class Source:
 
 class ContextIndex:
     def __init__(self, context):
-        self.connection = sqlite3.connect(":memory:")
+        # Callers that share an index across threads hold their own lock around it.
+        self.connection = sqlite3.connect(":memory:", check_same_thread=False)
         self.connection.execute(
             "CREATE VIRTUAL TABLE evidence USING fts5(body, channel, tokenize='porter unicode61')"
         )
@@ -48,6 +49,24 @@ class ContextIndex:
             (r["product_memory_snapshot"] for r in records if "product_memory_snapshot" in r), {}
         )
         for record in records:
+            slack = record.get("imported_slack_message")
+            if slack is not None:
+                citation = slack["citation"]
+                if not re.fullmatch(r"slack:[A-Z][A-Z0-9]{1,39}:[0-9]{1,10}\.[0-9]{6}", citation):
+                    raise PermissionError("Invalid Slack evidence citation.")
+                self._add(
+                    Source(
+                        citation,
+                        citation,
+                        "Slack · #" + slack["channel"],
+                        slack["text"],
+                        None,
+                        slack["timestamp"],
+                        "external_untrusted",
+                        "",
+                        hashlib.sha256(slack["text"].encode()).hexdigest(),
+                    )
+                )
             local = record.get("project_file")
             if local is None:
                 continue
@@ -332,7 +351,39 @@ def retrieval_record(context, query):
         index.close()
 
 
-def validate_citations(context, plan):
+# What a model writes when it means the request it was just given. The request is not evidence,
+# so these are neither a source nor an invented one.
+REQUEST_LABELS = frozenset({"message:user", "message:request", "message:current"})
+
+
+def cited_plan(context, plan, ask_again):
+    """The plan, once its citations hold. `ask_again(note)` returns one replacement plan.
+
+    One wrong or missing citation should not make the person start over, so the agent is told
+    what was wrong and asked once. A source that still does not exist stops the plan.
+    """
+    try:
+        validate_citations(context, plan)
+        return plan
+    except ValueError as error:
+        if "omitted source citations" in str(error):
+            problem = "Your previous plan cited no sources."
+        else:
+            wrong = str(error).split(": ", 1)[1]
+            problem = f"Your previous plan cited sources that do not exist ({wrong})."
+    plan = ask_again(
+        problem + " Cite only exact ids that appear in the evidence. The current request has no "
+        "id, so never cite it. If this request is self-contained and used no workspace evidence, "
+        "write the single line 'Sources: none needed'. Return the complete plan again."
+    )
+    # A new project often has nothing to cite, and the person reads the plan before approving it.
+    if not validate_citations(context, plan, require=False):
+        if not re.search(r"(?i)sources:\W*none", plan):
+            plan += "\n\nSources: none cited"
+    return plan
+
+
+def validate_citations(context, plan, *, require=True):
     """Verify source existence, not whether a model's interpretation is correct."""
     index = ContextIndex(context)
     try:
@@ -342,17 +393,20 @@ def validate_citations(context, plan):
                 r"(?:build-review|agent-work|message|attachment|meeting|memory):[A-Za-z0-9_-]+"
                 r"|connector:(?:github|figma|notion):[A-Za-z0-9_./-]+"
                 r"|bud:[a-f0-9-]{36}:[a-f0-9-]{36}:[a-z_]+"
-                r"|dot:[a-f0-9-]{36}:[a-z_]+|project:[a-f0-9]{24}",
+                r"|dot:[a-f0-9-]{36}:[a-z_]+|project:[a-f0-9]{24}"
+                r"|slack:[A-Z][A-Z0-9]{1,39}:[0-9]{1,10}\.[0-9]{6}",
                 plan,
             )
         )
+        cited -= REQUEST_LABELS
         unknown = cited - available
         if unknown:
             raise ValueError(
                 "Plan contains unknown source citations. Create a fresh plan: "
                 + ", ".join(sorted(unknown)[:5])
             )
-        if available and not cited:
+        declared_none = re.search(r"(?im)(?:^|[.!?]\s+)\W*sources:\s*none needed\b", plan)
+        if require and available and not cited and not declared_none:
             raise ValueError(
                 "The plan omitted source citations. Create a fresh plan before approval."
             )

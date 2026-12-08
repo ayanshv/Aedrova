@@ -177,8 +177,13 @@ class ContextBrowser(AppDialog):
         )
         self.memory.setEnabled(bool(source and not source.memory_id and not self.busy))
         self.confirm.setEnabled(
-            bool(source and not source.attachment and not source.meeting
-                 and not source.memory_id and not self.busy)
+            bool(
+                source
+                and not source.attachment
+                and not source.meeting
+                and not source.memory_id
+                and not self.busy
+            )
         )
         self.retire.setEnabled(
             bool(source and source.decision in {"confirmed", "stale"} and not self.busy)
@@ -198,7 +203,8 @@ class ContextBrowser(AppDialog):
             self.detail.setToolTip(f"Source fingerprint: {source.fingerprint}")
             location = (
                 f"Meeting: {source.meeting} · Offset: {source.offset_ms} ms"
-                if source.meeting else f"Thread: {source.parent_id or source.message_id}"
+                if source.meeting
+                else f"Thread: {source.parent_id or source.message_id}"
             )
             self.detail.setPlainText(
                 f"[{source.citation}]\n#{source.channel} · {source.created_at}\n"

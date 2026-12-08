@@ -126,7 +126,5 @@ def personality_preview(dialog):
         if sliders["detail"].value() >= 50
         else ""
     )
-    follow_up = (
-        " I can suggest a first step." if sliders["initiative"].value() >= 50 else ""
-    )
+    follow_up = " I can suggest a first step." if sliders["initiative"].value() >= 50 else ""
     dialog.personality_preview.setText(f"Example · “{opening} {idea}{detail}{follow_up}”")

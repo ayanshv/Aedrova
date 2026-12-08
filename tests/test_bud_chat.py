@@ -60,7 +60,8 @@ def test_private_history_reopens_without_posting_to_channel(qtbot, tmp_path):
     qtbot.waitUntil(lambda: reopened.loaded)
     assert reopened.history == history
     assert not reopened.workspace_context.isChecked()
-    assert not reopened.retry.isHidden()
+    # Retry appears once the reopened chat has checked for a server task in the background.
+    qtbot.waitUntil(lambda: not reopened.retry.isHidden(), timeout=10000)
     assert all(name in {"bud_conversation", "append_bud_message"} for name, _ in calls)
 
 
@@ -133,9 +134,37 @@ def test_coworker_picker_creates_and_reopens_server_dm(qtbot, tmp_path, monkeypa
     window.start_dm_button.click()
     qtbot.waitUntil(lambda: window.channel_id == "dm")
     assert window.dm_list.item(0).text().endswith("Avery")
+    window.switch_channel("c")
+    assert window.channel_id == "c"
     window.start_dm_button.click()
-    qtbot.waitUntil(lambda: len(opened) == 2)
+    qtbot.waitUntil(lambda: len(opened) == 2 and window.channel_id == "dm")
     assert len([c for c in window.workspace.channels if c.direct]) == 1
+
+
+def test_reopening_a_dm_before_the_other_channel_syncs_still_opens_it(qtbot, tmp_path):
+    """On a slow connection the second open finished before the sync of the channel the person
+    had moved to. Its view matched the last one shown, so it was skipped and the DM never
+    reopened."""
+    from test_connected import snapshot
+
+    window, service = setup(qtbot, tmp_path)
+    data = snapshot()
+    data["channels"].append(
+        {
+            "id": "dm",
+            "workspace_id": "w",
+            "name": "",
+            "kind": "dm",
+            "private": True,
+            "dm_low": "u",
+            "dm_high": "v",
+        }
+    )
+    window.connected.apply(data, [], "w", "dm")
+    assert window.channel_id == "dm"
+    window.channel_id = "c"  # the person moved on; that channel's sync has not landed yet
+    window.connected.apply(data, [], "w", "dm")
+    assert window.channel_id == "dm"
 
 
 @pytest.mark.parametrize("include_workspace", [False, True])
@@ -335,3 +364,16 @@ def test_bud_dm_shortcuts_are_account_and_workspace_scoped(qtbot, tmp_path):
     window.connected.active = False
     populate(window)
     assert window.dm_list.count() == 0
+
+
+def test_a_scroll_queued_before_the_chat_is_destroyed_is_dropped(qtbot, tmp_path):
+    from shiboken6 import delete
+
+    window, service, dialog, history, calls = ready_chat(qtbot, tmp_path)
+    other = BudChat(window, dot())  # not handed to qtbot, which would close it at the end
+    qtbot.waitUntil(lambda: other.loaded)
+    other.scroll_to_end()
+    delete(other)
+    qtbot.wait(50)
+    # Late results from background work check this before touching any widget.
+    assert not other.current()

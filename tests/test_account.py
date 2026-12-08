@@ -24,7 +24,7 @@ def test_missing_configuration_never_starts_network(qtbot, tmp_path, monkeypatch
     widget = dialog(qtbot, tmp_path)
     widget.start_google()
     assert not widget.busy
-    assert "not available" in widget.status.text()
+    assert "isn’t available" in widget.status.text()
 
 
 def test_worker_does_not_block_event_loop_or_close_during_request(qtbot, tmp_path):
@@ -148,7 +148,7 @@ def test_onboarding_sends_shared_nickname_and_provider(qtbot, tmp_path):
     assert calls == [
         (
             "onboard_workspace",
-            {"p_name": "Our team", "p_nickname": "Sparky", "p_provider": "claude_code"},
+            {"p_name": "Our team", "p_nickname": "Sparky", "p_provider": "codex"},
         )
     ]
     widget.onboarding_nickname.setText("<admin>")
@@ -244,7 +244,7 @@ def setup_service(widget, *, fail_refresh=False):
     return calls
 
 
-def test_wizard_finishes_once_without_returning_to_create(qtbot, tmp_path):
+def test_wizard_finishes_once_without_returning_to_create(qtbot, tmp_path, monkeypatch):
     widget = dialog(qtbot, tmp_path)
     calls = setup_service(widget)
     widget.begin_onboarding()
@@ -261,11 +261,17 @@ def test_wizard_finishes_once_without_returning_to_create(qtbot, tmp_path):
     assert widget.workspace_id() == "new"
     assert widget.onboarding_steps.currentIndex() == 2
     assert widget.ready_summary.text() == "Our team"
+    opened = []
+    monkeypatch.setattr(
+        "aedrova.desktop.slack_history.open_slack_history",
+        lambda parent, service, workspace, mode: opened.append((workspace, mode)),
+    )
+    widget.ready_slack.click()
+    assert opened == [("new", "import")]
     widget.finish_setup()
     assert widget.pages.currentIndex() == 4
     assert widget.home_workspaces.currentData() == "new"
     assert len(calls) == 1
-
 
 
 def test_new_workspace_opens_join_code_after_entering_chat(qtbot, tmp_path, monkeypatch):
@@ -273,15 +279,15 @@ def test_new_workspace_opens_join_code_after_entering_chat(qtbot, tmp_path, monk
 
     parent = QWidget()
     qtbot.addWidget(parent)
-    widget = AccountDialog(parent, settings=QSettings(
-        str(tmp_path / "account.ini"), QSettings.Format.IniFormat
-    ))
+    widget = AccountDialog(
+        parent, settings=QSettings(str(tmp_path / "account.ini"), QSettings.Format.IniFormat)
+    )
     qtbot.addWidget(widget)
     setup_service(widget)
     opened = []
     monkeypatch.setattr(
         "aedrova.desktop.team_invite.open_workspace_join_code",
-        lambda window, workspace: opened.append((window, workspace)),
+        lambda window, workspace, **_: opened.append((window, workspace)),
     )
     widget.begin_onboarding()
     widget.onboarding_workspace.setText("Our team")
@@ -295,6 +301,7 @@ def test_new_workspace_opens_join_code_after_entering_chat(qtbot, tmp_path, monk
     qtbot.waitUntil(lambda: opened == [(parent, "new")])
     widget.open_dashboard()
     assert widget.pending_team_invite_workspace is None
+
 
 def test_successful_create_with_failed_refresh_is_not_reported_as_failed(qtbot, tmp_path):
     widget = dialog(qtbot, tmp_path)

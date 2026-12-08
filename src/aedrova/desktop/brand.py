@@ -2,18 +2,20 @@
 
 import sys
 from functools import lru_cache
+from math import ceil
 from pathlib import Path
 
-from PySide6.QtCore import Property, QByteArray, QEasingCurve, QPropertyAnimation, QRectF, Qt
+from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QIcon, QImage, QPainter, QPalette
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 ASSETS = Path(__file__).parent / "assets"
 
 
 WORDMARK = ASSETS / "aedrova-wordmark.svg"
 WORDMARK_ASPECT = 380.5 / 74.48
+WORDMARK_CANVAS_SCALE = 80.48 / 74.48
 
 
 @lru_cache(maxsize=16)
@@ -28,14 +30,13 @@ def paint_brand_wordmark(painter, bounds, color):
 
 def paint_brand_lockup(painter, center, mark_size, text_height, color):
     text_width = text_height * WORDMARK_ASPECT
+    canvas_height = text_height * WORDMARK_CANVAS_SCALE
     gap = mark_size * 0.2
     left = center.x() - (mark_size + gap + text_width) / 2
-    paint_brand_mark(
-        painter, QRectF(left, center.y() - mark_size / 2, mark_size, mark_size)
-    )
+    paint_brand_mark(painter, QRectF(left, center.y() - mark_size / 2, mark_size, mark_size))
     paint_brand_wordmark(
         painter,
-        QRectF(left + mark_size + gap, center.y() - text_height / 2, text_width, text_height),
+        QRectF(left + mark_size + gap, center.y() - canvas_height / 2, text_width, canvas_height),
         color,
     )
 
@@ -43,13 +44,15 @@ def paint_brand_lockup(painter, center, mark_size, text_height, color):
 class BrandWordmark(QWidget):
     def __init__(self, height):
         super().__init__()
-        self.setFixedSize(round(height * WORDMARK_ASPECT), height)
+        self.canvas_height = height * WORDMARK_CANVAS_SCALE
+        self.setFixedSize(round(height * WORDMARK_ASPECT), ceil(self.canvas_height))
         self.setAccessibleName("Aedrova")
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
         color = self.palette().color(QPalette.ColorRole.WindowText)
-        paint_brand_wordmark(painter, QRectF(self.rect()), color)
+        top = (self.height() - self.canvas_height) / 2
+        paint_brand_wordmark(painter, QRectF(0, top, self.width(), self.canvas_height), color)
 
 
 class BrandLockup(QWidget):
@@ -71,7 +74,6 @@ def brand_image():
     if image.isNull():
         raise RuntimeError("Aedrova brand artwork is missing")
 
-
     points = [
         (x, y)
         for y in range(image.height())
@@ -85,7 +87,6 @@ def brand_image():
 
 def app_icon():
 
-
     resources = Path(sys.executable).parent.parent / "Resources"
     if (
         sys.platform == "darwin"
@@ -96,7 +97,7 @@ def app_icon():
     return QIcon(str(ASSETS / ("aedrova.ico" if sys.platform == "win32" else "aedrova.icns")))
 
 
-def paint_brand_mark(painter, rect, *, lift=0.0):
+def paint_brand_mark(painter, rect):
     image = brand_image()
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -104,56 +105,19 @@ def paint_brand_mark(painter, rect, *, lift=0.0):
     size = image.size().scaled(area.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
     target = QRectF(0, 0, size.width(), size.height())
     target.moveCenter(area.center())
-    target.translate(0, -1.5 * lift)
     painter.drawImage(target, image)
     painter.restore()
 
 
 class BrandMark(QWidget):
-    """A quiet mark that lifts on hover; it never implies an active agent."""
+    """The mark holds still: it is seen all day and never implies an active agent."""
 
     def __init__(self, size=40):
         super().__init__()
         self.setFixedSize(size, size)
         self.setAccessibleName("Aedrova brand mark")
         self.setToolTip("Aedrova · Where teams and AI build together")
-        self.reduced_motion = bool(QApplication.instance().property("reduceMotion"))
-        self._lift = 0.0
-        self.animation = QPropertyAnimation(self, b"lift", self)
-        self.animation.setDuration(650)
-        self.animation.setEasingCurve(QEasingCurve.Type.OutBack)
-
-    def get_lift(self):
-        return self._lift
-
-    def set_lift(self, value):
-        self._lift = value
-        self.update()
-
-    lift = Property(float, get_lift, set_lift)
-
-    def set_reduced_motion(self, reduced):
-        self.reduced_motion = reduced
-        if reduced:
-            self.animation.stop()
-            self.set_lift(0.0)
-
-    def animate(self, target):
-        if self.reduced_motion:
-            return
-        self.animation.stop()
-        self.animation.setStartValue(self._lift)
-        self.animation.setEndValue(target)
-        self.animation.start()
-
-    def enterEvent(self, event):  # noqa: N802
-        self.animate(1.0)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):  # noqa: N802
-        self.animate(0.0)
-        super().leaveEvent(event)
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
-        paint_brand_mark(painter, QRectF(self.rect()), lift=self._lift)
+        paint_brand_mark(painter, QRectF(self.rect()))

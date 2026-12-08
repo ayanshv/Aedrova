@@ -7,17 +7,16 @@ from aedrova.desktop.preferences import SettingsDialog
 from aedrova.desktop.projects import ProjectDialog
 
 
-def test_personal_and_workspace_controls_are_separate(qtbot, tmp_path, monkeypatch):
+def test_personal_and_workspace_controls_share_one_window(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr("aedrova.desktop.preferences.application_origin", lambda: "")
     window, _ = setup(qtbot, tmp_path)
     personal = SettingsDialog(window)
     team = SettingsDialog(window, scope="workspace")
     qtbot.addWidget(personal)
     qtbot.addWidget(team)
-    assert "profile" in personal.view.pages and "billing" not in personal.view.pages
-    assert "integrations" not in personal.view.pages
-    assert set(team.view.pages) == {"integrations", "billing"}
-    assert not hasattr(team, "appearance")
+    assert set(personal.view.pages) == set(team.view.pages)
+    assert {"profile", "overview", "members", "billing"} <= set(personal.view.pages)
+    assert team.view.sections.currentIndex() == team.view.pages["overview"]
     personal.show()
     personal.view.buttons["appearance"].click()
     assert personal.appearance.isVisible() and not personal.name.isVisible()

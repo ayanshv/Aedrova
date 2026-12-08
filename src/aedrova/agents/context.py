@@ -6,7 +6,38 @@ import time
 from dataclasses import dataclass
 
 MAX_CONTEXT_BYTES = 8 * 1024 * 1024
-TEXT_EXTENSIONS = {".txt", ".md", ".py", ".json", ".csv", ".html", ".css", ".js", ".ts", ".sql"}
+TEXT_EXTENSIONS = {
+    ".txt",
+    ".md",
+    ".rst",
+    ".log",
+    ".csv",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".xml",
+    ".html",
+    ".css",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".py",
+    ".sql",
+    ".sh",
+    ".swift",
+    ".kt",
+    ".java",
+    ".go",
+    ".rs",
+    ".c",
+    ".h",
+    ".cpp",
+}
+CURRENT_CHANNEL_MESSAGES = 400  # the discussion the request was made in, read in depth
+RECENT_MESSAGES = 20
 
 
 @dataclass(frozen=True)
@@ -41,6 +72,7 @@ def gather(
     *,
     query="",
     preferred_channel="",
+    include_slack=False,
 ):
     """Collect authorized evidence with explicit limits; production uses indexed search.
 
@@ -56,7 +88,6 @@ def gather(
         return service.snapshot()
 
     snapshot = inventory()
-
 
     if not hasattr(service, "context_snapshot") and len(snapshot["channels"]) >= 1000:
         raise ValueError(
@@ -134,11 +165,32 @@ def gather(
                 raise InterruptedError("Cancelled")
             if time.monotonic() - started > 180:
                 raise TimeoutError("Context retrieval timed out. Retry with a narrower request.")
-            rows = service.recent_context(channel)
-            if len(rows) > 20 or any(row["channel_id"] != channel for row in rows):
+            deep = channel == preferred_channel and hasattr(service, "channel_history")
+            rows = (
+                service.channel_history(channel, CURRENT_CHANNEL_MESSAGES)
+                if deep
+                else service.recent_context(channel)
+            )
+            if len(rows) > (CURRENT_CHANNEL_MESSAGES if deep else RECENT_MESSAGES) or any(
+                row["channel_id"] != channel for row in rows
+            ):
                 raise PermissionError("Recent evidence has invalid channel scope.")
             candidates.update({row["id"]: row for row in rows})
             selected_channels.add(channel)
+        if hasattr(service, "meeting_note_messages") and hasattr(service, "thread_context"):
+            # Reviewed meeting notes are always in scope for the channels being read.
+            for channel in sorted(selected_channels):
+                if cancelled():
+                    raise InterruptedError("Cancelled")
+                for note in service.meeting_note_messages(channel)[:3]:
+                    rows = service.thread_context(channel, note)
+                    if len(rows) > 21 or any(
+                        row["channel_id"] != channel
+                        or (row["id"] != note and row.get("parent_id") != note)
+                        for row in rows
+                    ):
+                        raise PermissionError("Meeting notes evidence has invalid scope.")
+                    candidates.update({row["id"]: row for row in rows if row["id"] == note})
         add(
             {
                 "coverage": {
@@ -146,7 +198,8 @@ def gather(
                     "query": query[:1000],
                     "search_results": len(ranked),
                     "recent_channel_limit": 32,
-                    "recent_messages_per_channel": 20,
+                    "recent_messages_per_channel": RECENT_MESSAGES,
+                    "current_channel_messages": CURRENT_CHANNEL_MESSAGES,
                     "matched_threads": 12,
                     "replies_per_thread": 20,
                     "recent_decisions_per_selected_channel": 50,
@@ -155,6 +208,24 @@ def gather(
                 }
             }
         )
+
+    slack_history = getattr(service, "slack_history", None) if include_slack else None
+    imported = []
+    if slack_history is not None:
+        imported = slack_history(workspace, search if bounded else query)
+        for row in imported:
+            add(
+                {
+                    "imported_slack_message": {
+                        "citation": row["id"],
+                        "channel": row["channel_name"],
+                        "author": row["author"],
+                        "timestamp": row["source_ts"],
+                        "thread_timestamp": row["thread_ts"],
+                        "text": row["body"],
+                    }
+                }
+            )
 
     memory_snapshot = None
     if hasattr(service, "memory_list"):
@@ -304,8 +375,9 @@ def gather(
         fresh_memory = snapshot_record(read_memory(workspace), workspace, current)
         if fresh_memory != memory_snapshot:
             raise ValueError("Product memory changed during retrieval. Refresh and retry.")
-    if count:
-        progress(f"Gathered {count} {'message' if count == 1 else 'messages'} for context")
+    total = count + len(imported)
+    if total:
+        progress(f"Gathered {total} {'message' if total == 1 else 'messages'} for context")
     else:
         progress("No chat messages found in the selected context")
     return WorkspaceContext(
@@ -313,10 +385,27 @@ def gather(
         user,
         channels,
         "\n".join(lines),
-        count,
+        total,
         preference.get("nickname", "Aedrova"),
         preference.get("provider", "codex"),
     )
+
+
+def recheck_slack(service, context):
+    sources = [
+        json.loads(line)["imported_slack_message"]
+        for line in context.text.splitlines()
+        if line.startswith('{"imported_slack_message":')
+    ]
+    if not sources:
+        return False
+    selected = " ".join(source["citation"] for source in sources)
+    current = service.slack_history(context.workspace_id, selected, len(sources))
+    if {row["id"]: row["body"] for row in current} != {
+        row["citation"]: row["text"] for row in sources
+    }:
+        raise PermissionError("Imported Slack history changed. Ask the agent again.")
+    return True
 
 
 def agent_mention(text, nickname="Aedrova"):

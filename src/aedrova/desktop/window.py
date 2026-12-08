@@ -1,6 +1,6 @@
 """Milestone 2 desktop shell. Local fixtures only; service work starts in milestone 3."""
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -19,16 +19,22 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from aedrova.desktop import motion
 from aedrova.desktop.agent_activity import AgentActivity, AgentClock
 from aedrova.desktop.agent_stream import AgentStream
-from aedrova.desktop.brand import BrandLockup, BrandMark, app_icon
+from aedrova.desktop.brand import BrandLockup, app_icon
 from aedrova.desktop.controls import AppDialog, AppMenu
 from aedrova.desktop.conversation import Composer, MessageView
 from aedrova.desktop.design_system import FlowActions
-from aedrova.desktop.dialogs import CreateDialog, button, icon_button, label
+from aedrova.desktop.dialogs import (
+    CreateDialog,
+    button,
+    label,
+    row_button,
+    trailing_chevron,
+)
 from aedrova.desktop.materials import (
     AdaptiveBento,
-    Backdrop,
     DocumentTile,
     GlassFrame,
     SpringButton,
@@ -36,6 +42,8 @@ from aedrova.desktop.materials import (
 )
 from aedrova.desktop.state import DemoStore
 from aedrova.desktop.theme import DARK, LIGHT, palette, stylesheet
+
+ANSWER_PREFIX = "In answer to your question"
 
 
 class AedrovaWindow(QMainWindow):
@@ -48,18 +56,24 @@ class AedrovaWindow(QMainWindow):
         self.channel_id = "product"
         self.thread_id = ""
         self.last_channels = {"northstar": "product", "orbit": "orbit-general"}
-        self.theme_mode = self.settings.value("appearance", "system")
+        self.theme_mode = self.settings.value("appearance", "light")
         if self.theme_mode not in ("light", "dark", "system"):
             self.theme_mode = "system"
         self.theme = LIGHT
-        self.reduced_motion = self.settings.value("reduceMotion", False, type=bool)
+        self.user_reduced_motion = self.settings.value("reduceMotion", False, type=bool)
+        self.reduced_motion = self.user_reduced_motion or motion.system_reduces_motion()
+        motion.watch_input()
         self.reduced_transparency = self.settings.value("reduceTransparency", False, type=bool)
+        from aedrova.desktop.popup_depth import set_reduced_transparency
+
+        set_reduced_transparency(self.reduced_transparency)
+        self.apply_message_preferences(layout=False)
         QApplication.instance().setProperty("reduceMotion", self.reduced_motion)
         self.setFont(system_font())
         icon = app_icon()
         if not icon.isNull():
             self.setWindowIcon(icon)
-        self.setWindowTitle("Aedrova · Northstar Labs · Local preview")
+        self.setWindowTitle("Aedrova · Northstar Labs · Demo")
         self.resize(1440, 940)
         self.setMinimumSize(900, 650)
         from aedrova.desktop.tooltips import install_tooltips
@@ -96,7 +110,9 @@ class AedrovaWindow(QMainWindow):
         return self.store.channel(self.workspace_id, self.channel_id)
 
     def _build_shell(self):
-        root = Backdrop()
+        from aedrova.desktop.workspace_aura import AuraBackdrop, ClearFrame
+
+        root = AuraBackdrop()
         self.backdrop = root
         root.setObjectName("Root")
         self.setCentralWidget(root)
@@ -129,7 +145,7 @@ class AedrovaWindow(QMainWindow):
         self.search_button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         top_layout.addWidget(self.search_button, 1)
         top_layout.addStretch()
-        self.connection_badge = label("Local preview", "badge")
+        self.connection_badge = label("Demo", "badge")
         top_layout.addWidget(self.connection_badge, 0, Qt.AlignmentFlag.AlignVCenter)
         self.theme_button = button("◐", "Toggle light and dark appearance", "icon")
         self.theme_button.setFixedSize(34, 34)
@@ -181,47 +197,44 @@ class AedrovaWindow(QMainWindow):
         self.profile_button.clicked.connect(self.open_profile_menu)
         rail_outer.addWidget(self.profile_button)
         body.addWidget(rail)
-        self.sidebar = GlassFrame(layer="sidebar", radius=0)
+        self.sidebar = ClearFrame(layer="sidebar", veil=0.35)
         self.sidebar.setObjectName("Sidebar")
         self.sidebar.setFixedWidth(236)
         side = QVBoxLayout(self.sidebar)
-        side.setContentsMargins(16, 20, 16, 16)
-        side.setSpacing(8)
-        self.workspace_title = button("Northstar Labs  ⌄", "Select workspace")
-        self.workspace_title.setStyleSheet("font-size: 16px; font-weight: 600; padding-left: 6px;")
+        side.setContentsMargins(12, 18, 12, 14)
+        side.setSpacing(2)
+        self.workspace_title = trailing_chevron(button("Northstar Labs", "Select workspace"))
+        self.workspace_title.setStyleSheet(
+            "font-size: 16px; font-weight: 600; padding-left: 6px; text-align: right;"
+        )
         self.workspace_title.clicked.connect(self.workspace_menu)
         side.addWidget(self.workspace_title)
+        side.addSpacing(10)
         self.workspace_quick_actions = QWidget()
         self.workspace_quick_actions.setObjectName("WorkspaceQuickActions")
         self.workspace_quick_actions.setAccessibleName("Workspace actions")
-        quick_actions = QHBoxLayout(self.workspace_quick_actions)
+        quick_actions = QVBoxLayout(self.workspace_quick_actions)
         quick_actions.setContentsMargins(0, 0, 0, 0)
-        quick_actions.setSpacing(0)
-        quick_actions.addStretch(1)
-        self.invite_teammates_button = icon_button("invite", "Invite teammates")
-        self.invite_teammates_button.clicked.connect(lambda: self.show_account("invite"))
-        self.workspace_settings_button = icon_button("settings", "Workspace settings")
-        self.workspace_settings_button.clicked.connect(lambda: self.show_account("manage"))
-        self.workspace_connectors_button = icon_button("link", "Connectors")
+        quick_actions.setSpacing(1)
+        self.invite_teammates_button = row_button("invite", "Share join code")
+        self.invite_teammates_button.clicked.connect(self.show_join_code)
+        self.workspace_settings_button = row_button("settings", "Workspace settings")
+        self.workspace_settings_button.clicked.connect(self.show_workspace_settings)
+        self.workspace_connectors_button = row_button("link", "Connectors")
         self.workspace_connectors_button.clicked.connect(lambda: self.open_connectors())
-        self.workspace_people_button = icon_button("people", "People and status")
+        self.workspace_people_button = row_button("people", "People and status")
         self.workspace_people_button.clicked.connect(lambda: self.collaboration.panel("people"))
-        for control in (
-            self.invite_teammates_button,
-            self.workspace_settings_button,
-            self.workspace_connectors_button,
-            self.workspace_people_button,
-        ):
+        for control in (self.invite_teammates_button, self.workspace_settings_button):
             quick_actions.addWidget(control)
-            quick_actions.addStretch(1)
         side.addWidget(self.workspace_quick_actions)
+        side.addSpacing(18)
         from aedrova.desktop.dots import DotSection
 
         self.ai_team_section = DotSection(self)
         side.addWidget(self.ai_team_section)
-        side.addSpacing(8)
-        self.workspace_tools_toggle = button("Workspace tools  ⌄", "Show workspace tools")
-        self.workspace_tools_toggle.setObjectName("WorkspaceToolsToggle")
+        side.addSpacing(18)
+        self.workspace_tools_toggle = row_button("spaces", "Workspace tools")
+        self.workspace_tools_toggle.setAccessibleName("Show workspace tools")
         self.workspace_tools_toggle.setCheckable(True)
         self.workspace_tools_toggle.setToolTip(
             "Product memory, build queue, activity and saved messages"
@@ -229,9 +242,14 @@ class AedrovaWindow(QMainWindow):
         self.workspace_tools = QWidget()
         self.workspace_tools.setObjectName("WorkspaceTools")
         self.workspace_tools_layout = FlowActions(self.workspace_tools)
+        for control in (self.workspace_connectors_button, self.workspace_people_button):
+            self.workspace_tools_layout.addWidget(control)
         self.workspace_tools.hide()
         self.workspace_tools_toggle.toggled.connect(self.workspace_tools.setVisible)
+        quick_actions.addWidget(self.workspace_tools_toggle)
+        quick_actions.addWidget(self.workspace_tools)
         channels_header = QHBoxLayout()
+        channels_header.setContentsMargins(10, 0, 0, 0)
         channels_header.addWidget(label("Channels", "section"))
         channels_header.addStretch()
         self.create_channel_button = button("+", "Create channel", "icon")
@@ -239,13 +257,20 @@ class AedrovaWindow(QMainWindow):
         self.create_channel_button.clicked.connect(self.create_channel)
         channels_header.addWidget(self.create_channel_button)
         side.addLayout(channels_header)
+        side.addSpacing(4)
         self.channel_list = QListWidget()
         self.channel_list.setObjectName("Navigation")
         self.channel_list.setAccessibleName("Workspace channels")
         self.channel_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.channel_list.currentItemChanged.connect(self._channel_selected)
         side.addWidget(self.channel_list, 3)
+        from aedrova.desktop.slack_archive import SlackArchiveList
+
+        self.slack_archive = SlackArchiveList(self)
+        side.addWidget(self.slack_archive)
+        side.addSpacing(16)
         dm_header = QHBoxLayout()
+        dm_header.setContentsMargins(10, 0, 0, 0)
         dm_header.addWidget(label("Direct messages", "section"))
         dm_header.addStretch()
         self.start_dm_button = button("+", "New direct message", "icon")
@@ -269,10 +294,8 @@ class AedrovaWindow(QMainWindow):
 
         self.workspace_usage = WorkspaceUsage(self)
         side.addWidget(self.workspace_usage)
-        side.addWidget(self.workspace_tools_toggle)
-        side.addWidget(self.workspace_tools)
         body.addWidget(self.sidebar)
-        main = GlassFrame(layer="main", radius=0)
+        main = ClearFrame(layer="main")
         self.main_surface = main
         main_layout = QVBoxLayout(main)
         main_layout.setContentsMargins(0, 0, 0, 0)
@@ -344,6 +367,13 @@ class AedrovaWindow(QMainWindow):
             self.tab_buttons.append(tab)
             tabs_layout.addWidget(tab)
         tab_area_layout.addStretch()
+        self.browser_button = button("Browser", "Open the browser panel", "outline")
+        self.browser_button.setCheckable(True)
+        from aedrova.desktop.icons import assign as assign_icon
+
+        assign_icon(self.browser_button, "globe")
+        self.browser_button.clicked.connect(self.toggle_browser)
+        tab_area_layout.addWidget(self.browser_button)
         self.memory_button = button("Team context", "Open product memory", "outline")
         self.memory_button.clicked.connect(self.open_product_memory)
         self.workspace_tools_layout.addWidget(self.memory_button)
@@ -357,7 +387,7 @@ class AedrovaWindow(QMainWindow):
             self.pages.addWidget(QWidget())
         self.select_tab(0)
         self.notice = label(
-            "Local preview · messages and new spaces reset when the app closes.", "muted"
+            "Demo workspace · messages and new spaces reset when the app closes.", "muted"
         )
         self.notice.setObjectName("ShortcutFooter")
         self.notice.setContentsMargins(16, 5, 16, 5)
@@ -378,9 +408,12 @@ class AedrovaWindow(QMainWindow):
         chat.setContentsMargins(0, 0, 0, 0)
         chat.setSpacing(0)
         self.pinned = button(
-            "↗   Pinned decision     ·     Three steps. Less friction.",
+            "Pinned decision  ·  Three steps. Less friction.",
             "Open pinned onboarding decision",
         )
+        from aedrova.desktop.icons import assign
+
+        assign(self.pinned, "pin")
         self.pinned.setObjectName("Pinned")
         self.pinned.clicked.connect(self.open_pinned)
         pinned_area = QHBoxLayout()
@@ -417,12 +450,16 @@ class AedrovaWindow(QMainWindow):
         empty_layout = QVBoxLayout(empty)
         empty_layout.setContentsMargins(32, 32, 32, 32)
         empty_layout.addStretch()
-        empty_layout.addWidget(BrandLockup(46, 23))
+        from aedrova.desktop.empty_state import EmptyMark
+
+        self.empty_mark = EmptyMark("channel")
+        empty_layout.addWidget(self.empty_mark)
         empty_layout.addSpacing(12)
-        empty_heading = label("Start a conversation", "heading")
-        empty_heading.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
-        empty_layout.addWidget(empty_heading)
-        empty_layout.addWidget(label("Send a message to your team or mention an agent.", "muted"))
+        self.empty_heading = label("Every good idea starts\nwith a conversation.", "heading")
+        empty_layout.addWidget(self.empty_heading)
+        self.empty_line = label("Start the conversation. Send your first message.", "muted")
+        empty_layout.addWidget(self.empty_line)
+        self.empty_mark.pieces = (self.empty_heading, self.empty_line)
         empty_layout.addStretch()
         empty_scroll = QScrollArea()
         empty_scroll.setWidgetResizable(True)
@@ -443,6 +480,11 @@ class AedrovaWindow(QMainWindow):
         self.build_activity.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.build_activity.hide()
         self.build_activity.clicked.connect(self.open_agent_activity)
+        self.build_activity.changed.connect(
+            lambda: self.messages.set_working(
+                self.build_activity.active, self.build_activity.text()
+            )
+        )
         activity_row = QHBoxLayout()
         activity_row.setContentsMargins(0, 0, 0, 0)
         activity_row.addWidget(self.build_activity, 1)
@@ -463,17 +505,21 @@ class AedrovaWindow(QMainWindow):
         self.build_history.setText("Queue")
         self.workspace_tools_layout.addWidget(self.build_history)
         self.agent_feed = AgentStream()
+        self.install_approval_shortcuts()
         status_controls = QWidget()
         status_controls.setLayout(activity_row)
         self.agent_feed.install_status_controls(status_controls)
         self.last_agent_event = ""
         self.messages.attach_agent_feed(self.agent_feed)
+        self.agent_feed.choice_requested.connect(self.send_agent_choice)
+        self.messages.agent_choice_submitted.connect(self.send_agent_choice)
         composition.addWidget(self.composer)
         footer = label("Aedrova stays quiet until you mention it.", "muted")
         footer.hide()
         composition.addWidget(footer)
         chat.addWidget(compose_area)
         row.addWidget(self.chat_column, 1)
+        self.chat_row = row
         self.thread_panel = GlassFrame(layer="thread", radius=0)
         self.thread_panel.setObjectName("ThreadPanel")
         thread = QVBoxLayout(self.thread_panel)
@@ -519,11 +565,13 @@ class AedrovaWindow(QMainWindow):
         workspace_menu = self.menuBar().addMenu("Workspace")
         workspace_menu.addAction("New workspace…", self.create_workspace)
         workspace_menu.addAction("New channel…", self.create_channel)
-        workspace_menu.addAction("Invite teammates…", lambda: self.show_account("invite"))
+        workspace_menu.addAction("Share join code…", self.show_join_code)
         view = self.menuBar().addMenu("View")
         jump = view.addAction("Jump to conversation…", self.open_switcher)
         jump.setShortcut(QKeySequence("Ctrl+K"))
         view.addAction("Toggle sidebar", self.toggle_sidebar)
+        browser_action = view.addAction("Browser", self.toggle_browser)
+        browser_action.setShortcut(QKeySequence("Ctrl+Shift+B"))
         from aedrova.desktop.localization import show_language_settings
 
         view.addAction("Language & translation…", lambda: show_language_settings(self))
@@ -540,7 +588,7 @@ class AedrovaWindow(QMainWindow):
         view.addSeparator()
         self.reduce_motion_action = view.addAction("Reduce motion")
         self.reduce_motion_action.setCheckable(True)
-        self.reduce_motion_action.setChecked(self.reduced_motion)
+        self.reduce_motion_action.setChecked(self.user_reduced_motion)
         self.reduce_motion_action.toggled.connect(self.set_reduced_motion)
         self.reduce_transparency_action = view.addAction("Reduce transparency")
         self.reduce_transparency_action.setCheckable(True)
@@ -563,10 +611,10 @@ class AedrovaWindow(QMainWindow):
         help_menu = self.menuBar().addMenu("Help")
         help_menu.addAction("Workspace setup…", lambda: self.show_setup())
         help_menu.addAction("Getting started…", self.getting_started.open)
-        help_menu.addAction("Explore Aedrova…", self.show_tour)
+        help_menu.addAction("Workspace guide", self.replay_tour)
         help_menu.addAction("Aedrova for iPhone…", self.show_iphone_companion)
         help_menu.addAction("Check for updates…", self.show_updates)
-        help_menu.addAction("About this preview", self.show_about)
+        help_menu.addAction("About Aedrova", self.show_about)
         overflow = self.menuBar().findChild(QWidget, "qt_menubar_ext_button")
         if overflow:
             overflow.setAccessibleName("More menus")
@@ -611,7 +659,6 @@ class AedrovaWindow(QMainWindow):
                 )
             )
 
-
             self.rail_items.addWidget(item)
             item.setVisible(workspace.id == self.workspace_id)
             self.workspace_buttons[workspace.id] = item
@@ -619,9 +666,9 @@ class AedrovaWindow(QMainWindow):
     def _populate_channels(self):
         self.workspace_title.setText(
             self.workspace_title.fontMetrics().elidedText(
-                f"{self.workspace.name}  ⌄",
+                self.workspace.name,
                 Qt.TextElideMode.ElideRight,
-                177,
+                160,
             )
         )
         self.workspace_title.setToolTip(self.workspace.name)
@@ -644,6 +691,7 @@ class AedrovaWindow(QMainWindow):
         self.dm_list.setVisible(self.dm_list.count() > 0)
         for listing in (self.channel_list, self.dm_list):
             listing.blockSignals(False)
+        self.slack_archive.refresh()
 
     def _channel_selected(self, item, previous):
         if item and item.data(Qt.ItemDataRole.UserRole + 1) != "bud":
@@ -687,6 +735,10 @@ class AedrovaWindow(QMainWindow):
         self._save_drafts()
         self.last_channels[self.workspace_id] = self.channel_id
         self.workspace_id = workspace_id
+        if self.connected and self.connected.active:
+            from aedrova.desktop.bud_device import sync_device
+
+            sync_device(self.connected)
         candidate = self.last_channels.get(workspace_id)
         self.channel_id = next(
             (c.id for c in self.workspace.channels if c.id == candidate),
@@ -720,9 +772,7 @@ class AedrovaWindow(QMainWindow):
         self._load_channel()
         self.select_tab(0)
         if self.connected and self.connected.active:
-            if channel_id in self.connected.cache:
-                self.connected.render_local_messages()
-            self.connected.refresh()
+            self.connected.channel_changed()
 
     def _load_channel(self):
         if hasattr(self, "collaboration"):
@@ -775,7 +825,9 @@ class AedrovaWindow(QMainWindow):
                 getattr(self, "activity_workspace", None) == self.workspace_id
             )
         channel = self.channel
-        self.setWindowTitle(f"Aedrova · {self.workspace.name} · Local preview")
+        self.setWindowTitle(f"Aedrova · {self.workspace.name} · Demo")
+        self.connection_badge.setText("Demo")
+        self.connection_badge.setVisible(True)
         self.channel_title.setText(channel.name if channel.direct else channel.name.capitalize())
         self.channel_topic.setText(channel.topic)
         self.conversation_date.setText(
@@ -795,12 +847,11 @@ class AedrovaWindow(QMainWindow):
         if self.composer.editor.toPlainText() != draft:
             self.composer.editor.setPlainText(draft)
         if self.connected and self.connected.active:
-            self.connected.update_feed_loading()
             self.setWindowTitle(f"Aedrova · {self.workspace.name}")
-            self.connection_badge.setText("Connected")
+            self.connection_badge.setVisible(False)  # status shows only when something is wrong
             self.conversation_date.setText("Shared conversation")
             self.members_label.setText("Your team")
-            self.composer.setEnabled(bool(self.channel_id))
+            self.connected.hold_conversation(self.connected.waiting_for_messages())
         self.getting_started.refresh()
         if hasattr(self, "account_dialog"):
             from aedrova.desktop.meeting_activity import update_meeting_ui
@@ -812,8 +863,9 @@ class AedrovaWindow(QMainWindow):
         count = sum(m.pinned and not m.unsent for root in messages for m in [root, *root.replies])
         self.pinned.setVisible(bool(count) or any(m.decision for m in messages))
         self.pinned.setText(
-            f"↗   {count} pinned " + ("message" if count == 1 else "messages")
-            if count else "↗   Pinned decision     ·     Three steps. Less friction."
+            f"{count} pinned " + ("message" if count == 1 else "messages")
+            if count
+            else "Pinned decision  ·  Three steps. Less friction."
         )
 
     def open_pinned(self):
@@ -906,6 +958,15 @@ class AedrovaWindow(QMainWindow):
         if text == self.last_agent_event:
             return
         self.last_agent_event = text
+        from aedrova.agents import narration
+
+        update = narration.unmark(text)
+        if update is not None:
+            line = narration.clip(update)
+            if line:
+                self.agent_activity(workspace, line)
+                self.agent_feed.add_narration(line)
+            return
         build = getattr(self, "build_dialog", None)
         query = getattr(self, "dot_query", None)
         building = bool(build and build.workspace == workspace and build.job)
@@ -962,6 +1023,13 @@ class AedrovaWindow(QMainWindow):
                 phase = summary
             self.agent_activity(workspace, phase)
 
+    def present_agent_card(self, workspace):
+        """Bring an approval or question card into view in the conversation."""
+        if workspace == self.workspace_id:
+            self.messages.refresh_agent()
+            self.messages.set_agent_visible(True)
+            self.message_stack.setCurrentIndex(0)
+
     def cancel_agent(self):
         query = getattr(self, "dot_query", None)
         if query and hasattr(query, "runner"):
@@ -991,15 +1059,12 @@ class AedrovaWindow(QMainWindow):
         if workspace == self.workspace_id:
             self.activity_channel = getattr(self, "activity_channel", self.channel_id)
             build = getattr(self, "build_dialog", None)
-            if (
-                getattr(self, "dot_query", None)
-                or (
-                    build
-                    and (
-                        build.pending
-                        or build.background_transition
-                        or getattr(build, "clarification", None)
-                    )
+            if getattr(self, "dot_query", None) or (
+                build
+                and (
+                    build.pending
+                    or build.background_transition
+                    or getattr(build, "clarification", None)
                 )
             ):
                 self.agent_feed.set_status(nickname, text)
@@ -1060,9 +1125,28 @@ class AedrovaWindow(QMainWindow):
             return
         workspace, channel, text, author, sent_at, response_id, bud_avatar, sources = finished
         self.connected.complete_agent_reply(
-            workspace, channel, text, author, sent_at=sent_at, response_id=response_id,
-            bud_avatar=bud_avatar, source_channels=sources, share=False,
+            workspace,
+            channel,
+            text,
+            author,
+            sent_at=sent_at,
+            response_id=response_id,
+            bud_avatar=bud_avatar,
+            source_channels=sources,
+            share=False,
         )
+
+    def send_agent_choice(self, author, text, free, question=""):
+        """A choice button or typed answer continues the work right away."""
+        if not self.current_user():
+            return
+        if question:  # "yes" alone would not say what it agrees to
+            message = f'@{author} {ANSWER_PREFIX} "{question}": {text}'
+        elif free:
+            message = f"@{author} {text}"
+        else:
+            message = f"@{author} Please continue with this option: {text}"
+        self.send_message(message)
 
     def draft_agent_choice(self, composer, author, option):
         if not self.current_user() or (composer.thread and not self.thread_id):
@@ -1075,29 +1159,66 @@ class AedrovaWindow(QMainWindow):
         editor.setTextCursor(cursor)
         editor.setFocus()
 
-    def _record_agent_prompt(self, text, composer):
-
-
-        if text.lstrip().split(maxsplit=1)[0].casefold() == "/build":
-            (composer or self.composer).clear_submission(text)
-            self._save_drafts()
-            return
+    def _start_chat_agent(self, text, composer, launch):
+        workspace, channel = self.workspace_id, self.channel_id
         parent = self.thread_id if composer is self.thread_composer else None
+        if text.split(maxsplit=1)[0].casefold() == "/build":
+            if launch():
+                self.agent_request_origin = (workspace, channel, parent, None)
+                (composer or self.composer).clear_submission(text)
+                self._save_drafts()
+            return
+
         identifier = self.connected.send(text, parent, composer=composer)
-        self.agent_request_origin = (self.workspace_id, self.channel_id, parent, identifier)
-        if identifier and not parent:
+        if not identifier or not launch():
+            return
+        self.agent_request_origin = (workspace, channel, parent, identifier)
+        if not parent:
             self.getting_started.prompt_sent(text, identifier)
             self.messages.agent_anchor = identifier
             self.messages.refresh_agent()
 
+    def _answer_directly(self, text, composer, author, reply):
+        """Post the person's message and answer it at once, without a model call."""
+        workspace, channel = self.workspace_id, self.channel_id
+        parent = self.thread_id if composer is self.thread_composer else None
+
+        def deliver():
+            origin = getattr(self, "agent_request_origin", None)
+            prompt_id = origin[3] if origin and origin[:2] == (workspace, channel) else None
+            self.finish_conversation_response(workspace, channel, parent, reply, author, prompt_id)
+
+        def launch():
+            QTimer.singleShot(0, deliver)
+            return True
+
+        self._start_chat_agent(text, composer, launch)
+
     def finish_conversation_response(
-        self, workspace, channel, parent, text, author, prompt_id=None, *,
-        source_channels=None, bud_avatar=None, successful=True, share=True,
+        self,
+        workspace,
+        channel,
+        parent,
+        text,
+        author,
+        prompt_id=None,
+        *,
+        source_channels=None,
+        bud_avatar=None,
+        successful=True,
+        share=True,
     ):
         self.completed_agent_response = None
         self.connected.complete_agent_reply(
-            workspace, channel, text, author, parent, prompt_id,
-            source_channels=source_channels, bud_avatar=bud_avatar, share=share and successful,
+            workspace,
+            channel,
+            text,
+            author,
+            parent,
+            prompt_id,
+            source_channels=source_channels,
+            bud_avatar=bud_avatar,
+            share=share and successful,
         )
         self.agent_feed.clear()
         self.build_activity.hide()
@@ -1107,7 +1228,6 @@ class AedrovaWindow(QMainWindow):
 
     def start_agent_request(self, text, *, composer=None):
         from aedrova.agents.context import agent_mention, build_command, without_mention
-        from aedrova.desktop.builds import open_build
 
         if len(text.strip()) > 10000:
             self.notify("Keep your message under 10,000 characters.")
@@ -1129,71 +1249,105 @@ class AedrovaWindow(QMainWindow):
         ]
         dot = mention(text, rows)
         task = build_command(text, nickname)
-        import re
-
-        from aedrova.localization.intents import localized_build
-
         bud_match = mention_match(text, dot) if dot else None
         main_match = agent_mention(text, nickname)
         addressed_bud = bud_match and (not main_match or bud_match.start() <= main_match.start())
-
-
-        if dot and (task is None or addressed_bud):
-            from aedrova.desktop.dot_analysis import start_analysis
-
-            request = without_mention(text, bud_match)
-            building = bool(
-                re.match(
-                    r"^(?:please\s+)?(?:/build|build|implement|fix|create|ship|add)\b",
-                    request,
-                    re.IGNORECASE,
-                )
-            )
-            building = building or localized_build(request)
-            if building:
-                from aedrova.desktop.builds import start_background_build
-                from aedrova.desktop.projects import binding
-
-                accepted = (
-                    open_build(self, request, bud=dot)
-                    if binding(self).get("background_build") is False
-                    else start_background_build(self, request, bud=dot)
-                )
-            else:
-                accepted = start_analysis(self, request, bud=dot)
-            if accepted:
-                self._record_agent_prompt(text, composer)
-            return True
-
-        candidate = without_mention(text, main_match) if main_match else text.strip()
-        building = candidate.startswith("/build") or bool(
-            re.match(
-                r"^(?:please\s+)?(?:build|implement|fix|create|ship|add)\b",
-                candidate,
-                re.IGNORECASE,
-            )
-        )
-        building = building or localized_build(candidate)
-        if (dot or task is not None) and not building:
-            from aedrova.desktop.dot_analysis import start_analysis
-
-            if start_analysis(self, task or text):
-                self._record_agent_prompt(text, composer)
-            return True
-        task = build_command(text, nickname) or (text if dot and building else None)
-        if task is None:
+        bud = dot if dot and (task is None or addressed_bud) else None
+        if task is None and bud is None:
             return False
-        from aedrova.desktop.projects import binding
+        recipient = bud_match if bud else main_match
+        candidate = without_mention(text, recipient) if recipient else text.strip()
+        request = candidate if bud else task
+        explicit_build = text.split(maxsplit=1)[0].casefold() == "/build"
+        from aedrova.agents.intent import only_makes_a_folder, requested_project
+        from aedrova.desktop.open_result import open_result
 
-        if text.lstrip().startswith("/build") or binding(self).get("background_build") is False:
-            accepted = open_build(self, task)
-        else:
-            from aedrova.desktop.builds import start_background_build
+        if not bud and not explicit_build:
+            if open_result(self, text, composer, nickname, candidate):
+                return True
 
-            accepted = start_background_build(self, task)
-        if accepted:
-            self._record_agent_prompt(text, composer)
+        named = requested_project(candidate)
+        if named and only_makes_a_folder(candidate):
+            self._make_folder(text, composer, nickname, candidate, named)
+            return True
+        if explicit_build:
+            self._start_chat_agent(
+                text, composer, lambda: self._begin_build(candidate, request, bud, studio=True)
+            )
+            return True
+        from aedrova.desktop.dot_analysis import start_analysis
+
+        # The agent reads the request and decides whether to answer it or to build.
+        self._start_chat_agent(
+            text,
+            composer,
+            lambda: start_analysis(
+                self,
+                candidate,
+                bud=bud,
+                on_build=lambda new=False: self._begin_build(candidate, request, bud, new=new),
+            ),
+        )
         return True
+
+    def _make_folder(self, text, composer, nickname, candidate, named):
+        """Just a folder: the agent works inside a project copy, so the app makes it itself."""
+        from aedrova.agents.intent import wants_folder_opened
+        from aedrova.desktop.projects import use_named_project
+
+        try:
+            folder = use_named_project(self, *named)
+        except (OSError, ValueError, PermissionError):
+            self.notify("Could not create that project folder. Check the name and try again.")
+            return
+        opened = False
+        if wants_folder_opened(candidate):
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        self._answer_directly(
+            text,
+            composer,
+            nickname,
+            f"I created the folder **{folder.name}** at `{folder}`"
+            + (" and opened it." if opened else ".")
+            + " It is now this workspace’s project, so the next build starts there.",
+        )
+
+    def _begin_build(self, candidate, request, bud, *, studio=False, new=False):
+        """Prepare the project folder and start the build. True when it started."""
+        from aedrova.agents.intent import requested_project, without_folder_request
+        from aedrova.desktop.builds import open_build, start_background_build
+        from aedrova.desktop.projects import binding, ensure_project, use_named_project
+
+        options = {"bud": bud} if bud else {}
+        named = requested_project(candidate)
+        if named:
+            try:
+                folder = use_named_project(self, *named)
+            except (OSError, ValueError, PermissionError):
+                self.notify("Could not create that project folder. Check the name and try again.")
+                return False
+            request = (
+                f'The project folder "{folder.name}" already exists at {folder} and is the '
+                "working project. Aedrova created it and it is empty, so do not try to create "
+                "it. Do this in the project: " + without_folder_request(candidate)
+            )
+            self.notify(f"Using the project folder {folder}")
+        # Something new gets its own folder, never the files of the project already connected.
+        # An answer to the agent's question continues that work where it is.
+        fresh = new and not named and not candidate.startswith(ANSWER_PREFIX)
+        if fresh or not binding(self).get("folder"):
+            try:
+                created = ensure_project(self, request, fresh=fresh)
+            except (OSError, PermissionError):
+                created = None
+            if created:
+                self.notify(f"Starting in a new project folder: {created}")
+        if studio or binding(self).get("background_build") is False:
+            return bool(open_build(self, request, **options))
+        return bool(start_background_build(self, request, **options))
 
     def _local_message(self, identifier):
         return next(
@@ -1243,6 +1397,8 @@ class AedrovaWindow(QMainWindow):
 
     def send_message(self, text):
         if self.connected and self.connected.active:
+            if self.connected.waiting_for_messages():
+                return
             if self.start_agent_request(text, composer=self.composer):
                 return
             self.connected.send(text)
@@ -1259,9 +1415,9 @@ class AedrovaWindow(QMainWindow):
         self.store.drafts[(self.workspace_id, self.channel_id, "")] = ""
         QTimer.singleShot(0, self.messages.scrollToBottom)
         self.notify(
-            "Saved locally. Agent execution isn’t connected in this preview."
+            "Saved locally. Agent execution isn’t connected in demo mode."
             if "@aedrova" in text.lower()
-            else "Message added to this local preview."
+            else "Message added to this demo workspace."
         )
 
     def send_reply(self, text):
@@ -1286,7 +1442,7 @@ class AedrovaWindow(QMainWindow):
         self.thread_composer.clear()
         self.store.drafts[(self.workspace_id, self.channel_id, self.thread_id)] = ""
         QTimer.singleShot(0, self.thread_messages.scrollToBottom)
-        self.notify("Reply added to this local preview.")
+        self.notify("Reply added to this demo workspace.")
 
     def open_product_memory(self):
         from aedrova.desktop.product_memory import open_memory
@@ -1314,12 +1470,26 @@ class AedrovaWindow(QMainWindow):
             tab.blockSignals(False)
         if index == 0 and hasattr(self, "thread_panel"):
             self._adapt_thread()
-        if index == 4 and hasattr(self.pages.currentWidget(), "load"):
+        if index in (3, 4) and hasattr(self.pages.currentWidget(), "load"):
             QTimer.singleShot(0, self.pages.currentWidget().load)
 
     def toggle_sidebar(self):
         self.sidebar.setVisible(not self.sidebar.isVisible())
         QTimer.singleShot(0, self._adapt_thread)
+
+    def apply_message_preferences(self, *, layout=True):
+        """Applies the saved message text size and send key to the whole window."""
+        from aedrova.desktop import conversation
+
+        conversation.set_text_scale(self.settings.value("textScale", 1.0, type=float))
+        conversation.set_clock_format(self.settings.value("clockFormat", "system"))
+        conversation.MessageEditor.send_requires_modifier = self.settings.value(
+            "sendWithModifier", False, type=bool
+        )
+        if layout:
+            for view in (self.messages, self.thread_messages):
+                view.doItemsLayout()
+                view.viewport().update()
 
     def set_theme(self, mode, *, persist=True):
         if mode not in ("system", "light", "dark"):
@@ -1332,8 +1502,10 @@ class AedrovaWindow(QMainWindow):
         self.theme = DARK if dark else LIGHT
         QApplication.instance().setPalette(palette(self.theme))
         self.setPalette(palette(self.theme))
+        setup_dialog = getattr(self, "setup_dialog", None)
         for dialog in self.findChildren(AppDialog):
-            dialog.setPalette(palette(self.theme))
+            if dialog is not setup_dialog:
+                dialog.setPalette(palette(self.theme))
         self.setStyleSheet(stylesheet(self.theme, reduced_transparency=self.reduced_transparency))
         self.build_activity.configure(self.theme, self.reduced_motion, self.build_activity.active)
         self.messages.set_theme(self.theme)
@@ -1362,8 +1534,6 @@ class AedrovaWindow(QMainWindow):
         for tile in self.findChildren(DocumentTile):
             tile.theme = self.theme
             tile.update()
-        for mark in self.findChildren(BrandMark):
-            mark.set_reduced_motion(self.reduced_motion)
         from aedrova.desktop.ai_teammates import Character
 
         for character in self.findChildren(Character):
@@ -1372,15 +1542,33 @@ class AedrovaWindow(QMainWindow):
             control.motion.set_enabled(not self.reduced_motion)
 
     def set_reduced_motion(self, reduced):
+        self.user_reduced_motion = reduced
+        self.settings.setValue("reduceMotion", reduced)
+        self._use_motion(reduced or motion.system_reduces_motion())
+
+    def changeEvent(self, event):  # noqa: N802
+        if event.type() == QEvent.Type.ActivationChange and hasattr(self, "build_activity"):
+            self.follow_system_motion()
+        super().changeEvent(event)
+
+    def follow_system_motion(self):
+        """The computer's setting can change while the app is open."""
+        wanted = self.user_reduced_motion or motion.system_reduces_motion()
+        if wanted != self.reduced_motion:
+            self._use_motion(wanted)
+
+    def _use_motion(self, reduced):
         self.reduced_motion = reduced
         self.build_activity.configure(self.theme, reduced, self.build_activity.active)
-        self.settings.setValue("reduceMotion", reduced)
         QApplication.instance().setProperty("reduceMotion", reduced)
         if hasattr(self, "collaboration"):
             self.collaboration.typing_label.sync_motion()
         self._apply_materials()
 
     def set_reduced_transparency(self, reduced):
+        from aedrova.desktop.popup_depth import set_reduced_transparency
+
+        set_reduced_transparency(reduced)
         self.reduced_transparency = reduced
         self.setStyleSheet(stylesheet(self.theme, reduced_transparency=reduced))
         self.settings.setValue("reduceTransparency", reduced)
@@ -1393,6 +1581,59 @@ class AedrovaWindow(QMainWindow):
         if self.theme_mode == "system":
             self.set_theme("system", persist=False)
 
+    attention_reminder_ms = 60_000
+
+    def install_approval_shortcuts(self):
+        """Answer an approval from the keyboard without hunting for the card."""
+        from PySide6.QtGui import QKeySequence, QShortcut
+
+        from aedrova.desktop.agent_components import ALLOW_KEYS, DENY_KEYS
+
+        self.allow_shortcut = QShortcut(QKeySequence(ALLOW_KEYS), self, self.allow_pending)
+        self.deny_shortcut = QShortcut(QKeySequence(DENY_KEYS), self, self.deny_pending)
+
+    def pending_approval(self):
+        from aedrova.desktop.agent_components import ApprovalCard
+
+        return next(
+            (
+                card
+                for card in self.agent_feed.cards()
+                if isinstance(card, ApprovalCard) and not card.resolved
+            ),
+            None,
+        )
+
+    def allow_pending(self):
+        card = self.pending_approval()
+        if card is not None:
+            card.allow.click()
+
+    def deny_pending(self):
+        card = self.pending_approval()
+        if card is not None:
+            card.deny.click()
+
+    def request_attention(self):
+        """Call the dock icon when the agent needs the person and Aedrova is in the background.
+
+        It repeats once a minute until someone answers, so a build is never left waiting
+        silently behind another app.
+        """
+        from PySide6.QtWidgets import QApplication
+
+        if QApplication.applicationState() == Qt.ApplicationState.ApplicationActive:
+            return
+        QApplication.alert(self, 0)
+        if not self.agent_feed.waiting_on_person():
+            return
+        timer = getattr(self, "attention_timer", None)
+        if timer is None:
+            timer = self.attention_timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self.request_attention)
+        timer.start(self.attention_reminder_ms)
+
     def notify(self, text):
         self.notice.setText(text)
         self.notice.show()
@@ -1402,7 +1643,7 @@ class AedrovaWindow(QMainWindow):
         if self.connected and self.connected.active:
             self.notice.hide()
             return
-        self.notice.setText("Local preview · messages and new spaces reset when the app closes.")
+        self.notice.setText("Demo workspace · messages and new spaces reset when the app closes.")
         self.notice.show()
 
     def workspace_menu(self):
@@ -1459,86 +1700,25 @@ class AedrovaWindow(QMainWindow):
     def _render_pages(self):
 
         selected = self.pages.currentIndex()
+        files_search = getattr(self.pages.widget(3), "search", None)
+        files_search = files_search.text() if files_search is not None else ""
         builders = (self._project_page, self._builds_page, self._files_page)
         for index, builder in enumerate(builders, 1):
             old = self.pages.widget(index)
             self.pages.removeWidget(old)
             old.deleteLater()
-            if self.connected and self.connected.active and index == 2:
-                from aedrova.desktop.builds import open_build
+            if self.connected and self.connected.active and index == 1:
+                from aedrova.desktop.project_page import project_page
 
-                page, layout = self._page(
-                    "From direction to delivery",
-                    "Turn an idea into working code with Codex or Claude, "
-                    "grounded in your accessible workspace conversations.",
-                )
-                layout.addWidget(
-                    self._card(
-                        "Your next idea starts here",
-                        "Mention your agent in conversation, or start here. Your saved project "
-                        "permissions govern planning, coding and tests in a separate local copy.",
-                        "Start a build",
-                        lambda: open_build(self),
-                    )
-                )
-                from aedrova.desktop.build_evidence import SharedBuilds
-                from aedrova.desktop.execution import execution_queue
+                self.pages.insertWidget(index, project_page(self))
+            elif self.connected and self.connected.active and index == 2:
+                from aedrova.desktop.work_pages import work_page
 
-                queue = button("Queue & run history", role="outline")
-                queue.clicked.connect(lambda: execution_queue(self).show_history())
-                reviews = button("Shared build evidence", role="outline")
-                reviews.clicked.connect(lambda: SharedBuilds(self).show())
-                layout.addWidget(queue)
-                layout.addWidget(reviews)
-                layout.addStretch()
-                self.pages.insertWidget(index, page)
-            elif self.connected and self.connected.active and index == 1:
-                from aedrova.desktop.projects import binding, open_editor, open_project
-
-                data = binding(self)
-                page, layout = self._page(
-                    "Connect your project",
-                    "Connect this workspace to a local project and start builds from conversation.",
-                )
-                layout.addWidget(
-                    label(data.get("folder") or "No project connected yet", "title", wrap=True)
-                )
-                layout.addWidget(
-                    label(
-                        data.get("repository")
-                        or "GitHub is optional. Connect it when you're ready to publish.",
-                        "muted",
-                        wrap=True,
-                    )
-                )
-                configure = button(
-                    "Project settings" if data else "Connect a project", role="primary"
-                )
-                configure.clicked.connect(lambda: open_project(self))
-                layout.addWidget(configure)
-                if data.get("folder"):
-                    editor = button("Open project in IDE", role="outline")
-
-                    def edit_project(checked=False):
-                        try:
-                            open_editor(self, binding(self)["folder"])
-                        except (ValueError, OSError) as exc:
-                            self.notify(str(exc))
-
-                    editor.clicked.connect(edit_project)
-                    layout.addWidget(editor)
-                layout.addStretch()
-                self.pages.insertWidget(index, page)
+                self.pages.insertWidget(index, work_page(self))
             elif self.connected and self.connected.active:
-                page, layout = self._page(
-                    ("Projects", "Builds", "Files")[index - 1],
-                    "Find the files your team has shared in permitted conversations.",
-                )
-                browse = button("Browse workspace files", role="primary")
-                browse.clicked.connect(lambda: self.collaboration.panel("files"))
-                layout.addWidget(browse)
-                layout.addStretch()
-                self.pages.insertWidget(index, page)
+                from aedrova.desktop.work_pages import files_page
+
+                self.pages.insertWidget(index, files_page(self, files_search))
             else:
                 self.pages.insertWidget(index, builder())
         old = self.pages.widget(4)
@@ -1551,6 +1731,9 @@ class AedrovaWindow(QMainWindow):
         people.setObjectName("ConversationPeople")
         people.setWindowTitle("People in this conversation")
         people.search.setPlaceholderText("Find someone in this conversation…")
+        from aedrova.desktop.work_pages import dress_people
+
+        dress_people(people)
         self.pages.insertWidget(4, people)
         self.pages.setCurrentIndex(max(0, selected))
         self._apply_materials()
@@ -1612,14 +1795,14 @@ class AedrovaWindow(QMainWindow):
             steps.addLayout(column)
         hero_layout.addLayout(steps)
         hero_layout.addStretch()
-        action = button("Explore the brief  ↗", role="primary")
+        action = button("Explore the brief", role="primary")
         action.clicked.connect(lambda: self.show_document("Product brief.md"))
         hero_layout.addWidget(action, alignment=Qt.AlignmentFlag.AlignLeft)
         tile = DocumentTile("Design principles", "A quieter way to work.", "02")
         tile.clicked.connect(lambda: self.show_document("Design principles.md"))
         connection = self._card(
             "Connect your project",
-            "Repository access is not connected in this local preview.",
+            "Repository access is not connected in demo mode.",
         )
         layout.addWidget(AdaptiveBento([hero, tile, connection], asymmetric=True))
         layout.addStretch()
@@ -1635,11 +1818,11 @@ class AedrovaWindow(QMainWindow):
                 "Ready when your team is.",
                 "No builds have run. In a connected workspace, mention @Aedrova in a conversation "
                 "to propose a plan. You stay in control of what gets pushed.",
-                "Go to the conversation  →",
+                "Go to the conversation",
                 lambda: self.select_tab(0),
             )
         )
-        layout.addWidget(label("Agent execution isn’t connected in this preview.", "muted"))
+        layout.addWidget(label("Agent execution isn’t connected in demo mode.", "muted"))
         layout.addStretch()
         return page
 
@@ -1723,8 +1906,11 @@ class AedrovaWindow(QMainWindow):
         suggestion.toggled.connect(self.meeting_detection.set_enabled)
         menu.addAction("Check meeting devices…", lambda: open_meeting_setup(self))
         menu.addAction("Meeting settings & transcripts…", self.open_meeting_hub)
-        menu.addAction("Hosted audio call…", lambda: self.start_channel_call("audio"))
-        menu.addAction("Hosted video call…", lambda: self.start_channel_call("video"))
+        from aedrova.desktop.hosted_calls import hosted_calls_enabled
+
+        if hosted_calls_enabled():
+            menu.addAction("Hosted audio call…", lambda: self.start_channel_call("audio"))
+            menu.addAction("Hosted video call…", lambda: self.start_channel_call("video"))
         self.call_options = menu
         menu.popup(
             self.call_buttons["settings"].mapToGlobal(
@@ -1910,13 +2096,13 @@ class AedrovaWindow(QMainWindow):
         layout.setContentsMargins(24, 24, 24, 24)
         layout.addWidget(BrandLockup(52, 26), 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(label("Where teams and AI build together.", "muted"))
-        layout.addWidget(label("Internal preview", "muted"))
+        from aedrova import __version__
+
+        layout.addWidget(label("Version " + __version__, "muted"))
         layout.addWidget(
             label(
                 "Your team’s conversations, shared context and coding agent in one workspace. "
-                "Aedrova is being prepared for release. Service availability depends on setup. "
-                "Local sample workspaces use preview data; your appearance and accessibility "
-                "preferences are saved on this Mac.",
+                "Your appearance and accessibility preferences are saved on this Mac.",
                 wrap=True,
             )
         )
@@ -1945,7 +2131,7 @@ class AedrovaWindow(QMainWindow):
         self.profile_button.setText(
             initials + (" " + profile["status_emoji"] if profile.get("status_emoji") else "")
         )
-        self.profile_button.setStyleSheet("border-radius: 10px;")
+        self.profile_button.setStyleSheet("border-radius: 8px;")
         self.profile_button.setIcon(QIcon())
         path = profile.get("avatar_path")
         collaboration = getattr(self, "collaboration", None)
@@ -1976,6 +2162,7 @@ class AedrovaWindow(QMainWindow):
 
             menu.addAction("Edit profile…", lambda: open_profile_editor(self))
         menu.addAction("Settings…", self.show_settings)
+        menu.addAction("Workspace guide", self.replay_tour)
         if user:
             menu.addSeparator()
             menu.addAction("Log out", self.log_out)
@@ -1989,11 +2176,17 @@ class AedrovaWindow(QMainWindow):
 
         open_connectors(self)
 
-    def show_settings(self):
+    def show_settings(self, *, scope="personal"):
         from aedrova.desktop.preferences import SettingsDialog
 
-        self.preferences_dialog = SettingsDialog(self)
+        self.preferences_dialog = SettingsDialog(self, scope=scope)
         self.preferences_dialog.show()
+
+    def show_workspace_settings(self):
+        if self.current_user() and self.connected and self.connected.active:
+            self.show_settings(scope="workspace")
+        else:
+            self.show_account("manage")
 
     def log_out(self):
         account = getattr(self, "account_dialog", None)
@@ -2021,7 +2214,13 @@ class AedrovaWindow(QMainWindow):
         account.sign_out()
         self.update_profile_button()
 
-    def show_account(self, intent=None):
+    def toggle_browser(self, *_):
+        from aedrova.desktop.window_browser import toggle_browser
+
+        toggle_browser(self)
+
+    def ensure_account_dialog(self):
+        """The account machinery, created but not shown, for flows that draw their own screens."""
         from aedrova.desktop.account import AccountDialog
 
         if not hasattr(self, "account_dialog"):
@@ -2029,6 +2228,17 @@ class AedrovaWindow(QMainWindow):
             if hasattr(self, "localizer"):
                 self.localizer.bind(self.account_dialog)
             self.account_dialog.dashboard_requested.connect(self.open_dashboard)
+        return self.account_dialog
+
+    def show_join_code(self):
+        """Open the workspace join code; the email form stays the fallback for non-admins."""
+        from aedrova.desktop.team_invite import open_workspace_join_code
+
+        if not open_workspace_join_code(self, self.workspace_id):
+            self.show_account("invite")
+
+    def show_account(self, intent=None):
+        self.ensure_account_dialog()
         self.account_dialog.pending_intent = intent
         if self.connected and self.connected.active:
             self.account_dialog.pending_workspace = self.workspace_id
@@ -2036,8 +2246,6 @@ class AedrovaWindow(QMainWindow):
             if not self.account_dialog.busy or getattr(
                 self.account_dialog, "background_job", False
             ):
-
-
                 if self.account_dialog.snapshot.get("workspaces"):
                     if self.connected and self.connected.active and not self.connected.failures:
                         self.account_dialog.status.setText("Connected")
@@ -2045,10 +2253,10 @@ class AedrovaWindow(QMainWindow):
                         intent, self.account_dialog.pending_workspace
                     )
 
-
-
-                    if not self.account_dialog.busy and not (
-                        self.connected and self.connected.active
+                    if (
+                        intent != "create"
+                        and not self.account_dialog.busy
+                        and not (self.connected and self.connected.active)
                     ):
                         self.account_dialog.refresh()
                 elif not self.account_dialog.busy:
@@ -2081,6 +2289,13 @@ class AedrovaWindow(QMainWindow):
 
             open_github_setup(self)
 
+    def showEvent(self, event):  # noqa: N802
+        first = not getattr(self, "appeared", False)
+        self.appeared = True
+        super().showEvent(event)
+        if first:
+            motion.appear_window(self, 250)
+
     def show_setup(self, *, stage=None):
         from aedrova.desktop.onboarding import SetupDialog
 
@@ -2093,10 +2308,28 @@ class AedrovaWindow(QMainWindow):
                 existing.activateWindow()
             return
         self.setup_dialog = SetupDialog(self)
+        if not (self.connected and self.connected.active):
+            self.hide()  # no sample workspace behind setup; it appears when setup is done
         if stage is not None:
             self.setup_dialog.show_stage(stage)
+        self.setup_dialog.cover_screen()
         self.setup_dialog.show()
         self.setup_dialog.raise_()
+
+    def start_first_tour(self, waited=0):
+        """Offer the short tour once, right after first-run setup. Never twice, never over work."""
+        from PySide6.QtWidgets import QDialog
+
+        from aedrova.desktop.onboarding import account_key
+
+        status = self.settings.value(account_key(self) + "/status")
+        if self.tour or status in {"completed", "skipped", "paused"}:
+            return
+        if waited < 600 and any(d.isVisible() for d in self.findChildren(QDialog)):
+            # An invite or getting-started window is open; the tour comes when it is closed.
+            QTimer.singleShot(700, self, lambda: self.start_first_tour(waited + 1))
+            return
+        self.show_tour()
 
     def show_tour(self):
         from aedrova.desktop.onboarding import SpotlightTour
@@ -2105,6 +2338,16 @@ class AedrovaWindow(QMainWindow):
             self.tour.raise_()
             return
         self.tour = SpotlightTour(self)
+
+    def replay_tour(self):
+        """The workspace guide from its first step, for anyone who skipped past it."""
+        from aedrova.desktop.onboarding import account_key
+
+        if not self.tour:
+            self.settings.setValue(account_key(self) + "/step", 0)
+        self.raise_()
+        self.activateWindow()
+        self.show_tour()
 
     def show_iphone_companion(self):
         from aedrova.desktop.iphone_companion import show_iphone_companion

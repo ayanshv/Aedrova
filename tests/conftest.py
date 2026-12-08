@@ -1,0 +1,40 @@
+import pytest
+
+
+@pytest.fixture
+def agent_decides_to_build(monkeypatch):
+    """Stand in for the model deciding that a mention is a build, for tests about the build."""
+
+    def decide(window, task, *, bud=None, on_build=None):
+        return bool(on_build(False))
+
+    monkeypatch.setattr("aedrova.desktop.dot_analysis.start_analysis", decide)
+
+
+@pytest.fixture(autouse=True)
+def this_computers_motion_settings_stay_out(monkeypatch):
+    """Tests must not depend on the Mac's Reduce Motion setting or on earlier key presses."""
+    from aedrova.desktop import motion
+
+    monkeypatch.setattr(motion, "system_reduces_motion", lambda: False, raising=False)
+    if hasattr(motion, "INPUT"):
+        motion.INPUT.keyboard = False
+
+
+@pytest.fixture(autouse=True)
+def written_steps_stay_offline(monkeypatch):
+    """The checklist pass must never reach the real AI service from a test."""
+    from aedrova.agents import step_plan
+
+    def offline(*_args, **_kwargs):
+        raise ConnectionError("Tests do not reach included AI.")
+
+    monkeypatch.setattr(step_plan, "reply", offline)
+
+
+@pytest.fixture(autouse=True)
+def this_computers_installed_tools_stay_out(monkeypatch):
+    """Builds in tests must not depend on, or wait for, what is installed on this machine."""
+    from aedrova.agents import toolchain
+
+    monkeypatch.setattr(toolchain, "this_computer", lambda: "")

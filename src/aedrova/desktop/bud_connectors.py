@@ -113,7 +113,6 @@ GLYPHS = {
 }
 
 
-
 CONNECTION_HOURS = 24
 
 
@@ -279,8 +278,6 @@ class ConnectorsDialog(AppDialog):
             wrap=True,
         )
         form.addWidget(self.access_note)
-
-
 
         self.legacy_setup = QWidget(self)
         self.legacy_setup.hide()
@@ -472,6 +469,8 @@ class ConnectorsDialog(AppDialog):
     def connection_action(self):
         if self.oauth_state:
             self.poll_oauth()
+        elif self.needs_reconnect() and self.selected_provider.get("oauth_available"):
+            self.restart_oauth()
         elif self.connected_resources():
             self.pages.setCurrentIndex(4)
         else:
@@ -485,6 +484,18 @@ class ConnectorsDialog(AppDialog):
             and c["provider"] == self.selected_provider["id"]
             and c["status"] == "Connected"
         ]
+
+    def needs_reconnect(self, provider=None):
+        """True when a connection reads but needs a fresh sign-in before its Bud can act."""
+        provider = provider or self.selected_provider
+        return bool(provider) and any(
+            c["provider"] == provider["id"] and c.get("actions") == "reconnect"
+            for c in self.row().get("connections", [])
+        )
+
+    def reconnect(self, provider):
+        self.open_provider(provider)
+        self.restart_oauth()
 
     def restart_oauth(self):
         self.stop_oauth()
@@ -540,7 +551,7 @@ class ConnectorsDialog(AppDialog):
             self.status.setText(
                 "Choose a tool to connect."
                 if self.rows
-                else "Choose a tool. Your Bud will be saved when you connect."
+                else "Tools are optional. Connect one now, or skip and add it later."
                 if self.embedded_owner
                 else "Create a Bud first, then connect its tools here."
             )
@@ -709,9 +720,12 @@ class ConnectorsDialog(AppDialog):
                 login_ready = bool(
                     provider.get("oauth_available") or provider.get("managed_available")
                 )
+                reconnect = connected and login_ready and self.needs_reconnect(provider)
                 column.addWidget(
                     label(
-                        "Service setup required"
+                        "Reconnect to allow actions"
+                        if reconnect
+                        else "Unavailable right now"
                         if not login_ready and not connected
                         else "Connected to this Bud"
                         if connected
@@ -722,15 +736,26 @@ class ConnectorsDialog(AppDialog):
                         wrap=True,
                     )
                 )
-                action_text = "Manage" if connected else "Connect" if login_ready else "View setup"
+                action_text = (
+                    "Reconnect"
+                    if reconnect
+                    else "Manage"
+                    if connected
+                    else "Connect"
+                    if login_ready
+                    else "View setup"
+                )
                 action = button(action_text)
-
 
                 action.setProperty(
                     "providerAvailable", provider.get("available", False) or connected
                 )
                 action.setAccessibleName(action_text + " " + provider["name"])
-                action.clicked.connect(lambda checked=False, p=provider: self.open_provider(p))
+                action.clicked.connect(
+                    lambda checked=False, p=provider, again=reconnect: (
+                        self.reconnect(p) if again else self.open_provider(p)
+                    )
+                )
                 column.addWidget(action, alignment=Qt.AlignmentFlag.AlignLeft)
                 self.cards.append(action)
                 grid.addWidget(card, index // columns, index % columns)
@@ -795,6 +820,8 @@ class ConnectorsDialog(AppDialog):
         self.oauth.setText(
             "Check connection"
             if self.oauth_state
+            else "Reconnect"
+            if self.needs_reconnect(provider) and provider.get("oauth_available")
             else "Manage access"
             if connected
             else "Enable web search"
@@ -838,7 +865,12 @@ class ConnectorsDialog(AppDialog):
             if connection["provider"] != self.selected_provider["id"]:
                 continue
             row = QHBoxLayout()
-            copy = label(connection["resource"] + " · " + connection["status"], "muted", wrap=True)
+            state = (
+                "Reconnect to allow actions"
+                if connection.get("actions") == "reconnect"
+                else connection["status"]
+            )
+            copy = label(connection["resource"] + " · " + state, "muted", wrap=True)
             copy.setTextFormat(Qt.TextFormat.PlainText)
             row.addWidget(copy, 1)
             disconnect = button("Disconnect")
@@ -872,7 +904,6 @@ class ConnectorsDialog(AppDialog):
             owner = self.embedded_owner
             if not owner.current():
                 owner.provider.setCurrentIndex(owner.provider.findData(provider["id"]))
-
 
                 owner.resource.setText(
                     "selection/pending" if provider["id"] == "github" else "pending"

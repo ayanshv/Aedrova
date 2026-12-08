@@ -43,6 +43,8 @@ def test_dm_picker_opens_from_session_cache_even_while_transport_busy(qtbot, tmp
 
 
 def test_settings_open_from_cache_during_background_sync(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QPushButton
+
     window, _ = setup(qtbot, tmp_path)
     account = window.account_dialog
     monkeypatch.setattr(account, "refresh", lambda: pytest.fail("No blocking refresh on open"))
@@ -51,11 +53,18 @@ def test_settings_open_from_cache_during_background_sync(qtbot, tmp_path, monkey
     account.busy, account.background_job = True, True
     try:
         window.workspace_settings_button.click()
+        settings = window.preferences_dialog
+        assert settings.isVisible()  # at once, from what is already loaded
+        next(
+            b
+            for b in settings.findChildren(QPushButton)
+            if b.text() == "Channels, invitations and access…"
+        ).click()
         assert account.isVisible() and account.pages.currentIndex() == 1
         assert account.workspace_id() == window.workspace_id
         assert account.pages.isEnabled()
         view = account.workspace_settings
-        assert view.sections.count() == 10
+        assert view.sections.count() == 11  # includes Slack history
         assert view.sections.currentIndex() == view.pages["overview"]
         assert not account.invite_email.isVisible()
         view.buttons["invitations"].click()

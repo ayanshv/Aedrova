@@ -372,3 +372,119 @@ def test_context_reports_no_messages_only_after_reading():
     assert context.count == 0
     assert progress[-1] == "No chat messages found in the selected context"
     assert "Reading #general…" in progress[:-1]
+
+
+def test_the_channel_where_the_request_was_made_is_read_in_depth():
+    from aedrova.agents.context import CURRENT_CHANNEL_MESSAGES
+
+    source = bounded_service()
+    history = []
+
+    def deep(channel, limit):
+        history.append((channel, limit))
+        return [
+            {
+                "id": str(100 + n),
+                "channel_id": channel,
+                "body": f"plan step {n}",
+                "sequence": 100 + n,
+                "parent_id": None,
+            }
+            for n in range(150)
+        ]
+
+    source.channel_history = deep
+    context = gather(source, "w", query="build what we discussed", preferred_channel="c")
+    assert history == [("c", CURRENT_CHANNEL_MESSAGES)]
+    assert context.count >= 150
+    assert "plan step 149" in context.text
+    # Other channels keep the small recent window.
+    assert ("recent", "c") not in source.calls
+
+
+def test_deep_history_never_accepts_rows_from_another_channel():
+    source = bounded_service()
+    source.channel_history = lambda channel, limit: [{"id": "9", "channel_id": "other"}]
+    with pytest.raises(PermissionError, match="invalid"):
+        gather(source, "w", query="invoice", preferred_channel="c")
+
+
+def test_imported_slack_messages_reach_the_agent_as_cited_evidence():
+    source = bounded_service()
+    asked = []
+    citation = "slack:C123:1700000000.000001"
+
+    def slack_history(workspace, query, limit=20):
+        asked.append((workspace, query))
+        return [
+            {
+                "id": citation,
+                "channel_name": "launch",
+                "author": "Maya",
+                "source_ts": "1700000000.000001",
+                "thread_ts": None,
+                "body": "We decided the beta onboarding must be skippable.",
+            }
+        ]
+
+    source.slack_history = slack_history
+    context = gather(source, "w", query="beta onboarding decision", include_slack=True)
+    assert asked == [("w", '"beta" OR "onboarding" OR "decision"')]  # any word can match
+    records = [json.loads(line) for line in context.text.splitlines()]
+    imported = [r["imported_slack_message"] for r in records if "imported_slack_message" in r]
+    assert imported and imported[0]["citation"] == citation and imported[0]["author"] == "Maya"
+    results = ContextIndex(context).search("skippable onboarding")
+    assert results and results[0].citation == citation  # the agent can find and cite it
+    # Not asked for Slack (for example a build): nothing imported is read.
+    quiet = bounded_service()
+    quiet.slack_history = lambda *a, **k: pytest.fail("Slack history must be opt in")
+    assert "imported_slack_message" not in gather(quiet, "w", query="beta onboarding").text
+
+
+def test_reviewed_meeting_notes_reach_context_even_when_the_question_never_matches_them():
+    source = bounded_service()
+    note = {
+        "id": "9",
+        "channel_id": "c",
+        "body": "Shared a file: meeting-notes.txt",
+        "sequence": 9,
+        "parent_id": None,
+    }
+    plain_thread = source.thread_context
+    source.thread_context = lambda channel, parent: (
+        [note] if parent == "9" else plain_thread(channel, parent)
+    )
+    source.meeting_note_messages = lambda channel: ["9"] if channel == "c" else []
+    source.attachments_for = lambda ids: (
+        [
+            {
+                "id": "a1",
+                "channel_id": "c",
+                "message_id": "9",
+                "filename": "meeting-notes.txt",
+                "byte_size": 80,
+            }
+        ]
+        if "9" in ids
+        else []
+    )
+    source.download_attachment = lambda identifier: (
+        b"Reviewed meeting notes\n- Decided to launch the beta next Monday."
+    )
+    progress = []
+    context = gather(source, "w", progress=progress.append, query="export invoices")
+    assert "Decided to launch the beta next Monday" in context.text
+    assert "Reading reviewed meeting notes shared with this channel…" in progress
+
+
+def test_meeting_notes_from_another_channel_are_refused():
+    source = bounded_service()
+    source.meeting_note_messages = lambda channel: ["9"]
+    plain_thread = source.thread_context
+    source.thread_context = lambda channel, parent: (
+        [{"id": "9", "channel_id": "foreign", "sequence": 9, "parent_id": None}]
+        if parent == "9"
+        else plain_thread(channel, parent)
+    )
+    with pytest.raises(PermissionError, match="Meeting notes evidence"):
+        gather(source, "w", query="export invoices")

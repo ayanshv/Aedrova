@@ -46,9 +46,9 @@ class Change:
         except UnicodeDecodeError:
             return None, None
         added = removed = 0
-        for operation, old_start, old_end, new_start, new_end in (
-            difflib.SequenceMatcher(None, old, new).get_opcodes()
-        ):
+        for operation, old_start, old_end, new_start, new_end in difflib.SequenceMatcher(
+            None, old, new
+        ).get_opcodes():
             if operation != "equal":
                 added += new_end - new_start
                 removed += old_end - old_start
@@ -133,7 +133,7 @@ def inventory(root):
 
 def make_review(project):
     project = Path(project).resolve(strict=True)
-    info = json.loads((project.parent / "snapshot-info.json").read_text())
+    info = json.loads((project.parent / "snapshot-info.json").read_text(encoding="utf-8"))
     baseline = project.parent / "baseline"
     if not baseline.is_dir():
         raise ValueError("This build predates review support. Create a new plan and build first.")
@@ -206,7 +206,8 @@ def apply_review(review, *, guard=lambda: None):
                 ],
             },
             indent=2,
-        )
+        ),
+        encoding="utf-8",
     )
     written = []
     try:

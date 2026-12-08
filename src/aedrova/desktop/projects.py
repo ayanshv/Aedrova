@@ -1,10 +1,13 @@
 """Per-account, per-workspace project bindings kept locally on this Mac."""
 
 import json
+import os
+import re
 import subprocess
+import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -14,9 +17,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from aedrova.agents.runtime import readable_error
 from aedrova.delivery.github import GitHub, repository_name
 from aedrova.desktop.controls import AppDialog, CodingProviderChoice, choose_project
-from aedrova.desktop.dialogs import button, icon_button, label
+from aedrova.desktop.dialogs import button, label
+from aedrova.desktop.jobs import deliver
 
 
 def binding_key(user, workspace):
@@ -35,14 +40,18 @@ def binding(window, workspace=None):
         return {}
 
 
-def save_binding(window, data, workspace=None):
+def save_binding(window, data, workspace=None, *, keep_access=False):
     user = window.current_user()
     if not user:
         raise PermissionError("Sign in before connecting a project.")
     scope = workspace or window.workspace_id
     if binding(window, scope).get("folder") != data.get("folder"):
-
-        window.settings.remove(f"agent-permissions/{user.id}/{scope}")
+        # A different folder starts careful again, unless Aedrova itself just made it empty:
+        # then there is nothing in it to protect and the person's choice stands.
+        if not keep_access:
+            window.settings.remove(f"agent-permissions/{user.id}/{scope}")
+        # What was remembered with Always allow belonged to the old project.
+        window.settings.remove(f"agent-allow/{user.id}/{scope}")
         dialog = getattr(window, "build_dialog", None)
         if (
             dialog
@@ -60,10 +69,116 @@ def save_binding(window, data, workspace=None):
     window.settings.sync()
 
 
+def projects_root():
+    documents = Path.home() / "Documents"
+    return (documents if documents.is_dir() else Path.home()) / "Aedrova Projects"
+
+
+def project_slug(task):
+    words = [
+        w
+        for w in re.findall(r"[a-z0-9]+", str(task).lower())
+        if w
+        not in {
+            "a",
+            "an",
+            "the",
+            "me",
+            "my",
+            "please",
+            "can",
+            "could",
+            "you",
+            "build",
+            "make",
+            "create",
+            "write",
+            "i",
+            "want",
+            "need",
+            "to",
+            "locally",
+            "only",
+            "that",
+            "for",
+            "and",
+            "with",
+            "of",
+            "in",
+            "on",
+            "start",
+            "new",
+            "project",
+            "which",
+        }
+    ]
+    return "-".join(words[:4])[:40].strip("-") or "new-project"
+
+
+def ensure_project(window, task, root=None, *, fresh=False):
+    """Give a first build somewhere to live: a fresh folder, connected for background builds.
+
+    Without a project, "build me a calculator" had nowhere to put its files and fell back to
+    pasting code. The folder is empty and new, so nothing existing is at risk, and the finished
+    work still goes through the review step before it is applied.
+    """
+    saved = binding(window)
+    if saved.get("folder") and not fresh:
+        return None
+    base = Path(root) if root else projects_root()
+    base.mkdir(parents=True, exist_ok=True)
+    name, folder, number = project_slug(task), None, 1
+    while folder is None or folder.exists():
+        folder = base / (name if number == 1 else f"{name}-{number}")
+        number += 1
+    folder.mkdir()
+    data = {**saved, "folder": str(folder), "provider": saved.get("provider", "codex")}
+    data.pop("repository", None)  # the old project's repository does not follow
+    if "background_build" not in saved:  # an explicit choice, either way, is never overridden
+        data["background_build"] = True
+    save_binding(window, data, keep_access=True)
+    return folder
+
+
+def use_named_project(window, name, where="documents", home=None):
+    """Create (or reuse) the folder the person asked for and make it this workspace's project."""
+    base = Path(home) if home else Path.home()
+    parent = {"desktop": base / "Desktop", "home": base}.get(where, base / "Documents")
+    if not parent.is_dir():
+        parent = base
+    folder = parent / name
+    if folder.exists() and not folder.is_dir():
+        raise ValueError("A file with that name already exists there.")
+    created = not folder.exists()
+    folder.mkdir(exist_ok=True)
+    saved = binding(window)
+    data = {**saved, "folder": str(folder), "provider": saved.get("provider", "codex")}
+    if "background_build" not in saved:
+        data["background_build"] = True
+    save_binding(window, data, keep_access=created)
+    return folder
+
+
+def windows_editor(name):
+    """The editor's program file. Its `code` command is a script, which is not run directly."""
+    folder, program = {
+        "Visual Studio Code": ("Microsoft VS Code", "Code.exe"),
+        "Cursor": ("cursor", "Cursor.exe"),
+    }[name]
+    roots = [os.getenv("LOCALAPPDATA", ""), os.getenv("PROGRAMFILES", "")]
+    if roots[0]:
+        roots[0] = str(Path(roots[0]) / "Programs")
+    for root in filter(None, roots):
+        candidate = Path(root) / folder / program
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 def open_editor(window, project):
     project = Path(project).resolve(strict=True)
     editor = window.settings.value("editor", "Visual Studio Code")
-    if editor == "Finder":
+    if editor in {"Finder", "File Explorer"}:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(project)))
         return
     apps = {
@@ -73,6 +188,12 @@ def open_editor(window, project):
     }
     if editor not in apps:
         raise ValueError("Choose an installed editor in Settings.")
+    if sys.platform == "win32":
+        program = windows_editor(editor) if editor != "Xcode" else None
+        if not program:
+            raise ValueError(f"Install {editor}, or choose another editor in Settings.")
+        subprocess.Popen([program, str(project)])
+        return
     try:
         result = subprocess.run(
             ["/usr/bin/open", "-b", apps[editor], str(project)], capture_output=True, timeout=10
@@ -97,13 +218,13 @@ class Job(QRunnable):
         try:
             result = {"value": self.operation()}
         except (ValueError, PermissionError) as exc:
-            result = {"error": str(exc)}
+            result = {"error": readable_error(exc, str(exc))}
         except Exception:
             result = {
                 "error": "The action did not finish. Check the connection and current "
                 "state before retrying."
             }
-        self.signals.finished.emit(result)
+        deliver(self.signals.finished, result)
 
 
 class ProjectDialog(AppDialog):
@@ -137,10 +258,10 @@ class ProjectDialog(AppDialog):
         row = QHBoxLayout()
         row.setSpacing(12)
         row.addWidget(self.folder, 1)
-        choose = icon_button("folder", "Choose project folder")
+        choose = button("Choose folder", "Choose project folder", "outline")
+        choose.setMinimumHeight(44)
         choose.clicked.connect(self.choose)
         row.addWidget(choose)
-        row.addSpacing(56)
         layout.addLayout(row)
         layout.addWidget(label("GitHub repository · optional", "title"))
         self.repository = QLineEdit(data.get("repository", ""))
@@ -151,13 +272,17 @@ class ProjectDialog(AppDialog):
         repo_row = QHBoxLayout()
         repo_row.setSpacing(12)
         repo_row.addWidget(self.repository, 1)
-        self.check = icon_button("check", "Check GitHub connection")
-        self.check.clicked.connect(self.check_github)
-        repo_row.addWidget(self.check)
-        setup = icon_button("link", "Set up GitHub · install or sign in")
-        setup.clicked.connect(self.github_setup)
-        repo_row.addWidget(setup)
         layout.addLayout(repo_row)
+        github = QHBoxLayout()
+        github.setSpacing(8)
+        self.check = button("Check connection", "Check GitHub connection", "outline")
+        self.check.clicked.connect(self.check_github)
+        github.addWidget(self.check)
+        setup = button("Set up GitHub", "Set up GitHub · install or sign in", "outline")
+        setup.clicked.connect(self.github_setup)
+        github.addWidget(setup)
+        github.addStretch()
+        layout.addLayout(github)
         layout.addWidget(
             label(
                 "GitHub uses your existing GitHub CLI login. Aedrova never asks for a "
@@ -170,9 +295,9 @@ class ProjectDialog(AppDialog):
         layout = self.view.add_section(
             "ai", "AI configuration", "Project execution follows workspace access rules.", "work"
         )
-        layout.addWidget(label("Coding provider for this project", "muted"))
+        layout.addWidget(label("Agent", "muted"))
         self.provider = CodingProviderChoice()
-        self.provider.setAccessibleName("Coding provider")
+        self.provider.setAccessibleName("Agent")
         preferences = window.account_dialog.snapshot.get("agent_preferences", [])
         default = next(
             (p.get("provider", "auto") for p in preferences if p["workspace_id"] == self.workspace),
@@ -185,6 +310,13 @@ class ProjectDialog(AppDialog):
         self.auto_plan.setToolTip("Let my agent plan and execute automatically")
         self.auto_plan.setChecked(data.get("background_build", data.get("auto_plan", True)))
         layout.addWidget(self.auto_plan)
+        layout.addWidget(label("Always allowed in this project", "muted"))
+        self.allowed_summary = label("", "muted", wrap=True)
+        layout.addWidget(self.allowed_summary)
+        self.revoke_allowed = button("Revoke all", "Revoke everything allowed", "outline")
+        self.revoke_allowed.clicked.connect(self.revoke_always_allowed)
+        layout.addWidget(self.revoke_allowed, 0, Qt.AlignmentFlag.AlignLeft)
+        self.refresh_allowed()
         layout.addWidget(
             label(
                 "Each explicit mention shares your accessible workspace chats with this provider "
@@ -208,7 +340,7 @@ class ProjectDialog(AppDialog):
         actions = QHBoxLayout(footer)
         actions.setContentsMargins(24, 16, 24, 20)
         actions.setSpacing(12)
-        disconnect = icon_button("logout", "Disconnect project")
+        disconnect = button("Disconnect project", role="outline")
         disconnect.clicked.connect(self.disconnect)
         save = button("Save connection", role="primary")
         save.clicked.connect(self.save)
@@ -298,6 +430,24 @@ class ProjectDialog(AppDialog):
         build = getattr(self.window, "build_dialog", None)
         if build and build.background_run and not build.background_authorized():
             build.cancel()
+
+    def refresh_allowed(self):
+        from aedrova.agents.allow_rules import describe_rules
+        from aedrova.desktop.agent_permissions import allowed_rules
+
+        lines = describe_rules(allowed_rules(self.window, self.workspace))
+        self.allowed_summary.setText(
+            "\n".join("• " + line for line in lines)
+            if lines
+            else "Nothing yet. Choose Always allow on an approval to save a kind of action here."
+        )
+        self.revoke_allowed.setVisible(bool(lines))
+
+    def revoke_always_allowed(self):
+        from aedrova.desktop.agent_permissions import revoke_rules
+
+        revoke_rules(self.window, self.workspace)
+        self.refresh_allowed()
 
     def disconnect(self):
         if self.user:

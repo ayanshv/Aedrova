@@ -2,10 +2,12 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout
 
 from aedrova.desktop.controls import AppDialog
+from aedrova.desktop.dialog_frame import actions, frame, heading, sheet
 from aedrova.desktop.dialogs import button, label
 
 
-def open_workspace_join_code(window, workspace):
+def open_workspace_join_code(window, workspace, *, new_workspace=False):
+    """Show the join code. For a workspace just made, the project card follows it."""
     connected = getattr(window, "connected", None)
     if not connected or not connected.active or str(window.workspace_id) != str(workspace):
         return False
@@ -24,6 +26,10 @@ def open_workspace_join_code(window, workspace):
     invite = TeamInviteDialog(window, workspace, connected)
     window.onboarding_team_invite = invite
     invite.finished.connect(lambda _: window.composer.editor.setFocus())
+    if new_workspace:
+        from aedrova.desktop.project_gate import require_project
+
+        invite.finished.connect(lambda _: require_project(window, workspace))
     invite.open()
     return True
 
@@ -40,11 +46,9 @@ class TeamInviteDialog(AppDialog):
         self.closed = False
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(12)
-        layout.addWidget(label("Invite your team", "heading"))
-        layout.addWidget(
-            label("Teammates can enter this code when joining a workspace.", "muted", wrap=True)
+        frame(layout)
+        heading(
+            layout, "Invite your team", "Teammates can enter this code when joining a workspace."
         )
 
         row = QHBoxLayout()
@@ -67,16 +71,13 @@ class TeamInviteDialog(AppDialog):
 
         self.status = label("", "muted", wrap=True)
         layout.addWidget(self.status)
-        actions = QHBoxLayout()
         self.retry = button("Try again", role="outline")
         self.retry.clicked.connect(self.load_code)
         self.retry.hide()
-        actions.addWidget(self.retry)
-        actions.addStretch()
         done = button("Open workspace", role="primary")
         done.clicked.connect(self.accept)
-        actions.addWidget(done)
-        layout.addLayout(actions)
+        layout.addLayout(actions(self.retry, done))
+        sheet(self)
         QTimer.singleShot(0, self.load_code)
 
     def load_code(self):

@@ -9,23 +9,26 @@ from dataclasses import replace
 from urllib.parse import quote, urlencode, urlsplit
 
 from aedrova.agents.managed import ManagedClient, connector_origin
+from aedrova.agents.replies import small_talk
+from aedrova.dots.roles import shown_role
 
 
 class BudClient(ManagedClient):
     """Allow a sleeping staging host to wake in the existing background worker."""
 
-    def request(self, path, body=None, *, timeout=90):
-
+    def request(self, path, body=None, *, timeout=90, method=None):
 
         cache = getattr(self, "_catalog_cache", {})
-        cacheable = body is None and path in {"/api/dots/providers", "/api/buds/connectors"}
-        if body is not None:
+        reading = body is None and method in (None, "GET")
+        cacheable = reading and path in {"/api/dots/providers", "/api/buds/connectors"}
+        if not reading:
             cache.clear()
         cached = cache.get(path) if cacheable else None
         if cached and cached[0] > time.monotonic():
             return deepcopy(cached[1])
         try:
-            result = super().request(path, body, timeout=timeout)
+            extra = {"method": method} if method else {}
+            result = super().request(path, body, timeout=timeout, **extra)
             if cacheable:
                 cache[path] = (time.monotonic() + 30, deepcopy(result))
             return result
@@ -85,6 +88,19 @@ def mention(text, rows):
     return matches[0] if matches else None
 
 
+def first_json_object(text):
+    """The model sometimes wraps its JSON in a sentence; take the first complete object."""
+    decoder = json.JSONDecoder()
+    for start in (m.start() for m in re.finditer(r"\{", text)):
+        try:
+            value, _ = decoder.raw_decode(text[start:])
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
 def calls_from_model(output, rows):
     output = output.strip()
     if output.startswith("```"):
@@ -92,9 +108,11 @@ def calls_from_model(output, rows):
     try:
         value = json.loads(output)
     except ValueError:
-        raise ValueError(
-            "The agent could not select Bud tools. Please try a more specific request."
-        ) from None
+        value = first_json_object(output)
+        if value is None:
+            raise ValueError(
+                "The agent could not select Bud tools. Please try a more specific request."
+            ) from None
     if (
         not isinstance(value, dict)
         or set(value) != {"calls"}
@@ -142,6 +160,15 @@ def direct_research_call(rows, task, bud_id):
     return [{"dot": bud_id, "tool": tools[0]}]
 
 
+def task_text(task):
+    """The question itself, whether it arrived plain or as a private-conversation JSON bundle."""
+    try:
+        value = json.loads(task)
+    except (TypeError, ValueError):
+        return str(task)
+    return str(value.get("question", task)) if isinstance(value, dict) else str(task)
+
+
 def retrieve(api, context, task, runner, provider, project, emit, *, bud_id=None):
     context = replace(
         context,
@@ -168,7 +195,7 @@ def retrieve(api, context, task, runner, provider, project, emit, *, bud_id=None
             "name": r["name"],
             "provider": r["provider"],
             "resource": r["resource"],
-            "purpose": r.get("role", ""),
+            "purpose": shown_role(r.get("role", "")),
             "focus_notes": r.get("instructions", ""),
             "connections": [
                 {"id": c["id"], "provider": c["provider"], "resource": c["resource"]}
@@ -207,6 +234,12 @@ def retrieve(api, context, task, runner, provider, project, emit, *, bud_id=None
         finally:
             runner.emit = original_emit
             runner.command_results = []
+    if not selected and bud_id and not small_talk(task_text(task)):
+        # The addressed Bud was asked something and its router chose nothing. Its connected
+        # sources are read-only and bounded, so read them rather than answer blind.
+        own = next((r for r in connected if r["id"] == bud_id), None)
+        if own:
+            selected = [{"dot": bud_id, "tool": tool} for tool in list(own["tools"])[:3]]
     if not selected:
         return context
     names = list(

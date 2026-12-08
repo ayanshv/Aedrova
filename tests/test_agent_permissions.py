@@ -87,13 +87,6 @@ def test_actual_build_gate(qtbot, tmp_path, monkeypatch, selected, answer, expec
     dialog.pending = True
     dialog.project = tmp_path
     dialog.job = SimpleNamespace(runner=LocalRunner(lambda _: None), permission_mode=selected)
-    asked = []
-
-    def decide(box):
-        asked.append(box.windowTitle())
-        return QMessageBox.StandardButton.Yes if answer else QMessageBox.StandardButton.No
-
-    monkeypatch.setattr(QMessageBox, "exec", decide)
     request = {
         "tool": "Write",
         "data": {"file_path": "hello.py"},
@@ -101,29 +94,105 @@ def test_actual_build_gate(qtbot, tmp_path, monkeypatch, selected, answer, expec
         "allow": False,
     }
     dialog.permission(request)
+    cards = window.agent_feed.cards()
+    assert len(cards) == prompts
+    if prompts:
+        assert not request["event"].is_set()  # the agent waits on the card
+        (cards[0].allow if answer else cards[0].deny).click()
     assert request["allow"] is expected and request["event"].is_set()
-    assert len(asked) == prompts
     dialog.pending = False
     dialog.job = None
 
 
-def test_permission_change_cancels_old_run(qtbot, tmp_path):
+def test_permission_change_keeps_the_run_and_applies_at_once(qtbot, tmp_path):
     window, _ = setup(qtbot, tmp_path)
-    invalidated = []
-    window.build_dialog = SimpleNamespace(
-        workspace="w", pending=True, invalidate=lambda: invalidated.append(True)
-    )
+    dialog = BuildDialog(window)
+    qtbot.addWidget(dialog)
+    dialog.pending = True
+    dialog.project = tmp_path
+    runner = LocalRunner(lambda _: None)
+    runner.permission_mode = "ask"
+    dialog.job = SimpleNamespace(runner=runner, permission_mode="ask")
+    window.build_dialog = dialog
     change(window, "auto")
-    assert invalidated == [True]
+    assert not dialog.invalidated and not runner.cancelled.is_set()
+    assert dialog.job.permission_mode == runner.permission_mode == "auto"
+    request = {"tool": "Write", "data": {"file_path": "a.py"}, "event": threading.Event()}
+    dialog.permission(request)
+    assert request["allow"] is True and not window.agent_feed.cards()
+    dialog.pending = False
+    dialog.job = None
     del window.build_dialog
 
 
-def fake_server(tmp_path, monkeypatch, *, decision="decline", wrong_scope=False):
+def test_a_waiting_approval_follows_a_wider_access(qtbot, tmp_path, monkeypatch):
+    from aedrova.desktop import agent_permissions
+
+    window, _ = setup(qtbot, tmp_path)
+    window.settings.setValue("agent-permissions/u/w", "ask")
+    dialog = BuildDialog(window)
+    qtbot.addWidget(dialog)
+    dialog.pending = True
+    dialog.project = tmp_path
+    dialog.job = SimpleNamespace(runner=LocalRunner(lambda _: None), permission_mode="ask")
+    window.build_dialog = dialog
+    request = {
+        "tool": "Bash",
+        "data": {"command": "npm install"},
+        "event": threading.Event(),
+        "allow": False,
+    }
+    dialog.permission(request)
+    assert not request["event"].is_set()
+    monkeypatch.setattr(
+        agent_permissions.FullAccessDialog, "exec", lambda self: QDialog.DialogCode.Accepted
+    )
+    change(window, "full")
+    assert request["event"].is_set() and request["allow"] is True
+    dialog.pending = False
+    dialog.job = None
+    del window.build_dialog
+
+
+def test_an_approval_given_after_an_access_change_still_counts(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    window.settings.setValue("agent-permissions/u/w", "ask")
+    dialog = BuildDialog(window)
+    qtbot.addWidget(dialog)
+    dialog.pending = True
+    dialog.project = tmp_path
+    dialog.job = SimpleNamespace(runner=LocalRunner(lambda _: None), permission_mode="ask")
+    window.build_dialog = dialog
+    request = {
+        "tool": "Bash",
+        "data": {"command": "rm -rf build"},
+        "event": threading.Event(),
+        "allow": False,
+    }
+    dialog.permission(request)
+    change(window, "auto")  # auto still asks for this one, so the card stays
+    assert not request["event"].is_set()
+    window.agent_feed.cards()[0].allow.click()
+    assert request["allow"] is True
+    dialog.pending = False
+    dialog.job = None
+    del window.build_dialog
+
+
+def fake_server(
+    tmp_path, monkeypatch, *, decision="decline", wrong_scope=False, policy="untrusted"
+):
     binary = tmp_path / "fake-server"
-    body = """
+    body = (
+        """
 import sys,json
 assert 'app-server' in sys.argv
-assert 'permissions.aedrova.network.enabled=false' in sys.argv
+if sys.platform == 'win32':  # offline sandbox; Aedrova's own proxy applies the allowlist
+    assert 'permissions.aedrova.network.enabled=false' in sys.argv
+else:
+    assert 'features.network_proxy=true' in sys.argv
+    assert any('"pypi.org"="allow"' in a for a in sys.argv)
+assert 'web_search="live"' in sys.argv
 assert 'shell_environment_policy.inherit="none"' in sys.argv
 assert any(x.startswith('permissions.aedrova.filesystem=') for x in sys.argv)
 def read(): return json.loads(sys.stdin.readline())
@@ -131,6 +200,7 @@ def send(v): print(json.dumps(v),flush=True)
 x=read();assert x['method']=='initialize';send({'id':x['id'],'result':{}})
 assert read()['method']=='initialized'
 x=read(); assert x['method']=='thread/start';assert x['params']['ephemeral']
+assert x['params']['approvalPolicy']==POLICY
 send({'id':x['id'],'result':{'thread':{'id':'thread'}}})
 x=read();assert x['method']=='turn/start';send({'id':x['id'],'result':{'turn':{'id':'turn'}}})
 send({'method':'item/started','params':{'threadId':'thread','turnId':'turn',
@@ -144,13 +214,13 @@ assert read()['result']['permissions']=={}
 send({'method':'item/completed','params':{'threadId':'thread','turnId':'turn','item':{'id':'message','type':'agentMessage','text':'Finished'}}})
 send({'method':'turn/completed','params':{'threadId':'thread','turn':{'id':'turn','status':'completed'}}})
 sys.stdin.read()
-""".replace("THREAD", repr("other" if wrong_scope else "thread")).replace(
-        "DECISION", repr(decision)
+""".replace("POLICY", repr(policy))
+        .replace("THREAD", repr("other" if wrong_scope else "thread"))
+        .replace("DECISION", repr(decision))
     )
     binary.write_text(f"#!{sys.executable}\n" + body)
     binary.chmod(0o700)
     monkeypatch.setattr("aedrova.agents.runtime.executable", lambda _: str(binary))
-
 
     original = subprocess.Popen
 
@@ -193,13 +263,6 @@ def test_auto_requests_human_for_unreviewed_command(qtbot, tmp_path, monkeypatch
     dialog.pending = True
     dialog.project = tmp_path
     dialog.job = SimpleNamespace(runner=LocalRunner(lambda _: None), permission_mode="auto")
-    prompts = []
-
-    def refuse(box):
-        prompts.append(box)
-        return QMessageBox.StandardButton.No
-
-    monkeypatch.setattr(QMessageBox, "exec", refuse)
     request = {
         "tool": "Bash",
         "data": {"command": "python custom_script.py"},
@@ -207,31 +270,9 @@ def test_auto_requests_human_for_unreviewed_command(qtbot, tmp_path, monkeypatch
         "allow": False,
     }
     dialog.permission(request)
-    assert len(prompts) == 1 and not request["allow"] and request["event"].is_set()
-    dialog.job = None
-    dialog.pending = False
-
-
-def test_changed_permission_during_prompt_cannot_approve(qtbot, tmp_path, monkeypatch):
-    window, _ = setup(qtbot, tmp_path)
-    dialog = BuildDialog(window)
-    qtbot.addWidget(dialog)
-    dialog.pending = True
-    dialog.project = tmp_path
-    dialog.job = SimpleNamespace(runner=LocalRunner(lambda _: None), permission_mode="ask")
-
-    def changed(box):
-        window.settings.setValue("agent-permissions/u/w", "auto")
-        return QMessageBox.StandardButton.Yes
-
-    monkeypatch.setattr(QMessageBox, "exec", changed)
-    request = {
-        "tool": "Write",
-        "data": {"file_path": "x.py"},
-        "event": threading.Event(),
-        "allow": False,
-    }
-    dialog.permission(request)
+    cards = window.agent_feed.cards()
+    assert len(cards) == 1 and not request["event"].is_set()
+    cards[0].deny.click()
     assert not request["allow"] and request["event"].is_set()
     dialog.job = None
     dialog.pending = False
@@ -369,3 +410,44 @@ def test_full_confirmation_and_permission_label_fit_the_theme(qtbot, tmp_path, t
     assert dialog.cancel.isDefault() and not dialog.confirm.isDefault()
     assert dialog.confirm.geometry().right() < dialog.width()
     dialog.reject()
+
+
+@pytest.mark.parametrize(
+    # Full Access answers every request itself, so a change of access mid-build applies at once.
+    ("mode", "policy"),
+    [("ask", "untrusted"), ("auto", "untrusted"), ("full", "untrusted")],
+)
+def test_each_permission_mode_sets_the_agents_real_approval_policy(
+    tmp_path, monkeypatch, mode, policy
+):
+    fake_server(tmp_path, monkeypatch, decision="accept", policy=policy)
+    asked = []
+    runner = LocalRunner(lambda _: None, lambda *a: asked.append(a) or True, timeout=5)
+    runner.permission_mode = mode
+    assert runner.run("codex", tmp_path, "test", plan=False) == "Finished"
+
+
+def test_a_folder_aedrova_just_created_keeps_the_persons_allowance(qtbot, tmp_path):
+    from aedrova.desktop.projects import ensure_project, save_binding
+
+    window, _ = setup(qtbot, tmp_path)
+    save_binding(window, {"folder": str(tmp_path / "original")})
+    window.settings.setValue("agent-permissions/u/w", "full")
+    made = ensure_project(window, "build an onboarding", tmp_path / "projects", fresh=True)
+    assert made is not None and made.is_dir()
+    assert mode(window) == "full"  # nothing existing is at risk in an empty new folder
+
+
+def test_a_named_folder_keeps_the_allowance_only_when_it_is_new(qtbot, tmp_path):
+    from aedrova.desktop.projects import save_binding, use_named_project
+
+    window, _ = setup(qtbot, tmp_path)
+    save_binding(window, {"folder": str(tmp_path / "original")})
+    window.settings.setValue("agent-permissions/u/w", "full")
+    use_named_project(window, "brand-new", home=tmp_path)
+    assert mode(window) == "full"
+    window.settings.setValue("agent-permissions/u/w", "full")
+    (tmp_path / "Documents" / "existing").mkdir(parents=True)
+    (tmp_path / "Documents" / "existing" / "keep.txt").write_text("mine\n")
+    use_named_project(window, "existing", home=tmp_path)
+    assert mode(window) == "ask"  # a folder with someone's files in it starts careful again

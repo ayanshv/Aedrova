@@ -5,7 +5,7 @@ import threading
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -23,6 +23,7 @@ from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.meeting_listening import ListeningCapsule
 from aedrova.desktop.meeting_transcript import ReviewJob
+from aedrova.desktop.spinner import CenteredSpinner
 from aedrova.meetings.local_capture import LocalCapture, possible_meeting_apps
 from aedrova.meetings.local_speech import download, draft_notes, ready, render_transcript
 
@@ -40,7 +41,7 @@ class LocalMeetingNotes(AppDialog):
         self.service = getattr(self.account, "service", None)
         self.rows, self.jobs = [], []
         self.closed = False
-        self.downloading = self.saving = False
+        self.downloading = self.saving = self.writing = self.shared = False
         self.cancelled = threading.Event()
         self.identifier = str(uuid4())
         self.capture = capture or LocalCapture(self)
@@ -69,13 +70,16 @@ class LocalMeetingNotes(AppDialog):
         self.title.setMaxLength(120)
         self.title.setAccessibleName("Meeting title")
         layout.addWidget(self.title)
-        self.consent = QCheckBox("Everyone has agreed to transcription and sharing reviewed notes")
+        self.consent = QCheckBox(
+            "Everyone has agreed to transcription, AI-written notes and sharing reviewed notes"
+        )
         layout.addWidget(self.consent)
         layout.addWidget(
             label(
                 "Microphone and computer audio are captured, including other apps’ sounds. "
                 "No video is saved. Audio stays on this Mac and is removed after processing. "
-                "Only Confirm shares text with the selected channel.",
+                "When you finish, the transcript text (never audio) goes to Aedrova AI to write "
+                "the notes. Only Confirm shares text with the selected channel.",
                 "muted",
                 wrap=True,
             )
@@ -97,12 +101,34 @@ class LocalMeetingNotes(AppDialog):
         self.transcript = QPlainTextEdit()
         self.transcript.setPlaceholderText("Your local transcript will appear here.")
         self.transcript.setAccessibleName("Edit meeting transcript")
+        self.notes_loading = CenteredSpinner(self.notes)
+        self.notes_loading.setAccessibleName("Writing notes")
+        self.notes_loading_label = label("Writing your notes…", "muted")
+        self.notes_loading.layout().insertWidget(
+            2, self.notes_loading_label, alignment=Qt.AlignmentFlag.AlignHCenter
+        )
         self.tabs.addTab(self.notes, "Notes")
         self.tabs.addTab(self.transcript, "Transcript")
         layout.addWidget(self.tabs, 1)
         self.share_transcript = QCheckBox("Include the reviewed transcript")
         self.share_transcript.setChecked(True)
-        layout.addWidget(self.share_transcript)
+        self.auto_ai = QCheckBox("Write notes with AI when I finish")
+        settings = getattr(window, "settings", None)
+        self.auto_ai.setChecked(
+            settings.value("meetings/autoAiNotes", True, type=bool) if settings else True
+        )
+        if settings:
+            self.auto_ai.toggled.connect(lambda on: settings.setValue("meetings/autoAiNotes", on))
+        self.ai_notes = button("Rewrite notes with AI", role="outline")
+        self.ai_notes.setEnabled(False)
+        self.ai_notes.clicked.connect(lambda: self.write_ai_notes())
+        options = QHBoxLayout()  # one row keeps the notes area tall
+        options.setSpacing(18)
+        options.addWidget(self.share_transcript)
+        options.addWidget(self.auto_ai)
+        options.addStretch()
+        options.addWidget(self.ai_notes)
+        layout.addLayout(options)
         destination = getattr(getattr(window, "channel", None), "name", self.channel)
         layout.addWidget(label("Share to #" + destination, "muted", wrap=True))
         self.status = label("Not listening", "muted", wrap=True)
@@ -116,6 +142,10 @@ class LocalMeetingNotes(AppDialog):
         actions.addWidget(self.start)
         actions.addWidget(self.stop)
         actions.addStretch()
+        self.close_button = button("Close", role="outline")
+        self.close_button.setAccessibleName("Close meeting notes")
+        self.close_button.clicked.connect(self.reject)
+        actions.addWidget(self.close_button)
         actions.addWidget(self.confirm)
         layout.addLayout(actions)
         self.start.clicked.connect(self.begin)
@@ -170,11 +200,22 @@ class LocalMeetingNotes(AppDialog):
             and not self.rows
         )
         self.stop.setEnabled(self.capture.active and not self.closed)
+        self.close_button.setEnabled(not self.capture.active and not self.saving)
         self.confirm.setEnabled(
+            self.shared
+            or bool(self.rows)
+            and not self.capture.active
+            and not self.closed
+            and not self.saving
+            and not self.writing
+            and self.consent.isChecked()
+        )
+        self.ai_notes.setEnabled(
             bool(self.rows)
             and not self.capture.active
             and not self.closed
             and not self.saving
+            and not self.writing
             and self.consent.isChecked()
         )
         self.consent.setEnabled(not self.capture.active and not self.saving)
@@ -256,15 +297,68 @@ class LocalMeetingNotes(AppDialog):
             return
         self.transcript.setReadOnly(False)
         self.notes.setReadOnly(False)
-        self.notes.setPlainText(draft_notes(self.rows))
+        fallback = draft_notes(self.rows)
+        self.notes.setPlainText(fallback)
         self.status.setText(
             "Share with Aedrova? Review the draft notes and transcript, then Confirm."
             if self.rows
             else "No speech was transcribed. Check your devices and permissions."
         )
         self.update_controls()
+        if self.rows and self.service and self.consent.isChecked() and self.auto_ai.isChecked():
+            self.write_ai_notes(fallback=fallback)
+
+    def write_ai_notes(self, fallback=None):
+        if self.writing or self.closed or not self.rows or not self.service:
+            return
+        transcript = self.transcript.toPlainText()
+        title = self.title.text()
+        service, workspace = self.service, self.workspace
+        self.writing = True
+        self.notes.setReadOnly(True)
+        self.tabs.setCurrentWidget(self.notes)
+        self.notes_loading.set_active(True)
+        self.update_controls()
+        self.status.setText("Writing notes with AI…")
+
+        def operation():
+            from aedrova.meetings.ai_notes import write_notes
+
+            try:
+                return {
+                    "notes": write_notes(
+                        service, workspace, transcript, self.cancelled, title=title
+                    )
+                }
+            except (ValueError, RuntimeError) as error:
+                return {"problem": str(error)[:300]}
+
+        def written(result):
+            self.writing = False
+            if self.closed or not isValid(self):
+                return
+            self.notes_loading.set_active(False)
+            self.notes.setReadOnly(False)
+            value = result.get("value") or {}
+            if value.get("notes"):
+                self.notes.setPlainText(value["notes"])
+                self.status.setText("AI notes are ready. Edit them, then Confirm to share.")
+            else:
+                reason = value.get("problem") or result.get("error") or "AI notes did not finish."
+                if fallback is not None:
+                    self.notes.setPlainText(fallback)
+                self.status.setText(reason + " The draft lines are kept so you can edit them.")
+            self.update_controls()
+
+        job = ReviewJob(operation, error="AI notes did not finish.")
+        self.jobs.append(job)
+        job.signals.result.connect(written)
+        QThreadPool.globalInstance().start(job)
 
     def share(self):
+        if self.shared:
+            self.accept()
+            return
         connected = getattr(self.window, "connected", None)
         if (
             self.closed
@@ -330,8 +424,10 @@ class LocalMeetingNotes(AppDialog):
                 self.status.setText(
                     "Shared with this channel. Aedrova and its Buds can use the reviewed text."
                 )
-                self.confirm.setEnabled(False)
+                self.shared = True
                 self.rows.clear()
+                self.confirm.setText("Done")
+                self.update_controls()
                 QTimer.singleShot(0, connected.refresh)
             else:
                 self.status.setText(
@@ -352,6 +448,9 @@ class LocalMeetingNotes(AppDialog):
         self.cancelled.set()
         self.detector.stop()
         self.indicator.hide()
+        detection = getattr(self.window, "meeting_detection", None)
+        if detection is not None:  # the same call should not offer notes again straight away
+            detection.dismiss()
         self.capture.discard()
         self.rows.clear()
         self.notes.clear()

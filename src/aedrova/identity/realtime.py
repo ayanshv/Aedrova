@@ -57,7 +57,6 @@ class RealtimeWakeups(QObject):
                         token = latest[2]
                         await client.set_auth(token)
             except Exception:
-
                 pass
             finally:
                 try:

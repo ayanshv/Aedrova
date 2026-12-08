@@ -90,7 +90,6 @@ def fetch_preview(url):
             raise ValueError("Preview unavailable.")
         raw = response.read(100001)
         if len(raw) > 100000:
-
             raw = raw[:100000]
         metadata = Metadata()
         metadata.feed(raw.decode("utf-8", errors="replace"))

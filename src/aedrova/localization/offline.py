@@ -14,7 +14,7 @@ from pathlib import Path
 
 from aedrova.localization import LANGUAGES, normalize
 
-MANIFEST = json.loads(Path(__file__).with_name("models.json").read_text())
+MANIFEST = json.loads(Path(__file__).with_name("models.json").read_text(encoding="utf-8"))
 SUPPORTED = set(LANGUAGES)
 PROTECTED = re.compile(
     r"```[\s\S]*?```|`[^`\n]*`|<@[^>\n]+>|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|@[\w.-]+|https?://[^\s<>\)]+|\[(?:message|file|source):[^\]\n]+\]|\b(?:Aedrova|Buds)\b|\*\*"
@@ -115,7 +115,7 @@ def install_archive(archive, row):
             (stage / name).is_file() for name in ("sentencepiece.model", "bpe.model")
         ):
             raise ValueError("Offline language files are missing model data.")
-        (stage / "ready.json").write_text(json.dumps(row))
+        (stage / "ready.json").write_text(json.dumps(row), encoding="utf-8")
         stage.rename(destination)
 
 
@@ -280,9 +280,6 @@ def translate(text, target, *, interface=False):
 
         matches = list(PROTECTED.finditer(text))
         if matches:
-
-
-
             prefix = "ZXQ"
             while prefix in text:
                 prefix += "X"

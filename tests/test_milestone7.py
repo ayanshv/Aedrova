@@ -1,5 +1,6 @@
 """Account, project binding, and approved local-delivery journeys."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -27,8 +28,14 @@ def test_account_menu_routes_real_actions(qtbot, tmp_path):
     assert "Invite teammates…" not in actions
     window.profile_menu.close()
     window.workspace_settings_button.click()
+    assert window.invite_teammates_button.text().strip() == "Share join code"
+    assert calls == []  # it opens Settings at the workspace, not the account screen
+    team = window.preferences_dialog
+    assert team.view.sections.currentIndex() == team.view.pages["overview"]
+    team.close()
     window.invite_teammates_button.click()
-    assert calls == ["manage", "invite"]
+    assert window.onboarding_team_invite.isVisible()
+    window.onboarding_team_invite.close()
     assert "Log out" in actions
     window.profile_menu.close()
 
@@ -53,10 +60,11 @@ def test_settings_persist_and_clear_private_identity_on_logout(qtbot, tmp_path):
     dialog.appearance.setCurrentIndex(dialog.appearance.findData("dark"))
     dialog.motion.setChecked(True)
     dialog.transparency.setChecked(True)
-    dialog.editor.setCurrentText("Finder")
+    files = "File Explorer" if sys.platform == "win32" else "Finder"  # the platform's choice
+    dialog.editor.setCurrentText(files)
     assert window.theme_mode == "dark"
     assert window.reduced_motion and window.reduced_transparency
-    assert window.settings.value("editor") == "Finder"
+    assert window.settings.value("editor") == files
     window.account_dialog.session_closed.emit()
     assert not dialog.name.text() and dialog.user is None
     assert not window.connected.active and not window.build_activity.isVisible()
@@ -162,11 +170,11 @@ def test_review_actual_apply_and_logout_cleanup(qtbot, tmp_path, monkeypatch):
     review = ReviewDialog(build)
     qtbot.addWidget(review)
     qtbot.waitUntil(lambda: review.review is not None, timeout=5000)
-    assert "+value = 2" in review.diff.toPlainText()
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    assert "+ value = 2" in review.diff.toPlainText()
+    monkeypatch.setattr("aedrova.desktop.review.confirm_action", lambda *args: False)
     review.apply()
     assert (source / "app.py").read_text() == "value = 1\n"
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr("aedrova.desktop.review.confirm_action", lambda *args: True)
     review.apply()
     qtbot.waitUntil(lambda: not review.job, timeout=5000)
     assert (source / "app.py").read_text() == "value = 2\n", review.status.text()
@@ -300,3 +308,44 @@ def test_busy_review_closes_and_ignores_late_results(qtbot, tmp_path, method):
     assert not review.isVisible() and review.job is None
     window.connected.queue.clear()
     window.account_dialog.busy = False
+
+
+def test_apply_to_project_opens_its_confirmation_and_applies_when_confirmed(
+    qtbot, tmp_path, monkeypatch
+):
+    """The real click-through: no stand-in for the confirmation dialog."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from aedrova.agents.checkout import prepare
+    from aedrova.desktop.review import ConfirmDialog
+
+    window, service = setup(qtbot, tmp_path)
+    service.fork_for_context = lambda: service
+    service.close_context = lambda: None
+    source = tmp_path / "empty-folder"
+    source.mkdir()
+    build = BuildDialog(window)
+    qtbot.addWidget(build)
+    build.project = prepare(source, tmp_path / "copies")
+    (build.project / "index.html").write_text("<h1>hi</h1>\n")
+    review = ReviewDialog(build)
+    qtbot.addWidget(review)
+    review.show()
+    qtbot.waitUntil(lambda: review.review is not None, timeout=5000)
+    asked = []
+
+    def answer():
+        for widget in QApplication.topLevelWidgets():
+            if isinstance(widget, ConfirmDialog) and widget.isVisible():
+                asked.append(widget.confirm.text())
+                widget.confirm.click()
+                return
+        QTimer.singleShot(100, answer)
+
+    QTimer.singleShot(200, answer)
+    review.apply_button.click()
+    qtbot.waitUntil(lambda: not review.job and bool(asked), timeout=8000)
+    assert asked == ["Apply changes"]
+    assert (source / "index.html").read_text() == "<h1>hi</h1>\n", review.status.text()
+    assert not review.apply_button.isEnabled()

@@ -37,6 +37,10 @@ def automatic(tool, data, project):
             if not path.is_relative_to(root) or excluded(path.relative_to(root)):
                 return False
         return True
+    if tool == "RunApp":
+        # The runner has already refused anything but one plain command inside the project,
+        # and it starts it inside the operating system sandbox.
+        return isinstance(data.get("command"), str)
     if tool != "Bash" or data.get("dangerouslyDisableSandbox"):
         return False
 

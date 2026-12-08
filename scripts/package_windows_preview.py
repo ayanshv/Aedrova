@@ -2,44 +2,38 @@
 
 import hashlib
 import json
-import shutil
+import os
 import subprocess
 import sys
-import tarfile
 import tomllib
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CODEX_VERSION = "0.155.1"
-CODEX_URL = (
-    "https://github.com/openai/codex/releases/download/"
-    f"rust-v{CODEX_VERSION}/codex-package-x86_64-pc-windows-msvc.tar.gz"
-)
-CODEX_SHA256 = "f45c273b7835c192aaa9cef5b93aa9528966ac7301444632de80a565a9bf14e8"
-CODEX_FILES = (
-    "codex-package.json",
-    "bin/codex.exe",
-    "bin/codex-code-mode-host.exe",
-    "codex-path/rg.exe",
-    "codex-resources/codex-command-runner.exe",
-    "codex-resources/codex-windows-sandbox-setup.exe",
-)
+sys.path.insert(0, str(ROOT / "src"))
+
+import windows_runtime  # noqa: E402
+
+from aedrova.agents.managed import application_origin, connector_origin  # noqa: E402
+from aedrova.identity.service import Connection  # noqa: E402
 
 
-def prepare_codex(work):
-    archive = work / "codex-package.tar.gz"
-    with urllib.request.urlopen(CODEX_URL, timeout=60) as response, archive.open("wb") as output:
-        shutil.copyfileobj(response, output)
-    with archive.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != CODEX_SHA256:
-            raise RuntimeError("The pinned Codex runtime checksum did not match.")
-    target = work / "windows-codex"
-    with tarfile.open(archive, "r:gz") as package:
-        package.extractall(
-            target, members=[package.getmember(name) for name in CODEX_FILES], filter="data"
-        )
-    return target
+def bundled_assets(source, destination):
+    """A fresh copy of the app's assets, so the build's own settings can replace the repo's."""
+    import shutil
+
+    if destination.exists():
+        shutil.rmtree(destination)
+    shutil.copytree(source, destination)
+    return destination
+
+
+def check_settings(folder, expected):
+    """Fail the build unless the packaged app carries exactly the settings it was built with."""
+    found = list(Path(folder).rglob("public-config.json"))
+    if len(found) != 1:
+        raise RuntimeError(f"Expected one packaged public-config.json, found {len(found)}.")
+    if json.loads(found[0].read_text(encoding="utf-8")) != expected:
+        raise RuntimeError("The packaged public settings are not the ones this build was given.")
 
 
 def main():
@@ -49,12 +43,13 @@ def main():
     output = ROOT / "dist" / "windows-preview"
     work = ROOT / "build" / "windows-preview"
     work.mkdir(parents=True, exist_ok=True)
-    codex = prepare_codex(work)
     subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "check_release_secrets.py"), "--tracked"],
         check=True,
         cwd=ROOT,
     )
+    runtime = windows_runtime.locate()
+    assets = bundled_assets(source / "desktop/assets", work / "assets")
     command = [
         sys.executable,
         "-m",
@@ -77,12 +72,32 @@ def main():
         "--specpath",
         str(work),
         "--add-data",
-        f"{source / 'desktop/assets'}:aedrova/desktop/assets",
+        f"{assets}{os.pathsep}aedrova/desktop/assets",
         "--add-data",
-        f"{source / 'localization/models.json'}:aedrova/localization",
-        "--add-data",
-        f"{codex}:aedrova/agents/windows-codex",
+        f"{source / 'localization/models.json'}{os.pathsep}aedrova/localization",
+        *windows_runtime.data_arguments(runtime),
     ]
+    # The beta build talks to the staging service; its public settings come from the environment.
+    # They replace the repository's copy inside the one assets folder that is bundled. Adding
+    # them as a second file at the same place let PyInstaller keep either copy, and a build
+    # shipped pointing at the wrong service.
+    connection = Connection.from_environment()
+    if connection:
+        config_path = assets / "public-config.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "supabase_url": connection.url,
+                    "supabase_publishable_key": connection.public_key,
+                    "managed_origin": application_origin(),
+                    "connector_origin": connector_origin(),
+                    "ai_access_mode": "included",
+                    "meeting_context_enabled": False,
+                    "hosted_calls_enabled": False,
+                }
+            ),
+            encoding="utf-8",
+        )
     for module in (
         "claude_agent_sdk",
         "faster_whisper",
@@ -98,6 +113,7 @@ def main():
     for module in ("py3langid", "sacremoses"):
         command.extend(["--collect-data", module])
     subprocess.run([*command, str(ROOT / "scripts" / "app_entry.py")], check=True, cwd=ROOT)
+    # Testers get an installer; the folder it is made from stays in the artifact for the zip.
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     compiler = Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe")
     subprocess.run(
@@ -124,12 +140,9 @@ def main():
     smoke = json.loads(report.read_text(encoding="utf-8"))
     if not smoke["packaged"] or not smoke["screenshot_saved"]:
         raise RuntimeError("The frozen Windows preview did not pass the startup smoke check.")
-    runtime = installed / "_internal" / "aedrova" / "agents" / "windows-codex" / "bin" / "codex.exe"
-    result = subprocess.run(
-        [str(runtime), "--version"], check=True, capture_output=True, text=True, timeout=30
-    )
-    if result.stdout.strip() != f"codex-cli {CODEX_VERSION}":
-        raise RuntimeError("The installed Codex runtime did not report the pinned version.")
+    windows_runtime.check_build(installed)
+    if connection:
+        check_settings(installed, json.loads(config_path.read_text(encoding="utf-8")))
     subprocess.run(
         [str(installed / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
         check=True,
@@ -137,20 +150,22 @@ def main():
     )
     if exe.exists():
         raise RuntimeError("The Windows preview did not uninstall cleanly.")
+    with (output / "Aedrova" / "Aedrova.exe").open("rb") as artifact:
+        executable_digest = hashlib.file_digest(artifact, "sha256").hexdigest()
     with installer.open("rb") as artifact:
         digest = hashlib.file_digest(artifact, "sha256").hexdigest()
     (output / "manifest.json").write_text(
         json.dumps(
             {
                 "installer_sha256": digest,
+                "executable_sha256": executable_digest,
                 "version": version,
                 "architecture": "x86_64",
                 "scope": "unsigned internal preview",
                 "public_release": False,
-                "smoke": smoke,
                 "uninstall_verified": True,
-                "codex_version": CODEX_VERSION,
-                "codex_package_sha256": CODEX_SHA256,
+                "codex_version": windows_runtime.CODEX_VERSION,
+                "smoke": smoke,
             },
             indent=2,
         )

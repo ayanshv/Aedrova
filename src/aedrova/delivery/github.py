@@ -75,12 +75,12 @@ class GitHub:
             input=json.dumps(payload) if payload is not None else None,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=90,
             env=env,
             cwd=Path.home(),
         )
         if result.returncode:
-
             raise ValueError(
                 "GitHub request failed. Check gh auth status, repository permissions and "
                 "network access. The remote may have changed; inspect it before retrying."

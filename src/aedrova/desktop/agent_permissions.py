@@ -1,12 +1,14 @@
 """Account/workspace-scoped composer permissions and immediate revocation."""
 
+import json
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QLabel, QVBoxLayout
 
 from aedrova.agents.permissions import MODES, normalize
 from aedrova.desktop.controls import AppDialog
+from aedrova.desktop.dialog_frame import actions, frame, sheet
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.icons import icon
 from aedrova.desktop.projects import binding
@@ -24,8 +26,7 @@ class FullAccessDialog(AppDialog):
         self.setMinimumWidth(360)
         self.resize(460, 340)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 26, 28, 24)
-        layout.setSpacing(14)
+        frame(layout)
         mark = QLabel()
         mark.setFixedSize(32, 32)
         mark.setPixmap(icon("permission_full", permission_warning(window.theme)[0]).pixmap(28, 28))
@@ -54,21 +55,16 @@ class FullAccessDialog(AppDialog):
             )
         )
         layout.addSpacing(4)
-        actions = QHBoxLayout()
-        actions.addStretch()
         self.cancel = button("Keep current access", role="outline")
-        self.cancel.setMinimumHeight(44)
         self.cancel.setAutoDefault(False)
         self.cancel.setDefault(True)
         self.cancel.clicked.connect(self.reject)
-        actions.addWidget(self.cancel)
         self.confirm = button("Enable full access")
         self.confirm.setObjectName("ConfirmFullAccess")
-        self.confirm.setMinimumHeight(44)
         self.confirm.setAutoDefault(False)
         self.confirm.clicked.connect(self.accept)
-        actions.addWidget(self.confirm)
-        layout.addLayout(actions)
+        layout.addLayout(actions(self.cancel, self.confirm))
+        sheet(self)
         self.cancel.setFocus(Qt.FocusReason.OtherFocusReason)
 
 
@@ -80,6 +76,50 @@ def key(window, workspace=None):
 def mode(window, workspace=None):
     setting = key(window, workspace)
     return normalize(window.settings.value(setting, "ask")) if setting else "ask"
+
+
+def allow_key(window, workspace=None):
+    user = window.current_user()
+    return f"agent-allow/{user.id}/{workspace or window.workspace_id}" if user else None
+
+
+def allowed_rules(window, workspace=None):
+    """The kinds of action the person chose Always allow for in this project."""
+    setting = allow_key(window, workspace)
+    if not setting:
+        return []
+    try:
+        stored = json.loads(window.settings.value(setting, "[]"))
+    except (ValueError, TypeError):
+        return []
+    return [rule for rule in stored if isinstance(rule, dict)] if isinstance(stored, list) else []
+
+
+def remember(window, rule, workspace=None):
+    setting = allow_key(window, workspace)
+    if not setting or not isinstance(rule, dict):
+        return
+    stored = allowed_rules(window, workspace)
+    if rule not in stored:
+        window.settings.setValue(setting, json.dumps([*stored, rule]))
+        window.settings.sync()
+
+
+def forget_rule(window, rule, workspace=None):
+    """Take back one remembered rule and leave the others."""
+    setting = allow_key(window, workspace)
+    if not setting:
+        return
+    remaining = [stored for stored in allowed_rules(window, workspace) if stored != rule]
+    window.settings.setValue(setting, json.dumps(remaining))
+    window.settings.sync()
+
+
+def revoke_rules(window, workspace=None):
+    setting = allow_key(window, workspace)
+    if setting:
+        window.settings.remove(setting)
+        window.settings.sync()
 
 
 def sync_choice(control, value, enabled):
@@ -126,9 +166,10 @@ def change(window, value):
             sync(window)
             return
 
-    dialog = getattr(window, "build_dialog", None)
-    if dialog and dialog.workspace == window.workspace_id and dialog.pending:
-        dialog.invalidate()
     window.settings.setValue(setting, value)
     window.settings.sync()
     sync(window)
+    dialog = getattr(window, "build_dialog", None)
+    if dialog and dialog.workspace == window.workspace_id and dialog.pending:
+        # The work keeps going under the new access; it never starts over.
+        dialog.access_changed(value)

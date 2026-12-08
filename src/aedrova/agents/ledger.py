@@ -1,4 +1,7 @@
-"""Local durable queue. No provider output, credentials or chat corpus is persisted here."""
+"""Local durable queue. No provider output, credentials or chat corpus is persisted here.
+
+A finished build also keeps the names and line counts of the files it changed.
+"""
 
 import hashlib
 import json
@@ -10,6 +13,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from aedrova.agents.file_lock import lock_exclusive, open_private_file
+
+
+def _row(entry):
+    return (entry,) if isinstance(entry, str) else entry
 
 
 class RunLedger:
@@ -46,6 +53,15 @@ class RunLedger:
             columns = {row[1] for row in db.execute("PRAGMA table_info(runs)")}
             if "channels" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN channels TEXT NOT NULL DEFAULT '[]'")
+            if "problem" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN problem TEXT NOT NULL DEFAULT ''")
+            if "summary" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
+            # The agent's saved conversation (thread, branch, folder), so a stopped run resumes.
+            if "session" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN session TEXT NOT NULL DEFAULT ''")
+            if "resume" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN resume TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def connect(self):
@@ -80,7 +96,7 @@ class RunLedger:
                 "UPDATE runs SET state='paused', updated=? WHERE state='queued'", (time.time(),)
             )
 
-    def enqueue(self, user, workspace, task, settings):
+    def enqueue(self, user, workspace, task, settings, *, resume=None):
         task = task.strip()
         if not task or len(task) > 20000:
             raise ValueError("Build requests must contain 1–20,000 characters.")
@@ -104,9 +120,22 @@ class RunLedger:
             now = time.time()
             db.execute(
                 "INSERT INTO runs (id,user,workspace,task,settings,fingerprint,state,"
-                "created,updated,project,baseline) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (run_id, user, workspace, task, scope, fingerprint, "queued", now, now, "", ""),
+                "created,updated,project,baseline,resume) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    run_id,
+                    user,
+                    workspace,
+                    task,
+                    scope,
+                    fingerprint,
+                    "queued",
+                    now,
+                    now,
+                    "",
+                    "",
+                    json.dumps(resume, sort_keys=True) if resume else "",
+                ),
             )
             return run_id, True
 
@@ -142,6 +171,33 @@ class RunLedger:
             db.execute(
                 "UPDATE runs SET channels=? WHERE id=?", (json.dumps(sorted(channels)), run_id)
             )
+
+    def set_session(self, run_id, data):
+        with self.connect() as db:
+            db.execute(
+                "UPDATE runs SET session=? WHERE id=?", (json.dumps(data, sort_keys=True), run_id)
+            )
+
+    def session(self, run_id):
+        with self.connect() as db:
+            row = db.execute("SELECT session FROM runs WHERE id=?", (run_id,)).fetchone()
+        try:
+            value = json.loads(row[0]) if row and row[0] else {}
+        except ValueError:
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    def set_problem(self, run_id, text):
+        """Why a build stopped, as it was shown. Kept so a repeat can be understood."""
+        with self.connect() as db:
+            db.execute("UPDATE runs SET problem=? WHERE id=?", (str(text)[:500], run_id))
+
+    def set_summary(self, run_id, summary):
+        """Keep a finished build's file names and line counts. Never file contents."""
+        count, added, removed, files = summary
+        value = [count, added, removed, [path for path, *_ in map(_row, files)]]
+        with self.connect() as db:
+            db.execute("UPDATE runs SET summary=? WHERE id=?", (json.dumps(value), run_id))
 
     def pause_user(self, user):
         with self.connect() as db:

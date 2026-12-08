@@ -1,3 +1,144 @@
+## December 3 — build agent as an engineering environment
+
+Owner asked for Codex and Claude Code level engineering capability before the next beta
+installer, with no interface redesign. Built on `codex/agent-builds` (not yet in an installer):
+- An allowlisted network: package registries and docs.
+- Durable, resumable Codex sessions with an idle limit.
+- A project map in every prompt.
+- Workspace tools: team context search, GitHub reads and checkpoints.
+- Replies that list the checks Aedrova actually saw run.
+
+Owner decisions: an allowlist rather than open network; live tests on the owner's Codex
+sign-in; resume on reopen, with no background daemon.
+
+Live scenarios passed on this Mac, except npm-based checks, because this Mac has no Node.
+See `docs/engineering-agent.md` and `docs/engineering-agent-verification-2026-12-03.md`.
+
+Not verified:
+- Windows: it keeps the shell offline and keeps no sessions.
+- Included-AI builds with the new tool server.
+- Real GitHub issue reads.
+- Resume through the app's Work history.
+
+The installer is not rebuilt. That waits for the owner's go-ahead.
+
+## December 2 — LLC formation preparation started
+
+Owner requested starting the LLC process. This reopens business-formation
+preparation for an LLC; it does not authorize submission of the existing October
+Stripe Atlas C corporation draft. Preserve that draft without changes.
+
+Owner confirmed United States / California, with Owner 1 holding 50%, Owner 2
+30%, and Owner 3 20%. Prepare a California domestic LLC. Legal identities and
+each owner's residency remain unverified. Owner selected January 2027 effective
+formation and provisionally designated Owner 1 as manager. Final management
+structure remains undecided; this is a draft assumption, not an appointment or
+authorization to submit a manager designation. Exact January date remains open.
+Ownership percentages alone do not settle voting rights or profit allocations.
+The operating agreement also needs contributions, departures, deadlock handling
+and existing software/IP ownership terms.
+
+Official California guidance reviewed December 2 lists $70 for Articles of
+Organization, $20 for the initial Statement of Information (within 90 days,
+then biennially), and generally $800 annual LLC tax for 2026. Agent services,
+local permits, professional advice and applicable income-based fees are extra.
+Recheck the tax rules for the actual effective year before submission.
+January 2027 update: FTB's December 2026 Tax News states SB 122 reduces the
+first-year annual tax to $400 for qualifying LLCs not classified as corporations
+whose first taxable year begins in 2027 through 2029. Budget $490 for the $70
+formation, $20 initial statement and $400 first-year tax, excluding other costs.
+Subsequent annual tax generally remains $800. Confirm eligibility before filing.
+Source: https://www.ftb.ca.gov/about-ftb/newsroom/tax-news/index.html
+Sources: https://www.sos.ca.gov/business-programs/cannabizfile/cannabis-forms-and-fees/limited-liability-companies-llc-california
+and https://www.ftb.ca.gov/file/business/types/limited-liability-company/index.html
+
+Owner selected a consenting individual California resident as agent for service
+of process, rather than a paid corporate agent. Owner subsequently confirmed
+that the selected person consents. Consent is owner-reported; the person's legal
+name, California residency and service address remain unverified. No appointment
+has been filed. The individual may be an owner or another resident and needs a
+physical California street address. Their filed name/address are public. Owner
+must arrange prompt delivery of received legal papers before designation. Keep
+private address details out of chat and tracked documentation.
+Source: https://www.sos.ca.gov/business-programs/business-entities/cbs-field-status-definitions
+
+Later owner action: at https://bizfileonline.sos.ca.gov/ review the California
+LLC Articles of Organization, privately supply actual business addresses, choose
+a consenting qualified agent for service of process, review public disclosures,
+and personally sign/pay. No agent appointment or filing has been performed.
+Proposed name Aedrova LLC is unverified, not reserved or registered.
+
+Next: verify the applicable official registry, name requirements, filing and
+recurring costs, registered agent requirements and owner/management decisions;
+prepare the application for owner review. Owner must enter sensitive identity/tax
+details privately in the official portal, review and sign required documents,
+and personally pay approved fees. No filing, signature, appointment or payment
+has been performed. No entity formation or legal-operator change is claimed.
+
+Official sources reviewed December 2:
+- SBA registration guidance: https://www.sba.gov/business-guide/launch-your-business/register-your-business
+- IRS EIN guidance: https://www.irs.gov/businesses/small-businesses-self-employed/get-an-employer-identification-number
+
+The IRS instructs LLC applicants to form the entity with the state before
+applying for an EIN; an EIN is free directly from the IRS. Determine applicability
+after ownership and jurisdiction are confirmed. Existing public commercial-launch
+gates remain in place. Private beta was reported launched by the owner November 24;
+remaining unverified acceptance items are tracked in the beta checklist.
+
+## November 23 — free, private beta final gate
+
+Owner decision: [Before the free, private beta](free-private-beta-checklist-2026-11-22.md) is
+the final gate before launching the invited beta. Every item marked ★ must be Done before
+any tester is invited. Billing, tax, refunds and Stripe live mode stay out of scope. Do not
+call the beta ready while a ★ item is Open, Partial or Owner. Report its status at the end of
+each response until it is closed.
+
+## November 22 — mention-to-build workflow, deeper context, quieter replies
+
+Owner vision recorded: discuss in chat, then mention `@Aedrova` and it builds, using the
+whole workspace as context, with minimal premium replies (see post-launch plans for the
+deferred agent-to-Bud collaboration).
+
+Source changes, not deployed and not yet verified live:
+- The channel a request is made in is now read in depth (up to 400 messages with threads,
+  paged by sequence) instead of the latest 20, so a long planning discussion reaches the
+  build. Other channels keep search plus a recent window. More text and code file types
+  (YAML, TOML, TSX, shell, Swift, Kotlin and others) are read from attachments.
+- Replies, plans and build reports share one style: lead with the answer, bullets with
+  bold lead-ins, no titles, about 120 words. Headings that still appear render as quiet
+  bold lines instead of large titles.
+- The task list shows how much was read ("Read 142 messages").
+
+Owner actions: build packaged apps with `AEDROVA_MEETING_CONTEXT_ENABLED=true` if meeting
+transcripts should reach the agent (consented, reviewed rows only; off by default).
+Applying changes to the original project and opening a pull request still use the
+existing review dialog with explicit approval. Not yet verified: a real GitHub pull
+request from a mention, and large-history retrieval against hosted staging.
+
+## November 21 — Codex-only launch, Bud setup repairs, automatic AI, web and file access
+
+Owner decision: Claude funding is post-launch; every launch gate depends on the Codex
+provider only. Docs updated: timeline, final paid gates, manual-actions rule, README.
+
+Repairs in source (not deployed, not yet verified in a signed build):
+- Bud setup no longer requires connecting a tool. Step 6 is optional ("Skip tools for
+  now"); a Bud saves with the built-in web-search provider and can add tools later.
+  Controls no longer lock when the member list has not synced; the database still
+  enforces owner/admin on save and removal. Look tiles are exclusive, the colour ring
+  follows the theme, and the setup panel header and spacing were tightened.
+- Included AI turns on by itself: a workspace that reports Inactive triggers one
+  automatic free activation (server still checks role, eligibility and budgets). The
+  Settings button remains as the manual fallback.
+- The agent can search the web (Codex hosted `web_search`, live) and read files under
+  the user's home folder. Writes stay in the isolated build copy; shell networking stays
+  off; credential stores, browser profiles, keychains and `.env*`/key files are denied.
+- Website gateway accepts only `web_search`, forces low context and at most 5 searches,
+  reserves and charges $0.01 per search on top of token cost.
+
+Owner actions: deploy the website gateway change (Render) before web search works for
+managed builds, confirm free activation is enabled in production config, and run the
+two-account and signed-build checks. Search spend is $0.01/search under existing caps.
+
 ## October 24 — signed-in native chat follow-up; step 2 not yet certified
 
 Owner completed Google sign-in. Dashboard dismissal, two native chronological greeting
@@ -1846,7 +1987,7 @@ verification/external testing and Phase2 acceptance remain open; no billing enab
 ### October 11 — public policies/support update authorized
 
 Owner authorized replacing website Privacy/Terms, adding Customer support with
-(408) 634-5254, pushing/merging the website update as needed, and entering/saving
+[former number removed], pushing/merging the website update as needed, and entering/saving
 https://aedrova.com/privacy, /terms and /support in Stripe. Isolated website PR4
 uses codex/legal-support-refresh from main to avoid publishing unfinished connector
 changes. Local website suite392 passed. Documents describe conditional Beta features
@@ -1860,7 +2001,7 @@ Website PR4 https://github.com/ayanshv/Aedrova-website/pull/4 merged after green
 CI38120908946; main commit8bb942d, mainCI38121001131 also green. Render website
 srv-db0a8o7avr4c73eqcj4g auto-deploymentdep-db5jhsmk1f9s73eeecdg succeeded.
 Live browser verification confirms new Privacy/Terms effectiveOctober11 and Support
-with authorized phone(408)634-5254. Waitlist retained; release/billing gates untouched.
+with the contact details authorized at the time. Waitlist retained; release/billing gates untouched.
 Current website development branch integrates the same pages:431 tests passed,
 tracked secret check passed.
 
@@ -4470,3 +4611,12 @@ browser microphone activity. The suggestion stays visible when switching to the
 browser, and capture still starts only after consent. The native helper compiled
 and the synthetic detection and dismissal checks passed. A live Google Meet
 check on a signed-in Mac remains open.
+
+## November 30 — planned integrations named
+
+Planned, not started: Google Drive, Google Calendar, PostHog and Google Analytics.
+Drive supports the Designer, Research and Product Buds; Calendar supports meetings;
+PostHog and Google Analytics support Pulse and the Marketing Bud. Each needs its own
+provider app, consent review, read-only scopes and live acceptance, and the owner's
+permission before implementation begins. The website hero shows their icons and
+labels them planned. Linear stays out unless the owner brings it back.

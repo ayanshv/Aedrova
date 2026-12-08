@@ -1,4 +1,4 @@
-"""User-token-only access. Sessions live in memory, never QSettings or project files."""
+"""User-token-only access. The desktop can opt in to secure refresh-token storage."""
 
 import base64
 import hashlib
@@ -13,7 +13,7 @@ from threading import local
 from urllib.parse import urlparse
 
 import httpx
-from supabase_auth.errors import AuthRetryableError
+from supabase_auth.errors import AuthApiError, AuthRetryableError, AuthSessionMissingError
 
 from supabase import ClientOptions, create_client
 
@@ -65,7 +65,7 @@ class Connection:
         path = Path(__file__).parents[1] / "desktop" / "assets" / "public-config.json"
         if not path.exists():
             return None
-        config = json.loads(path.read_text())
+        config = json.loads(path.read_text(encoding="utf-8"))
         return cls(config["supabase_url"], config["supabase_publishable_key"])
 
     @classmethod
@@ -82,7 +82,7 @@ class IdentityService:
         self._read_state = local()
         if meeting_context_enabled is None:
             path = Path(__file__).parents[1] / "desktop/assets/public-config.json"
-            configuration = json.loads(path.read_text()) if path.exists() else {}
+            configuration = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
             meeting_context_enabled = configuration.get("meeting_context_enabled", False)
 
             if (
@@ -110,10 +110,51 @@ class IdentityService:
             ),
         )
         self.user = None
+        self._session_subscription = None
+
+    def remember_session(self, vault, slot):
+        session = self.client.auth.get_session()
+        if session is None or not session.refresh_token:
+            return False
+        if not vault.save(slot, session.refresh_token):
+            return False
+
+        def rotated(event, updated):
+            if event == "TOKEN_REFRESHED" and updated and updated.refresh_token:
+                vault.save(slot, updated.refresh_token)
+
+        self._session_subscription = self.client.auth.on_auth_state_change(rotated)
+        return True
+
+    def restore_session(self, vault, slot):
+        token = vault.read(slot)
+        if not token:
+            return None, False
+        try:
+            result = self.client.auth.refresh_session(token)
+        except AuthSessionMissingError:
+            vault.discard(slot)
+            return None, False
+        except AuthApiError as error:
+            if error.code not in {
+                "refresh_token_not_found",
+                "refresh_token_already_used",
+                "session_not_found",
+                "session_expired",
+                "user_not_found",
+                "user_banned",
+            }:
+                raise
+            vault.discard(slot)
+            return None, False
+        if not result.session or not result.user:
+            vault.discard(slot)
+            return None, False
+        self.user = result.user
+        return self.user, self.remember_session(vault, slot)
 
     def fork_for_context(self):
         """Called in the serialized transport worker; never expose tokens to UI/logs."""
-
 
         if self.client is None or self.user is None:
             raise PermissionError("Sign in first.")
@@ -125,11 +166,10 @@ class IdentityService:
         )
         fork.is_context_clone = True
         try:
-            result = fork.client.auth.set_session(session.access_token, session.refresh_token)
+            result = fork.client.auth.set_session(session.access_token, "")
             fork.user = result.user
             if fork.user is None or str(fork.user.id) != str(self.user.id):
                 raise PermissionError("Session changed. Sign in again.")
-
 
             fork._bud_catalog_owner = getattr(self, "_bud_catalog_owner", self)
             return fork
@@ -168,13 +208,29 @@ class IdentityService:
         if result.session is None or result.user is None:
             raise PermissionError("Sign-in did not return a session")
         self.user = result.user
+        self.require_beta_access()
         return self.user
+
+    def require_beta_access(self):
+        """During the invited beta, turn away emails that are not on the list, clearly."""
+        try:
+            status = self.client.rpc("beta_access_status", {}).execute().data
+        except Exception:
+            return  # an older database has no gate
+        if isinstance(status, dict) and status.get("gate") and not status.get("allowed"):
+            email = getattr(self.user, "email", "") or "This email"
+            self.sign_out()
+            raise PermissionError(
+                f"Aedrova is in a private beta, and {email} is not on the list yet. "
+                "Ask the team to add you, then sign in again."
+            )
 
     def sign_in(self, email, password):
         result = self.client.auth.sign_in_with_password(
             {"email": email.strip(), "password": password}
         )
         self.user = result.user
+        self.require_beta_access()
         return self.user
 
     def sign_up(self, email, password):
@@ -187,6 +243,7 @@ class IdentityService:
             {"email": email.strip(), "token": code.strip(), "type": "signup"}
         )
         self.user = result.user
+        self.require_beta_access()
         return self.user
 
     def update_profile(self, name):
@@ -199,10 +256,12 @@ class IdentityService:
             self.rpc("save_chat_profile", {"p_data": {"display_name": name}})
 
     def sign_out(self):
+        if self._session_subscription is not None:
+            self._session_subscription.unsubscribe()
+            self._session_subscription = None
         try:
             self.client.auth.sign_out({"scope": "local"})
         finally:
-
             self._bud_catalog_cache = {}
             self._bud_catalog_scope = None
             self.user = None
@@ -289,7 +348,6 @@ class IdentityService:
             )
         except Exception as error:
             if getattr(error, "code", None) == "PGRST202":
-
                 return None
             raise
 
@@ -312,7 +370,6 @@ class IdentityService:
             return self.client.rpc("save_workspace_bud", parameters).execute().data
         except Exception as error:
             if getattr(error, "code", None) == "PGRST202":
-
                 if parameters.get("p_role") or parameters.get("p_instructions"):
                     raise ValueError(
                         "Bud purpose and instructions need the Buds SQL update. "
@@ -457,11 +514,51 @@ class IdentityService:
             "remove_member",
             "set_channel_member",
             "set_workspace_archived",
+            "write_slack_history",
+            "slack_history",
+            "slack_channels",
+            "slack_channel_messages",
+            "list_slack_imports",
+            "remove_slack_import",
         }
         if name not in allowed:
             raise ValueError("Unsupported account operation")
         self._authenticated()
         return self.client.rpc(name, parameters).execute().data
+
+    def slack_history(self, workspace, query, limit=20):
+        from postgrest.exceptions import APIError
+
+        try:
+            return self.rpc(
+                "slack_history",
+                {
+                    "p_workspace": workspace,
+                    "p_query": query[:1400],
+                    "p_limit": limit,
+                },
+            )
+        except APIError as error:
+            if error.code == "PGRST202":
+                return []
+            raise
+
+    def slack_channels(self, workspace):
+        """Channels from published Slack imports; empty until the migration is installed."""
+        from postgrest.exceptions import APIError
+
+        try:
+            return self.rpc("slack_channels", {"p_workspace": workspace})
+        except APIError as error:
+            if error.code == "PGRST202":
+                return []
+            raise
+
+    def slack_channel_messages(self, workspace, channel, before=None, limit=100):
+        return self.rpc(
+            "slack_channel_messages",
+            {"p_workspace": workspace, "p_channel": channel, "p_before": before, "p_limit": limit},
+        )
 
     def message_interactions(self, identifiers):
         self._authenticated()
@@ -529,7 +626,6 @@ class IdentityService:
                 path, avatar, {"content-type": "image/png", "upsert": "false"}
             )
             data = {**data, "avatar_path": path}
-
 
         return self.rpc("save_chat_profile", {"p_data": data})
 
@@ -655,6 +751,26 @@ class IdentityService:
             .execute()
             .data
         )
+
+    def channel_history(self, channel, limit=400):
+        """The newest `limit` messages of one channel, newest page first, paged by sequence."""
+        self._authenticated()
+        rows, before = [], None
+        while len(rows) < limit:
+            size = min(200, limit - len(rows))
+            page = (
+                self.client.rpc(
+                    "message_page",
+                    {"p_channel": channel, "p_threads": True, "p_before": before, "p_limit": size},
+                )
+                .execute()
+                .data
+            )
+            rows.extend(page)
+            if len(page) < size:
+                break
+            before = min(row["sequence"] for row in page)
+        return rows[:limit]
 
     def thread_context(self, channel, parent):
         self._authenticated()
@@ -827,8 +943,10 @@ class IdentityService:
         self._authenticated()
         try:
             query = (
-                self.client.table("my_agent_replies").select("*")
-                .eq("workspace_id", workspace).eq("channel_id", channel)
+                self.client.table("my_agent_replies")
+                .select("*")
+                .eq("workspace_id", workspace)
+                .eq("channel_id", channel)
             )
             query = query.eq("parent_id", parent) if parent else query.is_("parent_id", "null")
             return query.order("created_at", desc=True).order("id").limit(200).execute().data
@@ -859,8 +977,13 @@ class IdentityService:
         self._authenticated()
         try:
             return (
-                self.client.table("chat_agent_progress").select("author_id,parent_id,phase")
-                .eq("channel_id", channel).order("expires_at", desc=True).limit(12).execute().data
+                self.client.table("chat_agent_progress")
+                .select("author_id,parent_id,phase")
+                .eq("channel_id", channel)
+                .order("expires_at", desc=True)
+                .limit(12)
+                .execute()
+                .data
             )
         except Exception as error:
             if getattr(error, "code", None) == "PGRST205":
@@ -999,6 +1122,38 @@ class IdentityService:
             .data
         )
 
+    def meeting_note_messages(self, channel):
+        """The newest reviewed meeting-notes shares in a channel, found by file name.
+
+        Search only sees the message text ("Shared a file"), not the file, so a question that
+        never says "meeting" or "notes" would otherwise miss them.
+        """
+        self._authenticated()
+        shared = (
+            self.client.table("attachments")
+            .select("message_id")
+            .eq("channel_id", channel)
+            .eq("filename", "meeting-notes.txt")
+            .not_.is_("message_id", "null")
+            .limit(100)
+            .execute()
+            .data
+        )
+        identifiers = [row["message_id"] for row in shared if row.get("message_id")]
+        if not identifiers:
+            return []
+        rows = (
+            self.client.table("messages")
+            .select("id,created_at")
+            .eq("channel_id", channel)
+            .in_("id", identifiers)
+            .order("created_at", desc=True)
+            .limit(3)
+            .execute()
+            .data
+        )
+        return [row["id"] for row in rows]
+
     def attachments_for(self, message_ids):
         self._authenticated()
         if not message_ids:
@@ -1067,7 +1222,6 @@ class IdentityService:
                 "/api/files/verify", {"identifier": identifier, "parent": parent}
             )["message"]
         except UploadCancelled:
-
             try:
                 self.client.storage.from_("aedrova-files").remove([object_path])
                 self.rpc("abandon_attachment", {"p_id": identifier})
@@ -1075,8 +1229,6 @@ class IdentityService:
                 pass
             return None
         except Exception:
-
-
             raise
 
     def download_attachment(self, identifier):

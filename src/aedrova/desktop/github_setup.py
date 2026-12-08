@@ -8,7 +8,6 @@ from PySide6.QtCore import QProcess, QProcessEnvironment, QThreadPool, QTimer, Q
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
-    QHBoxLayout,
     QLabel,
     QProgressBar,
     QScrollArea,
@@ -18,8 +17,8 @@ from PySide6.QtWidgets import (
 
 from aedrova.delivery.github import GitHub, gh_path, github_environment
 from aedrova.delivery.installer import VERSION, install
-from aedrova.desktop.brand import BrandLockup
 from aedrova.desktop.controls import AppDialog
+from aedrova.desktop.dialog_frame import actions, frame, show_through
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.projects import Job
 
@@ -43,14 +42,11 @@ class GitHubSetup(AppDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         content = QWidget()
-        content.setObjectName("AccountPage")
-        scroll.setWidget(content)
+        content.setObjectName("DialogContent")
+        show_through(scroll, content)
         outer.addWidget(scroll)
         layout = self.content_layout = QVBoxLayout(content)
-        layout.setContentsMargins(32, 30, 32, 30)
-        layout.setSpacing(18)
-        self.brand = BrandLockup(48, 24)
-        layout.addWidget(self.brand)
+        frame(layout)
         self.heading = label("Connect GitHub", "heading")
         layout.addWidget(self.heading)
         self.setup_start = layout.count()
@@ -97,7 +93,7 @@ class GitHubSetup(AppDialog):
         self.code.setAccessibleName("GitHub one-time code")
         self.code.hide()
         layout.addWidget(self.code)
-        self.browser_button = button("Copy code → Open Github", role="outline")
+        self.browser_button = button("Copy code and open GitHub", role="outline")
         self.browser_button.clicked.connect(self.open_browser)
         self.browser_button.hide()
         layout.addWidget(self.browser_button)
@@ -106,14 +102,11 @@ class GitHubSetup(AppDialog):
         ]
         self.status = label("", "muted", wrap=True)
         layout.addWidget(self.status)
-        row = QHBoxLayout()
         self.cancel_button = button("Cancel", role="outline")
         self.cancel_button.clicked.connect(self.reject)
         self.continue_button = button("Continue", role="primary")
         self.continue_button.clicked.connect(self.complete)
-        row.addWidget(self.cancel_button)
-        row.addWidget(self.continue_button)
-        layout.addLayout(row)
+        layout.addLayout(actions(self.cancel_button, self.continue_button))
         self.progress.connect(self.status.setText)
         QApplication.instance().aboutToQuit.connect(self.reject)
         self.timeout = QTimer(self)

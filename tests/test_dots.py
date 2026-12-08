@@ -163,6 +163,10 @@ def test_dot_question_routes_to_central_analysis_and_build_keeps_existing_queue(
     monkeypatch.setattr(
         "aedrova.desktop.builds.start_background_build", lambda w, task: builds.append(task) or True
     )
+    monkeypatch.setattr(
+        "aedrova.desktop.dot_analysis.start_analysis",
+        lambda w, task, *, bud=None, on_build=None: bool(on_build(False)),
+    )
     assert window.start_agent_request("@Aedrova build a status page with @GitHub")
     assert builds == ["a status page with @GitHub"]
 
@@ -242,7 +246,7 @@ def test_native_dot_profile_and_picker_states_in_both_themes(qtbot, tmp_path, mo
     dialog.new_dot()
     assert dialog.resource.isEnabled() and not dialog.connect.isEnabled()
     dialog.provider.setCurrentIndex(dialog.provider.findData("posthog"))
-    assert not dialog.save.isEnabled()
+    assert dialog.save.isEnabled()  # connecting a tool is optional
     for mode in ("light", "dark"):
         window.set_theme(mode)
         dialog.resize(620, 720)
@@ -376,6 +380,7 @@ def test_dot_working_state_uses_existing_chat_cancel_control(qtbot, tmp_path):
     assert "Source analysis complete." in window.agent_feed.toPlainText()
 
 
+@pytest.mark.usefixtures("agent_decides_to_build")
 @pytest.mark.parametrize("name", ["GitHub", "Aedrova", "Atlas"])
 @pytest.mark.parametrize("explicit_token", [False, True])
 def test_bud_build_keeps_addressed_identity(qtbot, tmp_path, monkeypatch, name, explicit_token):

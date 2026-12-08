@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtGui import QColor, QFontDatabase, QPalette
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class Theme:
     preview: str
     accent_hover: str
     accent_pressed: str
+    link: str = "#1954D1"
 
 
 LIGHT = Theme(
@@ -43,7 +45,7 @@ LIGHT = Theme(
     "#E4E7EC",
     "#20242C",
     "#414955",
-    "#667180",
+    "#5B6573",
     "#246BFD",
     "#EDF3FF",
     "#1954D1",
@@ -79,7 +81,12 @@ DARK = Theme(
     "#F5F6F8",
     LIGHT.accent_hover,
     LIGHT.accent_pressed,
+    "#8FBCFF",
 )
+
+
+def link_color(dark):
+    return DARK.link if dark else LIGHT.link
 
 
 def palette(theme: Theme):
@@ -100,8 +107,6 @@ def palette(theme: Theme):
     ):
         result.setColor(role, QColor(color))
     if theme.name == "dark":
-
-
         for role, color in (
             (QPalette.ColorRole.Midlight, theme.hover),
             (QPalette.ColorRole.Mid, theme.border),
@@ -124,8 +129,45 @@ def permission_warning(theme):
     return "#ED8B4A", "#3C2B20" if theme.name == "dark" else "#FFF0E4"
 
 
+TITLE_FONT = "Plus Jakarta Sans"
+_title_font_family = None
+
+
+def title_font_family():
+    """Registers the bundled title font once and returns its family, or a system fallback."""
+    global _title_font_family
+    if _title_font_family is None:
+        path = Path(__file__).parent / "assets" / "fonts" / "PlusJakartaSans.ttf"
+        found = QFontDatabase.addApplicationFont(str(path))
+        families = QFontDatabase.applicationFontFamilies(found) if found >= 0 else []
+        _title_font_family = families[0] if families else TITLE_FONT
+    return _title_font_family
+
+
+def aura_styles(t):
+    """The workspace's bars and lists are see-through, so the colour behind them shows."""
+    veil = QColor(t.header)
+    bar = f"rgba({veil.red()},{veil.green()},{veil.blue()},140)"
+    return f"""
+    QFrame#Topbar {{ background: {bar}; }}
+    QFrame#ChannelHeader, QFrame#Rail, QWidget#Segments {{ background: transparent; }}
+    QDialog#ConversationPeople, QDialog#ConversationFiles {{ background: transparent; }}
+    QDialog#ConversationPeople QListWidget#ChatResults,
+    QDialog#ConversationFiles QListWidget#ChatResults {{ background: transparent;
+        border: none; padding: 0; }}
+    QDialog#ConversationPeople QListWidget#ChatResults::item,
+    QDialog#ConversationFiles QListWidget#ChatResults::item {{ background: {t.surface};
+        border: 1px solid {t.border}; border-radius: 12px; margin: 0 0 8px 0; }}
+    QDialog#ConversationPeople QListWidget#ChatResults::item:hover,
+    QDialog#ConversationFiles QListWidget#ChatResults::item:hover {{ background: {t.hover}; }}
+    QWidget#Root QLabel[role='muted'], QWidget#Root QLabel[role='section'],
+    QWidget#Root QLabel#ShortcutFooter {{ color: {t.secondary}; }}
+    """
+
+
 def stylesheet(t: Theme, *, reduced_transparency=False):
 
+    family = title_font_family()
     checkbox = (Path(__file__).parent / "assets/checkbox-checked.svg").as_posix()
     white = t.name == "light"
     permission_ink, permission_bg = permission_warning(t)
@@ -133,14 +175,19 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     if reduced_transparency:
         capsule = t.surface
     selected = t.accent_bg
-    bud_surface = "#FEFDFC" if t.name == "light" else t.surface
+    tint = QColor(t.accent)
+    # A soft focus ring, never a hard outline.
+    ring = f"rgba({tint.red()}, {tint.green()}, {tint.blue()}, 150)"
     overlay = t.bg if white else t.elevated
+    tour_card = (
+        "qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #FFFFFF,stop:1 #F6EFFF)" if white else overlay
+    )
     control = t.bg if white else t.surface
     composer = capsule if white else t.composer
     placeholder = "" if white else f"placeholder-text-color: {t.muted};"
     return f"""
     QFrame#DictationStrip, QFrame#UploadProgress {{ background: {t.canvas};
-        border: none; border-radius: 10px; }}
+        border: none; border-radius: 12px; }}
     QFrame#DictationStrip QLabel {{ color: {t.text}; font-size: 12px; }}
     QFrame#TypingBubble {{ background: {t.surface}; border-radius: 12px; }}
     QProgressBar#UploadMeter {{ border: none; background: {t.surface};
@@ -155,63 +202,81 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         border-radius: 12px; }}
     QFrame#ConnectorCard:hover {{ border-color: {t.accent}; }}
     QFrame#ConnectorFeature {{ background: {t.canvas}; border: 1px solid {t.border};
-        border-radius: 14px; }}
-    QLabel#ConnectorGlyph {{ background: {t.canvas}; border-radius: 9px; color: {t.text}; }}
+        border-radius: 12px; }}
+    QLabel#ConnectorGlyph {{ background: {t.canvas}; border-radius: 8px; color: {t.text}; }}
     QDialog#BudSetup {{ background: {t.canvas}; }}
-    QFrame#BudSetupPanel {{ background: {bud_surface};
-        border: 1px solid {t.border}; border-radius: 22px; }}
+    QFrame#BudSetupPanel {{ background: transparent; border: none; }}
+    QPushButton#BudBack {{ background: transparent; border: 0; color: {t.muted};
+        padding: 8px 6px; }}
+    QPushButton#BudBack:hover {{ color: {t.text}; }}
     QWidget#BudSetupPage {{ background: transparent; }}
     QFrame#BudSetupPanel QScrollArea {{ background: transparent; border: none; }}
-    QPushButton#BudContinue {{ border-radius: 19px; padding: 10px 24px; min-height: 18px; }}
+    QPushButton#BudContinue {{ border-radius: 8px; padding: 8px 18px; font-weight: 600; }}
     QToolButton[budAppearance="true"] {{ border: 1px solid transparent;
-        border-radius: 14px; padding: 6px; }}
+        border-radius: 12px; padding: 6px; }}
     QToolButton[budAppearance="true"]:hover {{ background: {t.hover}; }}
     QToolButton[budAppearance="true"]:checked {{ border: 1px solid {t.accent};
         background: {t.accent_bg}; }}
     QToolButton[budAppearance="true"] {{ color: {t.text}; background: transparent;
         font-size: 12px; }}
-    QToolButton[budAppearance="true"]:focus {{ border: 1px solid {t.accent}; }}
+    QToolButton[budAppearance="true"]:focus {{ border: 1px solid {ring}; }}
     QToolButton[budAppearance="true"]:pressed {{ background: {t.border}; }}
     QToolButton[budAppearance="true"]:disabled {{ color: {t.muted}; }}
-    QLabel#BudStepDots {{ color: {t.accent}; font-size: 12px; }}
+    QTabBar#BudTabs::tab {{ background: transparent; color: {t.muted}; padding: 6px 12px;
+        margin: 0 2px; border: none; border-bottom: 2px solid transparent; font-size: 13px; }}
+    QTabBar#BudTabs::tab:hover {{ color: {t.text}; }}
+    QTabBar#BudTabs::tab:selected {{ color: {t.text}; border-bottom: 2px solid {t.accent}; }}
+    QTabBar#BudTabs::tab:focus {{ color: {t.text}; }}
 
     QWidget {{ color: {t.text}; font-size: 14px; }}
     QFrame#Topbar {{ border-bottom: 1px solid {t.border}; }}
-    QFrame#GettingStarted {{ background: {t.surface}; border: 0; border-radius: 10px; }}
+    QFrame#GettingStarted {{ background: {t.surface}; border: 1px solid {t.border};
+        border-radius: 12px; }}
     QFrame#ChannelHeader {{ border-bottom: 1px solid {t.border}; }}
     QWidget#SettingsSection {{ border-bottom: 1px solid {t.border}; }}
     QLabel#AgentIdentity {{ color: {t.accent_text}; background: {t.accent_bg};
-        font-size: 10px; padding: 2px 6px; border-radius: 4px; }}
+        font-size: 12px; padding: 2px 6px; border-radius: 4px; }}
     QMainWindow, QStackedWidget#AccountPages, QWidget#AccountPage {{ background: {t.bg}; }}
     QDialog {{ background: {overlay}; }}
-    QDialog#ConversationPeople {{ background: {t.bg}; }}
+    QDialog#ConversationPeople, QDialog#ConversationFiles {{ background: {t.bg}; }}
+    QWidget#DialogContent {{ background: transparent; }}
     QDialog#AccountDialog {{ background: {t.bg}; border: none; }}
     QWidget#AccountLoginCard {{ background: transparent; border: none;
         border-radius: 0; }}
+    QFrame#InsetGroup {{ background: {t.surface}; border: 1px solid {t.border};
+        border-radius: 12px; }}
+    QFrame#InsetSeparator {{ background: {t.border}; border: none; margin-left: 46px; }}
+    QPushButton#InsetRow {{ background: transparent; border: none; border-radius: 12px;
+        padding: 0; text-align: left; }}
+    QPushButton#InsetRow:hover {{ background: {t.hover}; }}
+    QPushButton#InsetRow QLabel {{ background: transparent; }}
+    QPushButton#SidebarRow {{ padding: 7px 10px; border-radius: 8px; font-weight: 500;
+        text-align: left; color: {t.secondary}; font-size: 13px; min-height: 20px; }}
+    QPushButton#SidebarRow:hover {{ background: {t.hover}; }}
     QPushButton#WorkspaceAction {{ padding: 0; border: none; border-radius: 12px;
         background: transparent; }}
     QPushButton#WorkspaceAction:hover {{ background: {t.hover}; }}
-    QPushButton#WorkspaceAction:focus {{ border: 1px solid {t.accent}; }}
+    QPushButton#WorkspaceAction:focus {{ border: 1px solid {ring}; }}
     QPushButton#WorkspaceAction[role="primary"] {{ background: {t.accent}; }}
     QPushButton#WorkspaceAction[role="primary"]:hover {{ background: {t.accent_hover}; }}
     QPushButton#WorkspaceAction:disabled {{ background: transparent; }}
     QComboBox {{ background: {control}; border: 1px solid transparent;
-        border-radius: 7px; padding: 10px; min-width: 75px; }}
+        border-radius: 8px; padding: 10px; min-width: 75px; }}
     QComboBox#AgentPermissions {{ padding: 4px 8px; font-size: 12px; min-width: 0px; }}
     QComboBox#AgentPermissions[permissionMode="full"] {{
         background: {permission_bg}; color: {permission_ink}; }}
-    QDialog#FullAccessConfirmation {{ background: {t.bg}; }}
-    QDialog#FullAccessConfirmation QLabel[role="heading"] {{ font-size: 22px; }}
+    QDialog#FullAccessConfirmation QLabel[role="heading"] {{
+        font-family: "{family}"; font-size: 24px; }}
     QLabel#FullAccessScope {{ background: {t.surface}; color: {t.secondary};
-        border-radius: 9px; padding: 10px 12px; font-size: 12px; }}
+        border-radius: 8px; padding: 10px 12px; font-size: 12px; }}
     QPushButton#ConfirmFullAccess {{ background: {permission_bg}; color: {permission_ink};
-        border: 1px solid {t.border}; border-radius: 10px; padding: 0 16px; }}
+        border: 1px solid {t.border}; border-radius: 12px; padding: 0 16px; }}
     QPushButton#ConfirmFullAccess:hover {{ border-color: {permission_ink}; }}
     QComboBox::drop-down {{ border: none; width: 30px; background: transparent; }}
-    QComboBox:focus {{ border-color: {t.accent}; }}
+    QComboBox:focus {{ border-color: {ring}; }}
     QComboBox::down-arrow {{ image: none; border: none; width: 0px; height: 0px; }}
     QComboBox QAbstractItemView {{ background: {overlay}; color: {t.text};
-        border: none; border-radius: 7px; padding: 6px;
+        border: none; border-radius: 8px; padding: 6px;
         selection-background-color: {t.accent_bg}; selection-color: {t.accent_text};
         outline: none; }}
     QFrame#ChoicePopup {{ background: transparent; border: none;
@@ -222,9 +287,17 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         border-radius: 8px; }}
     QCheckBox {{ spacing: 9px; padding: 4px 0; }}
     QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {t.muted};
-        border-radius: 7px; background: {t.surface}; }}
+        border-radius: 8px; background: {t.surface}; }}
     QCheckBox::indicator:checked {{ image: url("{checkbox}"); border: none;
         background: transparent; }}
+    QRadioButton {{ spacing: 9px; padding: 4px 0; }}
+    QRadioButton::indicator {{ width: 14px; height: 14px; border: 1px solid {t.muted};
+        border-radius: 8px; background: {t.surface}; }}
+    QRadioButton::indicator:checked {{ width: 6px; height: 6px; border: 5px solid {t.accent};
+        border-radius: 8px; background: #FFFFFF; }}
+    QRadioButton::indicator:focus {{ border-color: {ring}; }}
+    QRadioButton::indicator:checked:focus {{ border-color: {t.accent}; }}
+    QRadioButton:disabled {{ color: {t.muted}; }}
     QProgressBar {{ border: none; border-radius: 3px; background: {t.surface};
         max-height: 6px; min-height: 6px; }}
     QProgressBar::chunk {{ background: {t.accent}; border-radius: 3px; }}
@@ -232,8 +305,8 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QTabBar::tab {{ background: {t.surface}; padding: 10px 18px; }}
     QTabBar::tab:selected {{ background: {t.accent_bg}; color: {t.accent_text}; }}
     QListWidget[accountList="true"] {{ background: {t.surface};
-        border: 1px solid {t.border}; border-radius: 7px; padding: 6px; }}
-    QListWidget[accountList="true"]::item {{ padding: 7px; border-radius: 6px; }}
+        border: 1px solid {t.border}; border-radius: 8px; padding: 6px; }}
+    QListWidget[accountList="true"]::item {{ padding: 7px; border-radius: 8px; }}
     QListWidget[accountList="true"]::item:selected {{
         background: {t.accent_bg}; color: {t.accent_text}; }}
     QWidget#Chat, QWidget#Thread {{ background: transparent; border: none; }}
@@ -242,39 +315,45 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QFrame#ChannelHeader {{ background: {t.bg}; }}
     QLabel {{ background: transparent; border: none; }}
     QLabel[role='muted'] {{ color: {t.muted}; font-size: 12px; }}
-    QLabel#MessageTimestamp {{ color: {t.secondary}; font-size: 11px; }}
+    QLabel[update='older'] {{ color: {t.secondary}; }}
+    QLabel#MessageTimestamp {{ color: {t.secondary}; font-size: 12px; }}
     QLabel#ShortcutFooter {{ color: {t.secondary}; font-size: 12px; }}
-    QLabel[role='section'] {{ color: {t.muted}; font-size: 11px; font-weight: 500; }}
-    QLabel[role='title'] {{ font-size: 18px; font-weight: 600; }}
-    QLabel[role='display'] {{ font-size: 30px; font-weight: 600; }}
-    QLabel[role='heading'] {{ font-size: 24px; font-weight: 600; }}
-    QLabel[role='badge'] {{ color: {t.secondary}; font-size: 11px; font-weight: 500; }}
+    QLabel[role='section'] {{ color: {t.muted}; font-size: 12px; font-weight: 500; }}
+    QLabel[role='title'] {{ font-family: "{family}"; font-size: 18px; font-weight: 700; }}
+    QLabel[role='display'] {{ font-family: "{family}"; font-size: 30px; font-weight: 700; }}
+    QLabel[role='heading'] {{ font-family: "{family}"; font-size: 24px; font-weight: 700; }}
+    QLabel[role='badge'] {{ color: {t.secondary}; font-size: 12px; font-weight: 500; }}
     QLabel[role='error'] {{ color: {"#B4232F" if white else "#FF8A92"}; font-size: 12px; }}
-    QFrame#Composer {{ background: {composer}; border: 1px solid {t.border}; border-radius: 14px; }}
-    QFrame#Composer[focused='true'] {{ border: 1px solid {t.accent}; }}
-    QLabel#AttachmentImagePreview {{ background: {t.preview}; border-radius: 5px;
+    QFrame#Composer {{ background: {composer}; border: 1px solid {t.border}; border-radius: 12px; }}
+    QFrame#Composer[focused='true'] {{ border: 1px solid {ring}; }}
+    QFrame#Composer QComboBox#AgentPermissions, QFrame#Composer QPushButton#AskAgent {{
+        color: {t.muted}; font-weight: 500; }}
+    QFrame#Composer QComboBox#AgentPermissions:hover,
+    QFrame#Composer QPushButton#AskAgent:hover {{ color: {t.text}; }}
+    QFrame#Composer QComboBox#AgentPermissions[permissionMode="full"] {{
+        color: {permission_ink}; }}
+    QLabel#AttachmentImagePreview {{ background: {t.preview}; border-radius: 8px;
         padding: {0 if white else 3}px; }}
     QFrame#AttachmentDraft {{ background: {"transparent" if white else t.surface};
         border: {"none" if white else "1px solid " + t.border};
-        border-radius: 9px; }}
-    QLabel#ComposerCue {{ color: {t.muted}; font-size: 10px; font-weight: 500; padding-left: 8px; }}
-    QPushButton#WorkspaceToolsToggle {{ color: {t.secondary}; font-size: 12px; padding: 7px 8px; }}
-    QWidget#WorkspaceTools QPushButton {{ padding: 5px 9px; font-size: 11px; min-height: 22px; }}
-    QLabel#SpaceSymbol {{ color: {t.accent}; font-size: 20px; }}
+        border-radius: 8px; }}
+    QLabel#ComposerCue {{ color: {t.muted}; font-size: 12px; font-weight: 500; padding-left: 8px; }}
+    QWidget#WorkspaceTools QPushButton {{ padding: 5px 9px; font-size: 12px; min-height: 22px; }}
+    QLabel#SpaceSymbol {{ color: {t.link}; font-size: 20px; }}
     QFrame#Quiet {{ background: transparent; border-top: 1px solid {t.border}; }}
     QFrame#AudioCallStage {{ background: {t.surface}; border: 1px solid {t.border};
-        border-radius: 10px; }}
+        border-radius: 12px; }}
     QFrame#AudioParticipant {{ background: {t.bg}; border: 1px solid {t.border};
-        border-radius: 10px; }}
+        border-radius: 12px; }}
     QFrame#AudioParticipant[speaking="true"] {{ border: 1px solid {t.accent}; }}
     QFrame#TeamSection {{ background: transparent; border: none;
-        border-radius: 10px; }}
+        border-radius: 12px; }}
     QSlider::groove:horizontal {{ height: 6px; background: {t.border}; border-radius: 3px; }}
     QSlider::sub-page:horizontal {{ background: {t.accent}; border-radius: 3px; }}
     QSlider::handle:horizontal {{ background: {t.bg}; border: 2px solid {t.accent}; width: 16px;
-        margin: -6px 0; border-radius: 9px; }}
+        margin: -6px 0; border-radius: 8px; }}
     QSlider::handle:horizontal:hover {{ background: {t.accent_bg}; }}
-    QSlider::handle:horizontal:focus {{ border: 3px solid {t.accent}; }}
+    QSlider::handle:horizontal:focus {{ border: 3px solid {ring}; }}
     QSlider::handle:horizontal:disabled {{ border-color: {t.muted}; }}
     QFrame#BudStyleCard {{ background: {t.surface}; border: none; border-radius: 12px; }}
     QLabel#BudStyleValue {{ color: {t.text}; background: {t.hover};
@@ -290,17 +369,44 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QSlider#BudStyleSlider::handle:horizontal:focus {{ border-color: {t.text}; }}
     QSlider#BudStyleSlider::handle:horizontal:disabled {{ background: {t.muted}; }}
     QFrame#CallBar {{ background: transparent; border: none;
-        border-radius: 10px; }}
+        border-radius: 12px; }}
+    QFrame#PermissionRow {{ background: {t.surface}; border: 1px solid {t.border};
+        border-radius: 12px; }}
+    QFrame#PermissionRow[asking="true"] {{ border: 1px solid {ring}; }}
+    QFrame#PermissionRow[dimmed="true"] QLabel {{ color: {t.muted}; }}
+    QFrame#PermissionRow QLabel {{ background: transparent; }}
+    QFrame#TourCard {{ background: {tour_card};
+        border: 1px solid {t.border}; border-radius: 16px; }}
+    QFrame#TourCard QLabel {{ background: transparent; }}
+    QFrame#TourCard QLabel#TourHeading {{
+        font-family: "{family}"; font-size: 20px; font-weight: 700; }}
+    QFrame#TourCard QLabel[role='muted'] {{ font-size: 13px; }}
+    QPushButton#TourSkip, QPushButton#TourBack {{ border: none; background: transparent;
+        color: {t.muted}; padding: 4px 8px; font-size: 13px; }}
+    QPushButton#TourSkip:hover, QPushButton#TourBack:hover {{ color: {t.text}; }}
+    QPushButton#TourBack:disabled {{ color: transparent; }}
+    QPushButton#TourNext {{ background: {t.accent}; color: {t.primary_text}; border: none;
+        border-radius: 8px; padding: 8px 18px; font-weight: 600; }}
+    QPushButton#TourNext:hover {{ background: {t.accent_text}; }}
+    QWidget#BrowserPanel {{ background: {t.bg}; border-left: 1px solid {t.border}; }}
+    QFrame#BrowserToolbar {{ background: transparent; border-bottom: 1px solid {t.border}; }}
+    QFrame#BrowserBanner, QFrame#BrowserApproval, QFrame#BrowserNotice {{
+        background: {t.accent_bg}; border-bottom: 1px solid {t.border}; }}
+    QWidget#BrowserWelcome {{ background: transparent; }}
+    QFrame#UsagePopover {{ background: {overlay}; border: 1px solid {t.border};
+        border-radius: 12px; }}
+    QFrame#UsagePopover QLabel {{ background: transparent; }}
+    QLabel#UsageValue {{ font-weight: 600; }}
     QProgressBar#WorkspaceUsageBar {{ background: {t.border}; border: none; border-radius: 2px; }}
     QProgressBar#WorkspaceUsageBar::chunk {{ background: {t.accent}; border-radius: 2px; }}
     QWidget#Segments {{ background: transparent; border: none;
-        border-radius: 7px; }}
+        border-radius: 8px; }}
     QPushButton {{ background: transparent; border: 1px solid transparent;
-        border-radius: 7px; padding: 8px 12px; text-align: left; font-weight: 500; }}
+        border-radius: 8px; padding: 8px 12px; text-align: left; font-weight: 500; }}
     QPushButton:hover {{ background: {t.hover}; }}
     QPushButton:pressed {{ background: {t.border}; }}
     QPushButton:focus, QLineEdit:focus, QPlainTextEdit:focus, QListView:focus {{
-        border: 1px solid {t.accent}; }}
+        border: 1px solid {ring}; }}
     QPushButton:checked {{ background: {t.accent_bg}; color: {t.accent_text}; }}
     QPushButton:disabled {{ color: {t.muted}; }}
     QPushButton[role='primary'] {{ background: {t.accent}; color: {t.primary_text};
@@ -308,14 +414,14 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QPushButton[role='primary']:hover {{ background: {t.accent_hover}; }}
     QPushButton[role='primary']:pressed {{ background: {t.accent_pressed}; }}
     QPushButton[role='primary']:disabled {{ background: {t.hover}; color: {t.muted}; }}
-    QPushButton[onboardingAction='true'][role='primary'] {{ border-radius: 11px; }}
+    QPushButton[onboardingAction='true'][role='primary'] {{ border-radius: 8px; }}
     QPushButton[onboardingAction='true']:focus:enabled {{ border-color: {t.text}; }}
     QPushButton[onboardingAction='true'][role='outline']:pressed:enabled {{
         background: {t.hover}; }}
     QPushButton[role='outline'] {{ border: 1px solid {t.border}; background: {t.bg}; }}
     QPushButton[role='outline']:hover {{ background: {t.surface}; border-color: {t.muted}; }}
     QPushButton[role='icon'] {{ padding: 0px; text-align: center; }}
-    QPushButton[role='workspace'] {{ border-radius: 7px; font-size: 17px;
+    QPushButton[role='workspace'] {{ border-radius: 8px; font-size: 18px;
         font-weight: 600; text-align: center; padding: 0px; }}
     QPushButton[role='workspace']:checked {{ background: {t.text if white else t.accent_bg};
         color: {t.bg if white else t.accent_text}; }}
@@ -328,23 +434,23 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QPushButton#Pinned {{ background: {t.accent_bg}; color: {t.secondary};
         border: 1px solid {t.border}; border-radius: 8px; padding: 12px 17px; font-size: 12px; }}
     QLineEdit#Search {{ background: {t.surface}; color: {t.muted}; border: 1px solid {t.border};
-        border-radius: 7px; padding: 8px 16px; font-size: 12px; }}
+        border-radius: 8px; padding: 8px 16px; font-size: 12px; }}
     QListWidget#ConversationRecipients {{ background: transparent; border: none;
         outline: none; padding: 0; }}
     QListWidget#ConversationRecipients::item {{ padding: 4px 10px; border: none;
-        border-radius: 7px; color: {t.text}; }}
+        border-radius: 8px; color: {t.text}; }}
     QListWidget#ConversationRecipients::item:selected {{ background: {t.accent_bg};
         color: {t.accent_text}; }}
     QListWidget#ConversationRecipients::item:hover {{ background: {t.hover}; }}
     QListWidget#ConversationRecipients::item:disabled {{ color: {t.muted};
-        font-size: 11px; background: transparent; }}
+        font-size: 12px; background: transparent; }}
     QListWidget#MentionPicker {{ background: {t.surface if white else overlay};
         border: 1px solid {t.border};
-        border-radius: 10px; outline: none; padding: 4px; }}
-    QListWidget#MentionPicker::item {{ padding: 4px 8px; border-radius: 6px; }}
+        border-radius: 12px; outline: none; padding: 4px; }}
+    QListWidget#MentionPicker::item {{ padding: 4px 8px; border-radius: 8px; }}
     QListWidget#MentionPicker::item:selected {{ background: {t.accent_bg}; color: {t.text}; }}
     QListWidget#MentionPicker::item:hover {{ background: {t.hover}; }}
-    QListWidget#MentionPicker::item:disabled {{ color: {t.muted}; font-size: 11px; }}
+    QListWidget#MentionPicker::item:disabled {{ color: {t.muted}; font-size: 12px; }}
     QListWidget#Navigation {{ border: none; background: transparent; outline: none; }}
     QListWidget#Navigation::item {{ height: 30px; border-radius: 4px; padding-left: 10px; }}
     QListWidget#Navigation::item:selected {{ background: {selected}; color: {t.accent_text};
@@ -352,19 +458,19 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QListWidget#Navigation::item:hover {{ background: {t.hover}; }}
     QListView#Messages {{ border: 1px solid transparent; background: transparent; outline: none; }}
     QListWidget#Switcher {{ background: transparent; border: none; }}
-    QListWidget#Switcher::item {{ padding: 14px; border-radius: 7px; }}
+    QListWidget#Switcher::item {{ padding: 14px; border-radius: 8px; }}
     QListWidget#Switcher::item:selected {{ background: {t.accent_bg}; color: {t.accent_text}; }}
     QPlainTextEdit, QTextEdit#BuildResponse {{ background: {t.surface};
-        border: 1px solid {t.border}; border-radius: 7px;
+        border: 1px solid {t.border}; border-radius: 8px;
         padding: 8px; selection-background-color: {t.accent_bg}; {placeholder} }}
     QPlainTextEdit#ComposerEditor, QPlainTextEdit#ComposerEditor:focus {{
         background: transparent; border: 1px solid transparent; }}
     QPlainTextEdit#BuildRequest {{ border: 1px solid {t.border};
         background: {t.surface}; border-radius: 8px; padding: 12px; }}
-    QPlainTextEdit#BuildRequest:focus {{ border-color: {t.accent}; }}
+    QPlainTextEdit#BuildRequest:focus {{ border-color: {ring}; }}
     QPlainTextEdit#ProfileBio {{ background: {t.surface}; border: 1px solid {t.border};
         border-radius: 8px; padding: 12px; color: {t.text}; }}
-    QPlainTextEdit#ProfileBio:focus {{ border-color: {t.accent}; }}
+    QPlainTextEdit#ProfileBio:focus {{ border-color: {ring}; }}
     QLineEdit {{ background: {t.surface}; border: 1px solid {t.border}; border-radius: 8px;
         padding: 10px; selection-background-color: {t.accent_bg}; {placeholder} }}
     QScrollArea {{ border: none; background: transparent; }}
@@ -377,9 +483,9 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0px; }}
     QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
     QListWidget#ChatResults {{ background: {t.bg}; border: 1px solid {t.border};
-        border-radius: 10px; padding: 10px; outline: none; }}
+        border-radius: 12px; padding: 10px; outline: none; }}
     QListWidget#ChatResults::item {{ padding: 14px 12px; border: none;
-        border-radius: 7px; color: {t.text}; }}
+        border-radius: 8px; color: {t.text}; }}
     QListWidget#ChatResults::item:hover {{ background: {t.hover}; }}
     QListWidget#ChatResults::item:selected {{ background: {t.accent_bg}; color: {t.text}; }}
     QListWidget#EmojiGrid {{ background: {t.bg}; border: none; border-radius: 8px;
@@ -389,7 +495,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QListWidget#EmojiGrid::item:selected {{ background: {t.accent_bg}; }}
     QFrame#ReactionBar {{ background: {t.bg}; border: 1px solid {t.border};
         border-radius: 8px; }}
-    QFrame#ReactionBar QPushButton {{ border: none; border-radius: 9px;
+    QFrame#ReactionBar QPushButton {{ border: none; border-radius: 8px;
         background: transparent; padding: 0; margin: 0;
         text-align: center; font-size: 16px; }}
     QFrame#ReactionBar QPushButton:checked {{ background: {t.accent_bg}; }}
@@ -401,43 +507,64 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QMenu::item:disabled {{ color: {t.muted}; }}
     QMenu::item:selected {{ background: {t.accent_bg}; }}
     QMenu::item:selected:enabled {{ color: {t.accent_text}; }}
-    QToolButton:focus {{ border: 1px solid {t.accent}; border-radius: 7px; }}
+    QToolButton:focus {{ border: 1px solid {ring}; border-radius: 8px; }}
     QToolButton:disabled, QComboBox:disabled {{ color: {t.muted}; }}
     QComboBox:hover:enabled {{ background: {t.hover}; border-color: transparent; }}
     QLineEdit:hover:enabled {{ border-color: {t.muted}; }}
-    QComboBox:focus, QLineEdit:focus {{ border-color: {t.accent}; }}
+    QComboBox:focus, QLineEdit:focus {{ border-color: {ring}; }}
     QCheckBox:disabled {{ color: {t.muted}; }}
     QCheckBox::indicator:disabled {{ border-color: {t.border}; background: {t.hover}; }}
-    QCheckBox::indicator:focus {{ border-color: {t.accent}; }}
+    QCheckBox::indicator:focus {{ border-color: {ring}; }}
     QDialogButtonBox QPushButton {{ text-align: center; min-width: 72px; }}
     QMessageBox {{ min-width: 420px; }}
     QMessageBox QPushButton {{ min-width: 96px; text-align: center; }}
     QDialogButtonBox QPushButton:default {{ background: {t.accent}; color: {t.primary_text}; }}
     QFrame#CallToolbar {{ background: {t.surface}; border: 1px solid {t.border};
-        border-radius: 10px; }}
+        border-radius: 12px; }}
     QToolButton#CallControl {{ background: transparent; color: {t.text};
-        border: 1px solid transparent; border-radius: 7px; padding: 6px 10px;
+        border: 1px solid transparent; border-radius: 8px; padding: 6px 10px;
         font-size: 12px; }}
     QToolButton#CallControl:hover, QToolButton#CallControl:checked {{ background: {t.hover}; }}
-    QToolButton#CallControl:focus {{ border-color: {t.accent}; }}
+    QToolButton#CallControl:focus {{ border-color: {ring}; }}
     QToolButton#CallControl:disabled {{ color: {t.muted}; }}
     QToolButton#CallControl[danger='true'] {{ color: {"#B4232F" if white else "#FF8A92"}; }}
+    QScrollArea#BudProfile, QWidget#BudProfileBody,
+    QScrollArea#BudWork, QWidget#BudWorkBody {{ background: transparent; border: none; }}
     QScrollArea#AgentStream, QWidget#AgentStreamContent,
     QFrame#AgentMessage {{ background: transparent; border: none; }}
     QLabel#AgentWorkNotes {{ color: {t.secondary}; padding: 3px 0 8px 0;
         background: transparent; }}
     QFrame#AgentTool {{ background: {t.surface}; border: 1px solid {t.border};
-        border-radius: 7px; }}
+        border-radius: 8px; }}
     QPushButton#AgentDisclosure {{ background: transparent; border: none;
         color: {t.muted}; text-align: left; padding: 0; font-size: 12px; }}
     QPushButton#AgentDisclosure:hover {{ color: {t.text}; }}
-    QPushButton#AgentDisclosure:focus {{ border: 1px solid {t.accent}; border-radius: 6px; }}
+    QPushButton#AgentDisclosure:focus {{ border: 1px solid {ring}; border-radius: 8px; }}
+    QFrame#AgentCard {{ background: transparent; border: none; }}
+    QFrame#AgentCardPanel {{ background: {t.surface}; border: 1px solid {t.border};
+        border-radius: 12px; }}
+    QFrame#AgentCardPanel QLabel {{ background: transparent; }}
+    QLabel#AgentCardCode {{ background: {t.canvas}; border: 1px solid {t.border};
+        border-radius: 8px; padding: 8px 10px; font-size: 12px; }}
+    QPushButton[chip="true"]:checked {{ border: 1px solid {t.accent}; color: {t.link}; }}
     QPlainTextEdit#AgentCommandOutput {{ background: transparent; border: none;
         padding: 4px; font-size: 12px; }}
-    QToolTip {{ background: {t.surface if white else overlay}; color: {t.text};
-        border: none; border-radius: 8px; padding: 8px 12px; }}
+    QAbstractButton {{ outline: none; }}
+    QToolTip {{ background: {t.surface}; color: {t.text}; border: 1px solid {t.border};
+        border-radius: 8px; padding: 5px 9px; font-size: 12px; }}
     QListWidget#DotList {{ border: none; border-radius: 12px;
         background: {t.surface}; padding: 5px; }}
-    QListWidget#DotList::item {{ padding: 8px 10px; border: none; border-radius: 6px; }}
+    QListWidget#DotList::item {{ padding: 8px 10px; border: none; border-radius: 8px; }}
     QListWidget#DotList::item:selected {{ background: {t.accent_bg}; color: {t.accent_text}; }}
-    """
+    """ + ("" if reduced_transparency else aura_styles(t))
+
+
+class RoundedTooltips(QObject):
+    """Tooltips are drawn as small rounded cards, without the square window frame behind them."""
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if event.type() == QEvent.Type.Polish and obj.metaObject().className() == "QTipLabel":
+            obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            obj.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+            obj.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint, True)
+        return False

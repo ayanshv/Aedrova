@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import Qt
 from test_connected import setup
 
-from aedrova.desktop.dots import DotDialog
+from aedrova.desktop.dots import DotDialog, open_dots
 
 
 @pytest.fixture
@@ -120,7 +120,7 @@ def test_seven_stages_save_without_oauth_and_never_fake_ready(editor, qtbot):
     assert dialog.pages.currentIndex() == 0
     dialog.next.click()
     assert dialog.pages.currentIndex() == 1
-    assert dialog.next.accessibleName() == "Continue →"
+    assert dialog.next.accessibleName() == "Continue"
     dialog.name.setText("Orbit")
     dialog.role.setText("Engineering updates")
     dialog.instructions.setPlainText("Focus on open pull requests.")
@@ -132,24 +132,40 @@ def test_seven_stages_save_without_oauth_and_never_fake_ready(editor, qtbot):
         assert dialog.pages.currentIndex() == stage
     dialog.resource.setText("team/project")
     assert dialog.save.isEnabled() and not dialog.connect.isEnabled()
+    assert dialog.next.text() == "Skip tools for now"
     dialog.next.click()
     assert saved[0]["p_role"] == "Builder · Engineering updates"
     assert saved[0]["p_shape"] == "cloud"
+    assert saved[0]["p_resource"] == "team/project"
     assert dialog.current()["id"] == "bud-1"
-    assert dialog.pages.currentIndex() == 5
+    assert dialog.pages.currentIndex() == 6
+    assert dialog.ready_copy.text() == "Orbit"
     dialog.next.click()
     assert len(saved) == 1
-    assert "connector card" in dialog.status.text()
-    assert dialog.pages.currentIndex() == 5
-    rows[0]["status"] = "Connected"
-    dialog.refresh()
-    dialog.show_step(5)
-    dialog.next.click()
-    assert dialog.pages.currentIndex() == 6
-    dialog.next.click()
     assert window.composer.editor.toPlainText().endswith("@Orbit ")
     assert window.composer.mention_tokens["Orbit"] == "<@dot:bud-1|Orbit>"
     assert not dialog.isVisible()
+
+
+def test_bud_saves_without_any_tool_and_never_blocks_on_connectors(editor):
+    dialog, rows, saved, _ = editor
+    dialog.name.setText("Scout")
+    dialog.show_step(5)
+    assert dialog.next.text() == "Skip tools for now"
+    dialog.next.click()
+    assert saved[0]["p_provider"] == "search"
+    assert saved[0]["p_resource"] == "General research"
+    assert dialog.pages.currentIndex() == 6
+    assert rows[0]["name"] == "Scout"
+
+
+def test_every_look_and_color_control_is_enabled_before_membership_syncs(editor):
+    dialog, _, _, window = editor
+    window.account_dialog.snapshot["members"] = []
+    dialog.preview()
+    assert all(tile.isEnabled() for tile, _ in dialog.appearance_buttons)
+    assert all(swatch.isEnabled() for swatch, _ in dialog.swatch_buttons)
+    assert dialog.new.isEnabled() or dialog.capacity is not None
 
 
 def test_validation_and_member_cannot_save(editor):
@@ -223,7 +239,7 @@ def test_back_navigation_preserves_configuration_and_reduced_motion(editor):
     dialog.back.click()
     assert dialog.name.text() == "Scout"
     assert dialog.role.text() == "Research"
-    assert dialog.opacity.opacity() == 1
+    assert dialog.pages.graphicsEffect() is None  # no step is left half-faded
     dialog.name.clear()
     dialog.next.click()
     assert dialog.pages.currentIndex() == 2
@@ -474,21 +490,23 @@ def test_oauth_rejects_external_redirect_and_stops_polling_when_closed(editor, m
 
 
 def test_look_selection_sets_specialty_and_recommendations(editor):
+    from aedrova.dots.roles import ROLES
+
     dialog, _, _, _ = editor
     for tile, specialty in dialog.appearance_buttons:
         tile.click()
         assert dialog.appearance.currentData() == specialty
         assert dialog.job_role.currentData() == specialty
-        assert dialog.recommendations.text().startswith(specialty.title() + " tools")
+        assert dialog.recommendations.text().startswith(ROLES[specialty][0] + " tools")
     assert not any("Match" in tile.text() for tile, _ in dialog.appearance_buttons)
 
 
-def test_required_bud_setup_cannot_be_accepted_without_verified_connection(editor):
+def test_required_bud_setup_cannot_be_accepted_before_a_bud_is_saved(editor):
     dialog, rows, saved, window = editor
     dialog.required = True
     dialog.accept()
     assert dialog.isVisible()
-    assert "connect one tool" in dialog.status.text()
+    assert "Finish configuring" in dialog.status.text()
     assert not rows
 
 
@@ -502,7 +520,7 @@ def test_finish_later_closes_required_setup_without_completing_it(editor):
     assert not rows and not saved
 
 
-def test_required_setup_finishes_only_after_verified_tool_and_final_stage(editor):
+def test_required_setup_finishes_at_the_final_stage_with_or_without_a_tool(editor):
     dialog, rows, _, _ = editor
     dialog.required = True
     dialog.show_step(5)
@@ -516,15 +534,11 @@ def test_required_setup_finishes_only_after_verified_tool_and_final_stage(editor
     assert dialog.isVisible()
     dialog.next.click()
     assert dialog.pages.currentIndex() == 6
-    for status in ("Needs authorization", "Disconnected", "Permission issue", "Error"):
-        dialog.current()["status"] = status
-        dialog.accept()
-        assert dialog.isVisible()
-    dialog.current()["status"] = "Connected"
     dialog.name.setText("Changed after authorization")
     dialog.accept()
     assert dialog.isVisible()
     dialog.name.setText(rows[0]["name"])
+    dialog.current()["status"] = "Needs authorization"
     dialog.accept()
     assert not dialog.isVisible()
     assert dialog.result() == dialog.DialogCode.Accepted
@@ -599,7 +613,7 @@ def test_capacity_is_loaded_from_authenticated_service(editor):
     window.account_dialog.service.bud_capacity = capacity
     dialog.refresh()
     assert calls == [window.workspace_id]
-    assert dialog.capacity_note.text() == "2 / 15 Buds · Team · shared by your team"
+    assert dialog.capacity_note.text() == "2 / 15 Buds · Teams · shared by your team"
 
 
 def test_wizard_visits_personality_and_back_keeps_custom_settings(editor):
@@ -652,7 +666,9 @@ def test_saved_bud_config_is_usable_before_any_network_request(qtbot, tmp_path):
     assert dialog.name.text() == "Orbit" and dialog.name.isEnabled()
     assert dialog.list.isEnabled() and dialog.next.isEnabled()
     dialog.name.setText("My draft")
-    dialog.next.click()
+    assert dialog.tabs.isVisible() and dialog.next.text() == "Save changes"
+    assert not dialog.next.isEnabled()  # saving waits for the connection check
+    dialog.tabs.setCurrentIndex(2)
     assert dialog.pages.currentIndex() == 3
     assert dialog.name.text() == "My draft"
     assert not dialog.save.isEnabled()
@@ -699,3 +715,120 @@ def test_reopening_visible_bud_setup_keeps_draft_without_refetch(editor, monkeyp
     open_dots(window)
     assert window.dots_dialog is dialog
     assert dialog.pages.currentIndex() == 3 and dialog.name.text() == "My draft"
+
+
+def existing_bud(rows, window, name="Orbit"):
+    row = dict(
+        id="bud-1",
+        workspace_id="w",
+        version=3,
+        name=name,
+        provider="github",
+        resource="owner/repository",
+        shape="round",
+        color="#4388F5",
+        role="Research · notes",
+        instructions="",
+        appearance="auto",
+        status="Connected",
+        last_sync=0,
+        tools={},
+        permissions="Read-only repository",
+    )
+    rows[:] = [row]
+    window.account_dialog.snapshot["dots"] = [deepcopy(row)]
+    return row
+
+
+def blank(dialog):
+    return (
+        dialog.selected_id is None
+        and dialog.current() is None
+        and dialog.pages.currentIndex() == 0
+        and not dialog.resource.text()
+        and dialog.name.text() != "Orbit"  # never the name an existing Bud already has
+    )
+
+
+def test_the_sidebar_plus_always_starts_a_new_bud(editor, qtbot):
+    first, rows, saved, window = editor
+    first.close()
+    existing_bud(rows, window)
+    window.ai_team_section.add_button.click()
+    dialog = window.dots_dialog
+    qtbot.addWidget(dialog)
+    assert dialog is not first and blank(dialog)  # still blank after the list refreshed
+    dialog.refresh()
+    assert blank(dialog)
+    dialog.close()
+
+
+def test_the_plus_switches_an_open_editor_to_a_new_bud(editor, qtbot):
+    first, rows, saved, window = editor
+    first.close()
+    existing_bud(rows, window)
+    open_dots(window, "bud-1")
+    dialog = window.dots_dialog
+    qtbot.addWidget(dialog)
+    assert dialog.selected_id == "bud-1"
+    window.ai_team_section.add_button.click()
+    assert window.dots_dialog is dialog and blank(dialog)
+    # Pressing it again keeps what is being typed into the new Bud.
+    dialog.name.setText("Scribe")
+    window.ai_team_section.add_button.click()
+    assert dialog.name.text() == "Scribe"
+    dialog.close()
+
+
+def test_managing_a_chosen_bud_still_opens_that_bud(editor, qtbot):
+    first, rows, saved, window = editor
+    first.close()
+    existing_bud(rows, window)
+    open_dots(window, "bud-1")
+    qtbot.addWidget(window.dots_dialog)
+    assert window.dots_dialog.selected_id == "bud-1"
+    assert window.dots_dialog.name.text() == "Orbit"
+    window.dots_dialog.close()
+
+
+def test_existing_bud_opens_a_direct_edit_view_not_the_wizard(editor, qtbot):
+    first, rows, saved, window = editor
+    first.close()
+    existing_bud(rows, window)
+    open_dots(window, "bud-1")
+    dialog = window.dots_dialog
+    qtbot.addWidget(dialog)
+    assert dialog.editing and dialog.tabs.isVisible()
+    assert not dialog.back.isVisible() and not dialog.dots.isVisible()
+    assert not dialog.list.isVisible()  # one Bud: nothing to choose between
+    assert dialog.next.text() == "Done"
+    dialog.tabs.setCurrentIndex(3)
+    assert dialog.pages.currentIndex() == 4
+    dialog.name.setText("Orbit Two")
+    assert dialog.next.text() == "Save changes"
+    dialog.next.click()
+    assert saved[-1]["p_name"] == "Orbit Two"
+    assert dialog.pages.currentIndex() == 4 and dialog.editing  # stays where it was
+    assert dialog.next.text() == "Done"
+
+
+def test_new_bud_keeps_guided_steps_after_its_first_save(editor, qtbot):
+    dialog, rows, saved, window = editor
+    dialog.new_dot()
+    assert dialog.wizard and not dialog.tabs.isVisible()
+    dialog.show_step(2)
+    dialog.save_dot(next_step=6)
+    assert dialog.pages.currentIndex() == 6
+    assert not dialog.tabs.isVisible() and dialog.dots.isVisible()
+
+
+def test_capacity_note_only_shows_when_it_matters(editor):
+    dialog, *_ = editor
+    dialog.capacity = {"used": 2, "limit": 15, "remaining": 13, "plan": "team"}
+    dialog.show_step(0)
+    assert dialog.capacity_note.isVisible()
+    dialog.show_step(3)
+    assert not dialog.capacity_note.isVisible()
+    dialog.capacity = {"used": 15, "limit": 15, "remaining": 0, "plan": "team"}
+    dialog.update_controls()
+    assert dialog.capacity_note.isVisible()
