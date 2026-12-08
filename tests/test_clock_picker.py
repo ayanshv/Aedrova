@@ -327,3 +327,12 @@ def test_time_zone_field_looks_the_same_in_both_themes(qtbot):
         styles[-1] = styles[-1].replace(theme.accent, "A").replace(theme.text, "T")
     assert styles[0] == styles[1]
     assert picker.zone.minimumHeight() == picker.zone.maximumHeight()
+
+
+def test_windows_zone_names_read_like_other_platforms():
+    # Windows names zones "(UTC-08:00) Pacific Time (US & Canada)".
+    tidy = clock_picker.tidy_zone_name
+    assert tidy("(UTC-08:00) Pacific Time (US & Canada)") == "Pacific Time"
+    assert tidy("(UTC+09:00) Osaka, Sapporo, Tokyo") == "Osaka, Sapporo, Tokyo"
+    assert tidy("Pacific Time") == "Pacific Time"
+    assert tidy("Central European Time") == "Central European Time"
