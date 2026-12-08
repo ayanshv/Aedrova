@@ -3,6 +3,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from PySide6.QtCore import Qt
 
 from aedrova.delivery.files import Change, FileVersion
@@ -216,8 +217,14 @@ def test_a_large_file_switches_theme_quickly(qtbot):
     assert diff_tints(DARK)["add_bg"].lower() in backgrounds(widget)
 
 
-def test_code_lines_breathe(qtbot):
-    widget = panel(qtbot, EDIT)
+@pytest.mark.parametrize("points", [12, 15, 20])  # taller fonts, as Windows draws them
+def test_code_lines_breathe(qtbot, points):
+    widget = ReviewPanel()
+    qtbot.addWidget(widget)
+    font = widget.code.font()
+    font.setPointSizeF(points)
+    widget.code.setFont(font)
+    widget.show_review(review(EDIT))
     code = widget.code
     layout, first = code.document().documentLayout(), code.document().firstBlock()
     pitch = layout.blockBoundingRect(first.next()).top() - layout.blockBoundingRect(first).top()

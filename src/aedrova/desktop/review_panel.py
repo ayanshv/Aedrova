@@ -37,7 +37,7 @@ NO_CHANGES = "This build made no changes to your project."
 SHADOW_WIDTH = 16
 GUTTER = 11  # "  12   +   " before each line of code
 SIGN = 7  # the column of the + or − sign
-ROW_GAP = 10  # between lines of code (Qt collapses the margins of neighbouring rows)
+ROW_GAP = 0.6  # of the font's height between lines of code, so rows breathe on every platform
 
 
 def _gutter(row):
@@ -65,6 +65,7 @@ class CodeView(QTextEdit):
     def __init__(self):
         super().__init__()
         self.tints = []  # one QColor or None per row
+        self.gap = 0  # pixels between rows; Qt collapses the margins of neighbouring rows
 
     def paintEvent(self, event):  # noqa: N802
         if self.tints:
@@ -81,7 +82,7 @@ class CodeView(QTextEdit):
                 colour = self.tints[number] if number < len(self.tints) else None
                 if colour is not None:
                     # Half the gap above and below, so neighbouring tints meet.
-                    top, height = rect.top() - ROW_GAP / 2, rect.height() + ROW_GAP
+                    top, height = rect.top() - self.gap / 2, rect.height() + self.gap
                     painter.fillRect(QRectF(0, top, viewport.width(), height), colour)
                 block = block.next()
             painter.end()
@@ -281,8 +282,9 @@ class ReviewPanel(QFrame):
         for kind in ("add", "remove"):
             formats[kind] = coloured(tints[f"{kind}_bar"], QFont.Weight.DemiBold)
         spacing = QTextBlockFormat()
-        spacing.setTopMargin(ROW_GAP)
-        spacing.setBottomMargin(ROW_GAP)
+        self.code.gap = round(ROW_GAP * self.code.fontMetrics().height())
+        spacing.setTopMargin(self.code.gap)
+        spacing.setBottomMargin(self.code.gap)
         backgrounds = {kind: QColor(tints[f"{kind}_bg"]) for kind in ("add", "remove")}
 
         # Text, spacing and row tints in one edit; colours go straight onto each line's
