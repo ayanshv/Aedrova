@@ -85,6 +85,46 @@ DARK = Theme(
 )
 
 
+def syntax_colors(theme: Theme):
+    """Code colours for the review panel: a small, muted set, never the diff's red or green."""
+    if theme.name == "dark":
+        return {
+            "keyword": "#D2A8FF",
+            "string": "#A5D6FF",
+            "comment": "#8B949E",
+            "number": "#79C0FF",
+            "function": "#FFA657",
+            "type": "#E3B341",
+        }
+    return {
+        "keyword": "#8250DF",
+        "string": "#0A3069",
+        "comment": "#6E7781",
+        "number": "#0550AE",
+        "function": "#953800",
+        "type": "#9A6700",
+    }
+
+
+def diff_tints(theme: Theme):
+    """Row tints and +/− sign colours for added and removed lines."""
+    if theme.name == "dark":
+        return {
+            "add_bg": "#1E3326",
+            "add_bar": "#3FB950",
+            "remove_bg": "#3A2224",
+            "remove_bar": "#F85149",
+            "fold_text": theme.muted,
+        }
+    return {
+        "add_bg": "#E8F5EC",
+        "add_bar": "#1A7F37",
+        "remove_bg": "#FCECEC",
+        "remove_bar": "#CF222E",
+        "fold_text": theme.muted,
+    }
+
+
 def link_color(dark):
     return DARK.link if dark else LIGHT.link
 

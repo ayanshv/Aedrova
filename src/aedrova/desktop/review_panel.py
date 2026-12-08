@@ -1,0 +1,308 @@
+"""The docked build review panel: each changed file in calm, coloured code, and one Approve.
+
+The panel only shows and asks. Loading and applying stay with the guarded review flow in
+`review.py`, which the window connects to it.
+"""
+
+from html import escape
+
+from PySide6.QtCore import QEvent, QRect, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QLinearGradient,
+    QPainter,
+    QTextCharFormat,
+    QTextCursor,
+    QTextFormat,
+)
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from aedrova.desktop.dialogs import button, label
+from aedrova.desktop.review import change_kind, summary_line
+from aedrova.desktop.review_diff import rows
+from aedrova.desktop.theme import LIGHT, diff_tints, syntax_colors
+
+NO_CHANGES = "This build made no changes to your project."
+SHADOW_WIDTH = 16
+GUTTER = 9  # "  12  +  " before each line of code
+
+
+def _gutter(row):
+    if row.kind == "fold":
+        return " " * GUTTER
+    number = row.old if row.kind == "remove" else row.new
+    sign = {"add": "+", "remove": "−"}.get(row.kind, " ")
+    return f"{number or '':>4}  {sign}  "[:GUTTER].ljust(GUTTER)
+
+
+class EdgeShadow(QWidget):
+    """A soft shadow the panel casts onto the chat beside it."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFixedWidth(SHADOW_WIDTH)
+        self.theme = LIGHT
+
+    def set_theme(self, theme):
+        self.theme = theme
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        strength = 77 if self.theme.name == "dark" else 20
+        gradient = QLinearGradient(self.width(), 0, 0, 0)
+        gradient.setColorAt(0, QColor(0, 0, 0, strength))
+        gradient.setColorAt(1, QColor(0, 0, 0, 0))
+        painter = QPainter(self)
+        painter.fillRect(QRect(0, 0, self.width(), self.height()), gradient)
+
+
+class ReviewPanel(QFrame):
+    closed = Signal()
+    approve_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("ReviewPanel")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("Review changes")
+        self.theme, self.review, self.index = LIGHT, None, 0
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(20, 14, 12, 14)
+        header.setSpacing(10)
+        self.path_label = QLabel()
+        self.path_label.setTextFormat(Qt.TextFormat.RichText)
+        self.path_label.setMinimumWidth(80)
+        self.kind_label = label("", "muted")
+        self.counts_label = QLabel()
+        self.counts_label.setTextFormat(Qt.TextFormat.RichText)
+        self.previous_button = button("‹", "Previous file", "icon")
+        self.position_label = label("", "muted")
+        self.next_button = button("›", "Next file", "icon")
+        self.close_button = button("×", "Close review", "icon")
+        for control in (self.previous_button, self.next_button, self.close_button):
+            control.setFixedSize(28, 28)
+        header.addWidget(self.path_label, 1)
+        header.addWidget(self.kind_label)
+        header.addWidget(self.counts_label)
+        header.addSpacing(6)
+        header.addWidget(self.previous_button)
+        header.addWidget(self.position_label)
+        header.addWidget(self.next_button)
+        header.addWidget(self.close_button)
+        layout.addLayout(header)
+        self.top_rule = QFrame()
+        self.top_rule.setFixedHeight(1)
+        layout.addWidget(self.top_rule)
+
+        self.code = QPlainTextEdit()
+        self.code.setReadOnly(True)
+        self.code.setFrameShape(QFrame.Shape.NoFrame)
+        self.code.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.code.setAccessibleName("Changed code")
+        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        font.setPointSizeF(12)
+        self.code.setFont(font)
+        self.code.installEventFilter(self)
+        self.note = label("", "muted", wrap=True)
+        self.note.setContentsMargins(20, 18, 20, 18)
+        self.note.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.code, 1)
+        layout.addWidget(self.note, 1)
+
+        self.bottom_rule = QFrame()
+        self.bottom_rule.setFixedHeight(1)
+        layout.addWidget(self.bottom_rule)
+        footer = QHBoxLayout()
+        footer.setContentsMargins(20, 12, 16, 14)
+        footer.setSpacing(12)
+        footer_text = QVBoxLayout()
+        footer_text.setSpacing(2)
+        self.summary = label("", "muted")
+        self.status = label("", "muted", wrap=True)
+        footer_text.addWidget(self.summary)
+        footer_text.addWidget(self.status)
+        footer.addLayout(footer_text, 1)
+        self.approve_button = button("Approve", "Approve and copy the changes into your project")
+        self.approve_button.setProperty("role", "primary")
+        self.approve_button.setMinimumWidth(112)
+        footer.addWidget(self.approve_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(footer)
+
+        self.previous_button.clicked.connect(lambda: self.step(-1))
+        self.next_button.clicked.connect(lambda: self.step(1))
+        self.close_button.clicked.connect(self.closed.emit)
+        self.approve_button.clicked.connect(self.approve_requested.emit)
+        self.set_theme(LIGHT)
+
+    # Content
+
+    def show_review(self, review):
+        self.review, self.index = review, 0
+        self.summary.setText(summary_line(review.changes))
+        self.status.setText("")
+        self.approve_button.setText("Approve")
+        self.approve_button.setEnabled(bool(review.changes))
+        many = len(review.changes) > 1
+        for control in (self.previous_button, self.position_label, self.next_button):
+            control.setVisible(many)
+        self.render()
+
+    def step(self, delta):
+        if not self.review or not self.review.changes:
+            return
+        index = max(0, min(len(self.review.changes) - 1, self.index + delta))
+        if index != self.index:
+            self.index = index
+            self.render()
+
+    def render(self):
+        changes = self.review.changes if self.review else ()
+        if not changes:
+            for widget in (self.path_label, self.kind_label, self.counts_label):
+                widget.setText("")
+            self.show_note(NO_CHANGES)
+            return
+        change = changes[self.index]
+        self.position_label.setText(f"{self.index + 1} of {len(changes)}")
+        self.previous_button.setEnabled(self.index > 0)
+        self.next_button.setEnabled(self.index < len(changes) - 1)
+        folder, _, name = change.path.rpartition("/")
+        t = self.theme
+        self.path_label.setText(
+            (f'<span style="color:{t.muted}">{escape(folder)}/</span>' if folder else "")
+            + f'<span style="color:{t.text}">{escape(name)}</span>'
+        )
+        self.path_label.setToolTip(change.path)
+        self.kind_label.setText(change_kind(change))
+        added, removed = change.line_counts()
+        tints = diff_tints(t)
+        self.counts_label.setVisible(added is not None)
+        self.counts_label.setText(
+            f'<span style="color:{tints["add_bar"]}">+{added}</span>&nbsp;&nbsp;'
+            f'<span style="color:{tints["remove_bar"]}">−{removed}</span>'
+        )
+        result = rows(change)
+        if isinstance(result, str):
+            self.show_note(result)
+            return
+        self.note.hide()
+        self.code.show()
+        self.paint_rows(result)
+
+    def show_note(self, text):
+        self.code.hide()
+        self.code.setPlainText("")
+        self.note.setText(text)
+        self.note.show()
+
+    def paint_rows(self, result):
+        t, tints, colours = self.theme, diff_tints(self.theme), syntax_colors(self.theme)
+        self.code.setPlainText("\n".join(_gutter(r) + r.text for r in result))
+        document, selections = self.code.document(), []
+
+        def select(block, start, length, fmt):
+            cursor = QTextCursor(block)
+            cursor.setPosition(block.position() + start)
+            cursor.setPosition(block.position() + start + length, QTextCursor.MoveMode.KeepAnchor)
+            selection = QTextEdit.ExtraSelection()
+            selection.cursor, selection.format = cursor, fmt
+            selections.append(selection)
+
+        def coloured(colour):
+            fmt = QTextCharFormat()
+            fmt.setForeground(QColor(colour))
+            return fmt
+
+        for number, row in enumerate(result):
+            block = document.findBlockByNumber(number)
+            if row.kind in ("add", "remove"):
+                tint = QTextCharFormat()
+                tint.setBackground(QColor(tints[f"{row.kind}_bg"]))
+                tint.setProperty(QTextFormat.Property.FullWidthSelection, True)
+                cursor = QTextCursor(block)
+                selection = QTextEdit.ExtraSelection()
+                selection.cursor, selection.format = cursor, tint
+                selections.append(selection)
+            if row.kind == "fold":
+                select(block, 0, block.length() - 1, coloured(tints["fold_text"]))
+                continue
+            select(block, 0, 4, coloured(t.muted))
+            if row.kind in ("add", "remove"):
+                sign = coloured(tints[f"{row.kind}_bar"])
+                sign.setFontWeight(QFont.Weight.DemiBold)
+                select(block, 6, 1, sign)
+            for span in row.spans:
+                select(block, GUTTER + span.start, span.length, coloured(colours[span.kind]))
+        self.code.setExtraSelections(selections)
+        self.code.verticalScrollBar().setValue(0)
+        self.code.horizontalScrollBar().setValue(0)
+
+    # States
+
+    def set_approving(self):
+        self.status.setText("")
+        self.approve_button.setText("Approving…")
+        self.approve_button.setEnabled(False)
+
+    def set_approved(self, folder_name):
+        self.approve_button.setText("Approved")
+        self.approve_button.setEnabled(False)
+        self.status.setText(f"Copied into {folder_name}")
+
+    def set_error(self, text):
+        self.status.setText(text)
+        self.approve_button.setText("Approve")
+        self.approve_button.setEnabled(bool(self.review and self.review.changes))
+
+    # Look and keys
+
+    def set_theme(self, theme):
+        from aedrova.desktop.icons import refresh
+
+        self.theme = theme
+        self.setStyleSheet(
+            f"#ReviewPanel {{ background: {theme.bg}; }}"
+            f"QPlainTextEdit {{ background: {theme.bg}; color: {theme.text};"
+            f" selection-background-color: {theme.accent_bg}; selection-color: {theme.text}; }}"
+        )
+        for rule in (self.top_rule, self.bottom_rule):
+            rule.setStyleSheet(f"background: {theme.border};")
+        refresh(self, theme)
+        if self.review is not None:
+            self.render()
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if not self.handle_key(event.key()):
+            super().keyPressEvent(event)
+
+    def eventFilter(self, watched, event):  # noqa: N802
+        if watched is self.code and event.type() == QEvent.Type.KeyPress:
+            return self.handle_key(event.key())
+        return super().eventFilter(watched, event)
+
+    def handle_key(self, key):
+        if key == Qt.Key.Key_Escape:
+            self.closed.emit()
+        elif key == Qt.Key.Key_Left:
+            self.step(-1)
+        elif key == Qt.Key.Key_Right:
+            self.step(1)
+        else:
+            return False
+        return True
