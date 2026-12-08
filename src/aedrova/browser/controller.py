@@ -8,6 +8,7 @@ from concurrent.futures import Future
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, Signal, Slot
 
 from aedrova.browser import scripts
+from aedrova.browser.bud_step import BudStep
 from aedrova.browser.policy import (
     ACTIONS,
     Refusal,
@@ -28,6 +29,7 @@ class Stopped(Exception):
 
 class BrowserController(QObject):
     requested = Signal(object)
+    cancelled = Signal(object)
 
     def __init__(self, panel, mode=lambda: "ask", resolver=None):
         super().__init__(panel)
@@ -37,6 +39,10 @@ class BrowserController(QObject):
         self.shots_dir = None  # where screenshots taken during an agent run are kept
         self.shots = []
         self.queue = deque()
+        self.bud_step = self.bud_document = self.observed_page = None
+        self.document_revision = 0
+        self.cancelled.connect(self.cancel_bud, Qt.ConnectionType.QueuedConnection)
+        panel.view_changed.connect(self.view_changed)
         self.busy = False
         self.stopped = False
         self.requested.connect(self.accept, Qt.ConnectionType.QueuedConnection)
@@ -49,10 +55,40 @@ class BrowserController(QObject):
         self.requested.emit((action, dict(args or {}), future))
         return future
 
+    def submit_bud(self, action, args, task_id, task_title):
+        future = Future()
+
+        def cancelled(result):
+            if result.cancelled():
+                try:
+                    self.cancelled.emit(result)
+                except RuntimeError:  # the panel has closed
+                    pass
+
+        future.add_done_callback(cancelled)
+        self.requested.emit((action, dict(args or {}), future, task_id, task_title))
+        return future
+
+    @Slot(object)
+    def cancel_bud(self, future):
+        if self.bud_step and self.bud_step.future is future:
+            self.bud_step.done(Stopped("The browser step stopped."))
+
+    def navigation(self, *_):
+        self.document_revision += 1
+        self.bud_document = None
+
+    def view_changed(self, visible):
+        self.navigation()
+        if not visible and self.bud_step:
+            self.bud_step.done(Stopped("The browser closed."))
+
     # -- on the interface thread ----------------------------------------------------
     @Slot(object)
     def accept(self, job):
-        action, args, future = job
+        action, args, future = job[:3]
+        if future.cancelled():
+            return
         if self.stopped:
             future.set_exception(Stopped("The person stopped the browser. Ask them to allow it."))
         elif action not in ACTIONS:
@@ -64,14 +100,32 @@ class BrowserController(QObject):
     def pump(self):
         if self.busy or not self.queue:
             return
+        while self.queue and self.queue[0][2].cancelled():
+            self.queue.popleft()
+        if not self.queue:
+            self.settle()
+            return
         self.busy = True
         self.panel.ensure_view()
         self.panel.set_agent_active(True)
-        action, args, future = self.queue.popleft()
+        action, args, future, *bud = self.queue.popleft()
         try:
+            if bud:
+                page = self.panel.page
+                if self.observed_page is not page:
+                    self.observed_page = page
+                    page.loadStarted.connect(self.navigation)
+                    page.urlChanged.connect(self.navigation)
+                self.bud_step = BudStep(self, action, args, future, *bud)
+                self.bud_step.start()
+                return
+            self.bud_document = None
             getattr(self, "do_" + action)(args, lambda value: self.finish(future, value))
         except Exception as error:  # a refusal or a bad argument ends only this action
-            self.finish(future, error)
+            if self.bud_step:
+                self.bud_step.done(error)
+            else:
+                self.finish(future, error)
 
     def finish(self, future, outcome):
         if not future.done():
@@ -92,7 +146,12 @@ class BrowserController(QObject):
     def stop(self):
         self.stopped = True
         while self.queue:
-            self.queue.popleft()[2].set_exception(Stopped("The person stopped the browser."))
+            future = self.queue.popleft()[2]
+            if not future.done():
+                future.set_exception(Stopped("The person stopped the browser."))
+        self.bud_document = None
+        if self.bud_step:
+            self.bud_step.done(Stopped("The person stopped the browser."))
         if self.panel.pending is not None:
             self.panel.answer(False)
         self.panel.set_agent_active(False)
@@ -143,17 +202,18 @@ class BrowserController(QObject):
         self.page().loadFinished.connect(once)
         QTimer.singleShot(timeout, once)
 
-    def summary(self, data):
+    def summary(self, data, *, controls_first=False):
         elements = "\n".join(
             f"[{e['ref']}] {e['tag']}"
             + (f" ({e['type']})" if e["type"] and e["type"] != e["tag"] else "")
             + (f": {e['text']}" if e["text"] else "")
             for e in data.get("elements", [])
         )
-        body = (
-            f"Title: {data.get('title', '')}\nURL: {data.get('url', '')}\n\n"
-            f"Page text:\n{data.get('text', '')}\n\nElements you can use by number:\n{elements}"
-        )
+        heading = f"Title: {data.get('title', '')}\nURL: {data.get('url', '')}"
+        content = f"Page text:\n{data.get('text', '')}"
+        controls = f"Elements you can use by number:\n{elements}"
+        sections = (controls, content) if controls_first else (content, controls)
+        body = "\n\n".join((heading, *sections))
         return untrusted(body)
 
     # -- actions --------------------------------------------------------------------

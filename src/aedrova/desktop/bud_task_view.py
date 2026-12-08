@@ -18,6 +18,9 @@ from aedrova.dots.tasks import TERMINAL, task_gone
 POLL_INTERVAL = 2000
 MAX_BACKOFF = 30000
 LOST = "Couldn’t follow this task."
+WAITING = "waiting_for_children"
+MAX_PARTS = 4
+NAME_LIMIT = 40
 
 
 def retry_delay(interval, failures):
@@ -29,8 +32,12 @@ def state_text(state, error=None):
     reason = " ".join(str(error or "").split())
     if state in ("assigned", "planning", "running"):
         return "Working on it"
+    if state == "waiting_for_app":
+        return "Waiting for Aedrova to open"
     if state == "awaiting_approval":
         return "Waiting for your approval"
+    if state == WAITING:
+        return "Waiting"
     if state == "blocked":
         return "Blocked: " + reason if reason else "Blocked"
     if state == "completed":
@@ -40,6 +47,59 @@ def state_text(state, error=None):
     if state == "failed":
         return "Couldn’t finish: " + reason if reason else "Couldn’t finish"
     return ""
+
+
+def part_name(child):
+    """A delegated part is named for its Bud, or its title once that Bud is gone."""
+    return " ".join(str(child.get("name") or child.get("title") or "Part").split())
+
+
+def waiting_text(children):
+    """Waiting for the parts still open, named in order; at most four names."""
+    children = [c for c in children if isinstance(c, dict)]
+    open_parts = [c for c in children if c.get("state") not in TERMINAL] or children
+    names = list(dict.fromkeys(part_name(c) for c in open_parts))
+    if not names:
+        return "Waiting"
+    shown, more = names[:MAX_PARTS], len(names) - MAX_PARTS
+    if more > 0:
+        return "Waiting for " + ", ".join(shown) + " and " + str(more) + " more"
+    if len(shown) == 1:
+        return "Waiting for " + shown[0]
+    return "Waiting for " + ", ".join(shown[:-1]) + " and " + shown[-1]
+
+
+def part_approval(approval, task_id):
+    """True when the approval belongs to one of this task's delegated parts."""
+    owner = approval.get("task")
+    return bool(owner) and owner != task_id
+
+
+def approval_shown(state, approval, task_id):
+    """The card shows the task's own pending approval, or a part's while the task waits."""
+    if not isinstance(approval, dict) or not approval.get("id"):
+        return False
+    if state == "awaiting_approval":
+        return True
+    return state == WAITING and part_approval(approval, task_id)
+
+
+def approval_text(approval, task_id):
+    """The action to approve; a part's approval says which Bud is asking."""
+    preview = str(approval.get("preview") or "")
+    if not part_approval(approval, task_id):
+        return preview
+    name = " ".join(str(approval.get("name") or "").split()) or "A Bud"
+    if len(name) > NAME_LIMIT:
+        name = name[:NAME_LIMIT] + "…"
+    return name + " wants to: " + preview
+
+
+def handoff_request(handoff, heading):
+    """The hand-off request, with its context under a short heading when there is any."""
+    request = str(handoff.get("request") or "").strip()
+    context = str(handoff.get("context") or "").strip()
+    return request + "\n\n" + heading + "\n" + context if context else request
 
 
 def step_text(step):
@@ -80,6 +140,9 @@ class BudTaskView(QWidget):
     finished = Signal(dict)
     # Emitted once when following ends: a terminal state, blocked, or a task we can't follow.
     settled_signal = Signal(dict)
+    # Hand-offs only ask; the chat opens the build dialog or the other Bud's chat, prefilled.
+    build_requested = Signal(str)
+    ask_requested = Signal(str, str)
 
     def __init__(self, tasks, task, bud, *, interval=POLL_INTERVAL, parent=None):
         super().__init__(parent)
@@ -109,6 +172,11 @@ class BudTaskView(QWidget):
         self.state_line.setContentsMargins(28, 0, 20, 0)
         self.state_line.setAccessibleName(self.bud.get("name", "Bud") + " task state")
         layout.addWidget(self.state_line)
+        self.parts = QVBoxLayout()
+        self.parts.setContentsMargins(40, 0, 20, 0)
+        self.parts.setSpacing(2)
+        self.part_rows = []
+        layout.addLayout(self.parts)
         self.approval_card = QFrame()
         self.approval_card.setObjectName("AgentCardPanel")
         card = QVBoxLayout(self.approval_card)
@@ -135,6 +203,19 @@ class BudTaskView(QWidget):
         self.note.setContentsMargins(28, 0, 20, 0)
         self.note.hide()
         layout.addWidget(self.note)
+        self.handoff_note = label("", "muted", wrap=True)
+        self.handoff_note.setContentsMargins(28, 0, 20, 0)
+        self.handoff_note.hide()
+        layout.addWidget(self.handoff_note)
+        self.handoff_button = button("Build with Aedrova", role="outline")
+        self.handoff_button.clicked.connect(self.hand_off)
+        self.handoff_button.hide()
+        handoff = QHBoxLayout()
+        handoff.setContentsMargins(28, 0, 20, 4)
+        handoff.addWidget(self.handoff_button)
+        handoff.addStretch()
+        layout.addLayout(handoff)
+        self.handoff = None
         self.approval = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -190,6 +271,10 @@ class BudTaskView(QWidget):
         self.note.hide()
         self.approval = None
         self.approval_card.hide()
+        self.show_parts([])
+        self.handoff = None
+        self.handoff_button.hide()
+        self.handoff_note.hide()
         self.state_line.setText(LOST)
         self.settle()
 
@@ -216,19 +301,31 @@ class BudTaskView(QWidget):
             self.steps.addWidget(row)
         approval = detail.get("approval")
         state = self.task.get("state")
-        if state == "awaiting_approval" and approval and approval.get("id"):
+        if approval_shown(state, approval, self.task.get("id")):
             self.approval = approval
-            self.preview.setText(str(approval.get("preview") or ""))
+            self.preview.setText(approval_text(approval, self.task.get("id")))
             self.approval_card.show()
         else:
             self.approval = None
             self.approval_card.hide()
         self.approve.setEnabled(not self.deciding)
         self.decline.setEnabled(not self.deciding)
+        children = detail.get("children")
+        if state == WAITING and isinstance(children, list):
+            self.show_parts(children)
+            self.state_line.setText(waiting_text(children))
+        elif state != WAITING:
+            self.show_parts([])
         if state != self.state:
             self.state = state
-            self.state_line.setText(state_text(state, self.task.get("error")))
+            if state != WAITING or not isinstance(children, list):
+                self.state_line.setText(state_text(state, self.task.get("error")))
             self.changed.emit(state)
+        if state == "waiting_for_app":
+            self.state_line.setText(
+                "Using the browser" if self.task.get("device_online") else state_text(state)
+            )
+        self.show_handoff(state)
         if state in TERMINAL and not self.terminal:
             self.terminal = True
             self.timer.stop()
@@ -236,6 +333,54 @@ class BudTaskView(QWidget):
         if state in TERMINAL or state == "blocked":
             # Slice 1: a blocked task needs the person, so following stops here too.
             self.settle()
+
+    def show_parts(self, children):
+        """One row per delegated part with its state, at most four, updated as polls arrive."""
+        children = [c for c in children if isinstance(c, dict)][:MAX_PARTS]
+        while len(self.part_rows) < len(children):
+            row = label("", "muted", wrap=True)
+            self.part_rows.append(row)
+            self.parts.addWidget(row)
+        for row, child in zip(self.part_rows, children, strict=False):
+            row.setText(part_name(child) + " · " + state_text(child.get("state")))
+            row.setAccessibleName(part_name(child) + " part state")
+            row.show()
+        for row in self.part_rows[len(children) :]:
+            row.hide()
+
+    def visible_parts(self):
+        return [row for row in self.part_rows if not row.isHidden()]
+
+    def show_handoff(self, state):
+        """A finished task's hand-off: a button to Aedrova or a Bud, or a note when it can't."""
+        handoff = self.task.get("handoff")
+        target = handoff.get("target") if isinstance(handoff, dict) else None
+        name = " ".join(str(self.task.get("handoff_name") or "").split())
+        note = " ".join(str(self.task.get("handoff_note") or "").split())
+        done = state == "completed" and not self.lost and isinstance(handoff, dict)
+        if done and target == "main":
+            self.handoff_button.setText("Build with Aedrova")
+            self.handoff_button.setAccessibleName("Open the build dialog with this request")
+        elif done and target and name:
+            shown = name if len(name) <= NAME_LIMIT else name[:NAME_LIMIT] + "…"
+            self.handoff_button.setText("Ask " + shown.replace("&", "&&"))
+            self.handoff_button.setAccessibleName("Open " + name + " with this request")
+        else:
+            target = None
+        self.handoff = handoff if target else None
+        self.handoff_button.setVisible(bool(target))
+        self.handoff_note.setText(note if done and not target else "")
+        self.handoff_note.setVisible(bool(done and not target and note))
+
+    def hand_off(self):
+        handoff = self.handoff
+        if not handoff or self.closed:
+            return
+        if handoff.get("target") == "main":
+            self.build_requested.emit(handoff_request(handoff, "Context:"))
+        else:
+            heading = "From " + self.bud.get("name", "Bud") + ":"
+            self.ask_requested.emit(str(handoff["target"]), handoff_request(handoff, heading))
 
     def decide(self, approve):
         if not self.approval or self.deciding or self.closed or self.lost:
@@ -257,7 +402,15 @@ class BudTaskView(QWidget):
                 self.decline.setEnabled(True)
                 return
             self.note.hide()
-            self.apply(result["value"])
+            value = result["value"] or {}
+            if (value.get("task") or {}).get("id", self.task["id"]) != self.task["id"]:
+                # A part's approval answers with the part's detail; refresh this task instead.
+                self.approval = None
+                self.approval_card.hide()
+                if not self.settled:
+                    self.timer.start(0)
+                return
+            self.apply(value)
 
         self.run(lambda: self.tasks.decide(approval_id, approve), done)
 

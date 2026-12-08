@@ -16,17 +16,19 @@ from aedrova.dots.roles import shown_role
 class BudClient(ManagedClient):
     """Allow a sleeping staging host to wake in the existing background worker."""
 
-    def request(self, path, body=None, *, timeout=90):
+    def request(self, path, body=None, *, timeout=90, method=None):
 
         cache = getattr(self, "_catalog_cache", {})
-        cacheable = body is None and path in {"/api/dots/providers", "/api/buds/connectors"}
-        if body is not None:
+        reading = body is None and method in (None, "GET")
+        cacheable = reading and path in {"/api/dots/providers", "/api/buds/connectors"}
+        if not reading:
             cache.clear()
         cached = cache.get(path) if cacheable else None
         if cached and cached[0] > time.monotonic():
             return deepcopy(cached[1])
         try:
-            result = super().request(path, body, timeout=timeout)
+            extra = {"method": method} if method else {}
+            result = super().request(path, body, timeout=timeout, **extra)
             if cacheable:
                 cache[path] = (time.monotonic() + 30, deepcopy(result))
             return result

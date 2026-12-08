@@ -95,11 +95,12 @@ class ManagedClient:
         self._access_token = access_token
         self._run_id = ""
 
-    def request(self, path, body=None, *, timeout=20):
+    def request(self, path, body=None, *, timeout=20, method=None):
+        """GET without a body, POST with one, unless `method` (PATCH or DELETE) says otherwise."""
         try:
             with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
                 response = client.request(
-                    "GET" if body is None else "POST",
+                    method or ("GET" if body is None else "POST"),
                     self.origin + path,
                     headers={"Authorization": "Bearer " + self._access_token},
                     json=body,

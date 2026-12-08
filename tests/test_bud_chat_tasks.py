@@ -493,6 +493,17 @@ def test_a_404_on_create_answers_on_this_computer(qtbot, tmp_path, monkeypatch):
     assert dialog.task_view is None and dialog.tasks is False
 
 
+def test_task_view_waiting_for_app_lines(qtbot):
+    data = detail("waiting_for_app")
+    view = BudTaskView(FakeTasks([data]), data["task"], {"name": "Kit"})
+    qtbot.addWidget(view)
+    view.apply(data)
+    assert view.state_line.text() == "Waiting for Aedrova to open"
+    data["task"]["device_online"] = True
+    view.apply(data)
+    assert view.state_line.text() == "Using the browser"
+
+
 def test_a_late_refresh_after_the_view_is_destroyed_is_ignored(qtbot):
     import threading
 
