@@ -14,6 +14,7 @@ also be made from the keyboard, and the face gives focus to the field it changes
 
 import math
 import os
+import re
 import zoneinfo
 from pathlib import Path
 
@@ -130,11 +131,18 @@ def timezone_names(include=""):
     return sorted(names)
 
 
+def tidy_zone_name(text):
+    """Drop Windows' "(UTC-08:00) " prefix and " (US & Canada)" region suffix."""
+    text = re.sub(r"^\(UTC[^)]*\)\s*", "", text)
+    return re.sub(r"\s*\([^)]*\)$", "", text).strip()
+
+
 def zone_label(name):
     """'Pacific Time' for America/Los_Angeles; the place name when Qt has no better one."""
     zone = QTimeZone(QByteArray(name.encode()))
     if zone.isValid():
         text = zone.displayName(QTimeZone.TimeType.GenericTime, QTimeZone.NameType.LongName)
+        text = tidy_zone_name(text or "")
         if text and not text.startswith(("GMT", "UTC+", "UTC-")):
             return text
     return name.rsplit("/", 1)[-1].replace("_", " ")
