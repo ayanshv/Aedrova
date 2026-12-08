@@ -265,7 +265,21 @@ class ReviewPanel(QFrame):
         self.approve_button.setEnabled(False)
         self.status.setText(f"Copied into {folder_name}")
 
+    def show_loading(self):
+        self.review, self.index = None, 0
+        for widget in (self.path_label, self.kind_label, self.counts_label, self.summary):
+            widget.setText("")
+        for control in (self.previous_button, self.position_label, self.next_button):
+            control.hide()
+        self.status.setText("")
+        self.approve_button.setText("Approve")
+        self.approve_button.setEnabled(False)
+        self.show_note("Loading changes…")
+
     def set_error(self, text):
+        if self.review is None:
+            self.show_note(text)
+            return
         self.status.setText(text)
         self.approve_button.setText("Approve")
         self.approve_button.setEnabled(bool(self.review and self.review.changes))

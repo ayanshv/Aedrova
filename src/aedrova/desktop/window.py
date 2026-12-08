@@ -1,6 +1,6 @@
 """Milestone 2 desktop shell. Local fixtures only; service work starts in milestone 3."""
 
-from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -40,6 +40,7 @@ from aedrova.desktop.materials import (
     SpringButton,
     system_font,
 )
+from aedrova.desktop.review_panel import EdgeShadow, ReviewPanel
 from aedrova.desktop.state import DemoStore
 from aedrova.desktop.theme import DARK, LIGHT, palette, stylesheet
 
@@ -556,6 +557,14 @@ class AedrovaWindow(QMainWindow):
         self.thread_composition = thread_composition
         thread.addLayout(thread_composition)
         row.addWidget(self.thread_panel)
+        self.review_panel = ReviewPanel()
+        self.review_panel.closed.connect(self.close_review_panel)
+        self.review_panel.approve_requested.connect(self.approve_review)
+        row.addWidget(self.review_panel)
+        self.review_panel.hide()
+        self.review_shadow = EdgeShadow(self.chat_page)
+        self.review_shadow.hide()
+        self.review_flow = self.review_animation = None
         row.setSpacing(12)
         row.setContentsMargins(0, 0, 0, 0)
         self.thread_panel.hide()
@@ -746,6 +755,7 @@ class AedrovaWindow(QMainWindow):
         )
         self.thread_id = ""
         self.thread_panel.hide()
+        self.close_review_panel()
         self.chat_column.show()
         self._populate_rail()
         self._populate_channels()
@@ -883,6 +893,7 @@ class AedrovaWindow(QMainWindow):
         parent = next((m for m in self.channel.messages if m.id == message_id), None)
         if parent is None:
             return
+        self.close_review_panel()
         self._save_drafts()
         self.thread_id = message_id
         self.thread_title.setText(f"Thread · {len(parent.replies)} replies")
@@ -909,6 +920,113 @@ class AedrovaWindow(QMainWindow):
             self.chat_column.setVisible(wide)
             self.thread_panel.setMinimumWidth(360 if wide else 0)
             self.thread_panel.setMaximumWidth(390 if wide else 16777215)
+        if hasattr(self, "review_panel") and not self.review_panel.isHidden():
+            page = self.chat_page.width()
+            wide = page >= 940
+            self.chat_column.setVisible(wide)
+            if wide:
+                self.review_panel.setFixedWidth(max(520, round(page * 0.55)))
+            else:
+                self.review_panel.setMinimumWidth(0)
+                self.review_panel.setMaximumWidth(16777215)
+            self.chat_page.layout().activate()
+            self._place_review_shadow()
+
+    def open_review_panel(self, studio):
+        """Show a finished build's changes beside the chat; the guarded flow loads them."""
+        flow = studio.delivery_review()
+        if flow is not self.review_flow:
+            self._release_review_flow()
+            flow.state.connect(self._review_state)
+            self.review_flow = flow
+        if self.thread_id:
+            self.close_thread()
+        opening = self.review_panel.isHidden()
+        self.review_panel.set_theme(self.theme)
+        self.review_shadow.set_theme(self.theme)
+        self.review_panel.show_loading()
+        self.review_panel.show()
+        self._adapt_thread()
+        if opening:
+            self._slide_in_review()
+        self.review_panel.setFocus()
+        flow.refresh()
+
+    def close_review_panel(self):
+        if not hasattr(self, "review_panel"):
+            return
+        if self.review_animation is not None:
+            self.review_animation.stop()
+            self._review_slide_done()
+        self._release_review_flow()
+        self.review_panel.hide()
+        self.review_shadow.hide()
+        if not self.thread_id:
+            self.chat_column.show()
+
+    def approve_review(self):
+        if self.review_flow is not None:
+            self.review_panel.set_approving()
+            self.review_flow.apply(confirmed=True)
+
+    def _review_state(self, kind, value):
+        panel = self.review_panel
+        if kind == "loaded":
+            panel.show_review(value)
+        elif kind == "applied" and panel.review is not None:
+            panel.set_approved(panel.review.source.name)
+        elif kind == "error":
+            panel.set_error(str(value))
+
+    def _release_review_flow(self):
+        flow, self.review_flow = self.review_flow, None
+        if flow is not None:
+            try:
+                flow.state.disconnect(self._review_state)
+            except (RuntimeError, TypeError):
+                pass
+
+    def _place_review_shadow(self):
+        panel, shadow = self.review_panel, self.review_shadow
+        show = (
+            not panel.isHidden() and self.chat_column.isVisible() and panel.graphicsEffect() is None
+        )
+        if show:
+            edge = panel.mapTo(self.chat_page, QPoint(0, 0))
+            shadow.setGeometry(edge.x() - shadow.width(), edge.y(), shadow.width(), panel.height())
+            shadow.raise_()
+        shadow.setVisible(show)
+
+    def _slide_in_review(self):
+        if self.reduced_motion:
+            return
+        from PySide6.QtCore import QEasingCurve, QParallelAnimationGroup, QPropertyAnimation
+        from PySide6.QtWidgets import QGraphicsOpacityEffect
+
+        panel = self.review_panel
+        end = panel.pos()
+        effect = QGraphicsOpacityEffect(panel)
+        panel.setGraphicsEffect(effect)
+        group = QParallelAnimationGroup(self)
+        for target, name, start, finish in (
+            (panel, b"pos", end + QPoint(24, 0), end),
+            (effect, b"opacity", 0.0, 1.0),
+        ):
+            animation = QPropertyAnimation(target, name, group)
+            animation.setDuration(200)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            animation.setStartValue(start)
+            animation.setEndValue(finish)
+            group.addAnimation(animation)
+        group.finished.connect(self._review_slide_done)
+        self.review_animation = group
+        self._place_review_shadow()
+        group.start()
+
+    def _review_slide_done(self):
+        self.review_animation = None
+        self.review_panel.setGraphicsEffect(None)
+        self._place_review_shadow()
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
@@ -1510,6 +1628,8 @@ class AedrovaWindow(QMainWindow):
         self.build_activity.configure(self.theme, self.reduced_motion, self.build_activity.active)
         self.messages.set_theme(self.theme)
         self.thread_messages.set_theme(self.theme)
+        self.review_panel.set_theme(self.theme)
+        self.review_shadow.set_theme(self.theme)
         self._apply_materials()
         self.refresh_call_bar()
         self.theme_button.setToolTip(f"{self.theme.name.title()} appearance · click to switch")

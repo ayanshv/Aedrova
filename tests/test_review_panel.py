@@ -168,3 +168,13 @@ def test_a_new_review_starts_at_the_first_file_and_resets_approve(qtbot):
     assert widget.index == 0 and widget.kind_label.text() == "New"
     assert widget.approve_button.text() == "Approve" and widget.approve_button.isEnabled()
     assert widget.status.text() == ""
+
+
+def test_loading_then_a_load_error_shows_the_message(qtbot):
+    widget = panel(qtbot, EDIT)
+    widget.show_loading()
+    assert widget.note.text() == "Loading changes…"
+    assert not widget.approve_button.isEnabled()
+    widget.set_error("Could not verify workspace access. Sign in and retry.")
+    assert widget.note.text() == "Could not verify workspace access. Sign in and retry."
+    assert not widget.approve_button.isEnabled()

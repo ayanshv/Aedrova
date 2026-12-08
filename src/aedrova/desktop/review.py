@@ -291,6 +291,7 @@ class ReviewDialog(AppDialog):
             self.job = None
             self.set_busy(False)
             self.status.setText("Connection busy. Try again shortly.")
+            self.state.emit("error", "Connection busy. Try again shortly.")
 
     @Slot(object)
     def job_finished(self, result):
