@@ -22,6 +22,8 @@ dependencies = [
     "faster-whisper==1.2.1",
     "av>=14,<19",
     "numpy>=2",
+    # Syntax colours in the build review panel.
+    "pygments>=2.18,<3",
     # Windows ships no IANA time zone data for Python's zoneinfo.
     "tzdata>=2025.2; sys_platform == 'win32'",
 ]
