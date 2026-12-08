@@ -257,6 +257,7 @@ def test_color_controls_render_after_transition_and_change_preview(editor, qtbot
     from aedrova.desktop.bud_setup import choose_look
 
     dialog, _, _, window = editor
+    dialog.hide_intro()  # these guard the panel the edit view and gallery still use
     window.set_theme(theme)
     choose_look(dialog, look)
     dialog.show_step(1)
@@ -332,6 +333,7 @@ def test_connector_step_is_inline_gallery_and_draft_connects_without_extra_windo
     from PySide6.QtWidgets import QFrame
 
     dialog, rows, saved, window = editor
+    dialog.hide_intro()  # these guard the panel the edit view and gallery still use
     dialog.show_step(5)
     gallery = dialog.embedded_connectors
     assert not gallery.isWindow()
@@ -411,6 +413,7 @@ def test_inline_oauth_saves_draft_opens_same_service_and_updates_real_connection
     editor, monkeypatch
 ):
     dialog, rows, saved, window = editor
+    dialog.hide_intro()  # the gallery's own sign-in, which the edit view still uses
     dialog.show_step(5)
     gallery = dialog.embedded_connectors
     provider = {
@@ -568,6 +571,7 @@ def test_custom_personality_roundtrips_and_invalidates_saved_profile(editor):
 
 def test_embedded_connectors_show_centered_spinner_for_parent_work(editor, qtbot):
     dialog, _, _, window = editor
+    dialog.hide_intro()  # these guard the panel the edit view and gallery still use
     window.set_reduced_motion(True)
     dialog.show_step(5)
     gallery = dialog.embedded_connectors
@@ -620,6 +624,7 @@ def test_wizard_visits_personality_and_back_keeps_custom_settings(editor):
     from aedrova.dots.personality import unpack
 
     dialog, _, saved, _ = editor
+    dialog.hide_intro()  # these guard the panel the edit view and gallery still use
     for step in (1, 2, 3, 4):
         dialog.next.click()
         assert dialog.pages.currentIndex() == step
@@ -816,17 +821,20 @@ def test_new_bud_keeps_guided_steps_after_its_first_save(editor, qtbot):
     dialog, rows, saved, window = editor
     dialog.new_dot()
     assert dialog.wizard and not dialog.tabs.isVisible()
-    dialog.show_step(2)
-    dialog.save_dot(next_step=6)
-    assert dialog.pages.currentIndex() == 6
-    assert not dialog.tabs.isVisible() and dialog.dots.isVisible()
+    dialog.save_dot(next_step=None)
+    assert dialog.current() and dialog.intro.isVisible()
+    assert not dialog.tabs.isVisible() and not dialog.setup_panel.isVisible()
 
 
 def test_capacity_note_only_shows_when_it_matters(editor):
     dialog, *_ = editor
     dialog.capacity = {"used": 2, "limit": 15, "remaining": 13, "plan": "team"}
-    dialog.show_step(0)
-    assert dialog.capacity_note.isVisible()
+    dialog.update_controls()
+    assert dialog.intro.capacity.isVisible()
+    assert dialog.intro.capacity.text() == "2 / 15 Buds · Teams · shared by your team"
+    dialog.intro.primary.click()
+    assert not dialog.intro.capacity.isVisible()
+    dialog.hide_intro()
     dialog.show_step(3)
     assert not dialog.capacity_note.isVisible()
     dialog.capacity = {"used": 15, "limit": 15, "remaining": 0, "plan": "team"}

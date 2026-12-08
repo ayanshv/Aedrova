@@ -153,7 +153,13 @@ class BudOAuth(QObject):
             self.stop()
             self.connected.emit()
 
-        self.run(lambda service: client(service).request("/api/buds/oauth/select", body), done)
+        # A busy dialog skips the request; try again shortly so the choice is never lost.
+        if (
+            self.run(lambda service: client(service).request("/api/buds/oauth/select", body), done)
+            is False
+        ):
+            self.timer.stop()
+            QTimer.singleShot(300, self, lambda: self.select(resource))
 
     def enable_search(self, bud_id, topic):
         self.stop()
@@ -170,7 +176,10 @@ class BudOAuth(QObject):
                 self.stop()
                 self.connected.emit()
 
-        if self.run(
-            lambda service: client(service).request("/api/buds/connections/search", body), done
-        ) is False:
+        if (
+            self.run(
+                lambda service: client(service).request("/api/buds/connections/search", body), done
+            )
+            is False
+        ):
             self.fail(UNFINISHED)

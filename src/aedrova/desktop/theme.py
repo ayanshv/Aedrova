@@ -210,6 +210,16 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         padding: 8px 6px; }}
     QPushButton#BudBack:hover {{ color: {t.text}; }}
     QWidget#BudSetupPage {{ background: transparent; }}
+    QWidget#BudRoleCard {{ background: {t.surface}; border: 1px solid {t.border};
+        border-radius: 16px; }}
+    QFrame#BudConnectRow {{ background: transparent; border-radius: 12px; }}
+    QFrame#BudConnectRow:hover {{ background: {t.surface}; }}
+    QLabel#BudConnectIcon {{ background: {t.surface}; border-radius: 8px; }}
+    QLabel#BudConnectName {{ color: {t.text}; font-weight: 600; }}
+    QPushButton#BudConnectAction {{ border-radius: 16px; padding: 5px 12px; font-weight: 600; }}
+    QPushButton#BudConnectAction[connected="true"] {{ color: #3FB27F; background: transparent;
+        border-color: transparent; }}
+    QLineEdit#BudIntroName {{ border-radius: 12px; padding: 0 12px; font-size: 15px; }}
     QFrame#BudSetupPanel QScrollArea {{ background: transparent; border: none; }}
     QPushButton#BudContinue {{ border-radius: 8px; padding: 8px 18px; font-weight: 600; }}
     QToolButton[budAppearance="true"] {{ border: 1px solid transparent;

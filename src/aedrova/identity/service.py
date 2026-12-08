@@ -967,6 +967,30 @@ class IdentityService:
         self._authenticated()
         self.client.rpc("publish_chat_agent_reply", {"p_reply": reply}).execute()
 
+    def post_bud_introduction(self, workspace, channel, dot, body, avatar):
+        """Post a new Bud's one-time introduction; None when the server lacks the function."""
+        self._authenticated()
+        import uuid
+
+        from aedrova.security.credentials import credential_rules
+
+        if credential_rules(body.encode()):
+            raise ValueError("Remove credentials before introducing a Bud.")
+        parameters = {
+            "p_id": str(uuid.uuid4()),
+            "p_workspace": workspace,
+            "p_channel": channel,
+            "p_dot": dot,
+            "p_body": body,
+            "p_avatar": avatar,
+        }
+        try:
+            return self.client.rpc("post_bud_introduction", parameters).execute().data
+        except Exception as error:
+            if getattr(error, "code", None) == "PGRST202":
+                return None
+            raise
+
     def report_chat_agent_progress(self, prompt, phase):
         self._authenticated()
         self.client.rpc(

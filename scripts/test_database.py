@@ -138,6 +138,8 @@ try {
    'supabase/migrations/202611260001_android_push.sql',
    'supabase/migrations/202611300001_agent_names.sql',
    'supabase/tests/agent_names.sql',
+   'supabase/migrations/202612040001_bud_introductions.sql',
+   'supabase/tests/bud_introductions.sql',
    'supabase/migrations/202612050001_bud_tasks_backend.sql',
    'supabase/tests/bud_tasks_backend.sql',
    'supabase/migrations/202612060001_bud_team_backend.sql',

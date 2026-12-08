@@ -4,6 +4,7 @@ These run on any computer with the platform simulated. The real sandbox check is
 and only runs on Windows with the coding runtime installed.
 """
 
+import io
 import json
 import os
 import struct
@@ -146,7 +147,7 @@ def test_starting_on_windows_goes_through_the_sandbox_and_a_job(
 
     class Popen:
         pid = 4321
-        stdout = iter(["listening on 5173\n"])
+        stdout = io.StringIO("listening on 5173\n")
 
         def __init__(self, args, **kwargs):
             started.append((args, kwargs))

@@ -145,3 +145,40 @@ def test_scene_can_sit_inside_a_larger_layer_so_glows_are_not_clipped(stage):
     moved = stage.targets()["designer"][0]
     assert moved.y() - 120 == plain.y()
     assert stage.glow_center("designer").y() - 120 == glow.y()
+
+
+def test_the_area_growing_mid_glide_keeps_the_bud_moving(stage):
+    from PySide6.QtCore import QRectF
+
+    stage.set_area(QRectF(0, 0, 860, 640))
+    stage.set_scene("pick", "finance", animate=False)
+    stage.set_scene("connect", "finance")
+    now = stage.now()
+    assert stage.buds["finance"]["x"].moving(now)
+    # The next screen is taller, so its scrolled canvas grows while the Bud is gliding.
+    stage.set_area(QRectF(0, 0, 860, 900))
+    assert stage.buds["finance"]["x"].moving(stage.now())
+
+
+def test_scrolling_moves_the_scene_with_the_words_without_stopping_it(stage):
+    from PySide6.QtCore import QRectF
+
+    stage.set_area(QRectF(0, 0, 860, 640))
+    stage.set_scene("pick", "finance", animate=False)
+    stage.set_scene("connect", "finance")
+    end = stage.buds["finance"]["y"].end
+    stage.set_area(QRectF(0, -40, 860, 640))
+    assert stage.buds["finance"]["y"].moving(stage.now())
+    assert stage.buds["finance"]["y"].end == pytest.approx(end - 40)
+
+
+def test_a_slightly_narrower_area_mid_glide_keeps_the_bud_moving(stage):
+    from PySide6.QtCore import QRectF
+
+    stage.set_area(QRectF(0, 0, 820, 640))
+    stage.set_scene("pick", "finance", animate=False)
+    stage.set_scene("connect", "finance")
+    stage.set_area(QRectF(0, 0, 813, 640))  # a scrollbar appeared
+    bud = stage.buds["finance"]
+    assert bud["x"].moving(stage.now())
+    assert bud["x"].end == pytest.approx(stage.scene_targets()["finance"][0].x())

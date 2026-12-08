@@ -189,3 +189,24 @@ def test_failed_search_enable_is_reported(flow):
     assert session.active
     session.request_failed()
     assert events[-1] == ("failed", "Sign-in did not finish. Try again.")
+
+
+def test_select_waits_for_a_busy_dialog_instead_of_dropping_the_choice(qtbot, monkeypatch):
+    from aedrova.desktop import bud_oauth
+
+    calls = []
+    busy = {"value": True}
+
+    def run(operation, completed, **options):
+        if busy["value"]:
+            return False
+        calls.append(True)
+        completed({})
+        return True
+
+    session = bud_oauth.BudOAuth(None, run, "w")
+    session.state, session.deadline = "s" * 43, float("inf")
+    with qtbot.waitSignal(session.connected, timeout=3000):
+        session.select("r1")
+        busy["value"] = False
+    assert calls == [True]

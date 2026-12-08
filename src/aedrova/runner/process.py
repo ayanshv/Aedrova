@@ -177,7 +177,8 @@ class AppProcess:
         args = policy.check_command(command, self.project)
         if self.running:
             raise policy.Refusal("An app is already running. Stop it before starting another.")
-        self.lines.clear()
+        # A fresh buffer, so a previous run's reader cannot write into this run's log.
+        self.lines = collections.deque(maxlen=policy.MAX_LOG_LINES)
         self.command = command
         if sys.platform == "win32":
             self.process = self.start_windows(args, private_paths)
@@ -196,7 +197,9 @@ class AppProcess:
                 errors="replace",
             )
         self.started = time.monotonic()
-        threading.Thread(target=self.read_output, daemon=True).start()
+        threading.Thread(
+            target=self.read_output, args=(self.process.stdout, self.lines), daemon=True
+        ).start()
 
     def start_windows(self, args, private_paths=()):
         """Start the app in Codex's elevated Windows sandbox, inside a job Aedrova owns."""
@@ -239,10 +242,13 @@ class AppProcess:
             self.job = None  # taskkill still ends the tree on Stop
         return process
 
-    def read_output(self):
+    @staticmethod
+    def read_output(stream, lines):
+        """Keep the last output lines, read in bounded chunks so one huge line cannot stall."""
         try:
-            for line in self.process.stdout:
-                self.lines.append(line.rstrip()[:400])
+            with stream:
+                while chunk := stream.readline(4096):
+                    lines.append(chunk.rstrip()[:400])
         except (OSError, ValueError):
             pass
 

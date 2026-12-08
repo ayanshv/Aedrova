@@ -94,11 +94,53 @@ class BudStage(QWidget):
         return QRectF(self.area) if self.area is not None else QRectF(self.rect())
 
     def set_area(self, area):
-        """Lay the scene out inside part of the widget, so glows can spill past it."""
+        """Lay the scene out inside part of the widget, so glows can spill past it.
+
+        Scrolling moves the area and a new screen can change its height. Neither may stop a
+        Bud mid-glide: the motion in flight is carried along, and only a new width relays
+        the scene from scratch.
+        """
+        old = self.layout_rect() if self.area is not None else None
         self.area = QRectF(area)
-        if self.scene != "hidden":
+        if self.scene == "hidden":
+            return
+        if old is None:
             self.layout_scene(animate=False)
             self.set_tools(self.tool_order, animate=False, keep_states=True)
+            return
+        dx, dy = self.area.left() - old.left(), self.area.top() - old.top()
+        if dx or dy:
+            for item in (*self.buds.values(), *self.tools.values()):
+                for name, delta in (("x", dx), ("y", dy)):
+                    item[name].start += delta
+                    item[name].end += delta
+        if old.size() != self.area.size():
+            # A new screen height, or a scrollbar coming or going: send everything to its new
+            # spot without cutting short any glide in flight.
+            now = self.now()
+            moves = [
+                (self.buds[key], (("x", point.x()), ("y", point.y()), ("size", size)))
+                for key, (point, size, _opacity) in self.scene_targets().items()
+            ]
+            connected = [self.tool_states.get(key) == "connected" for key in self.tool_order]
+            moves += [
+                (self.tools[key], (("x", target.x()), ("y", target.y())))
+                for index, key in enumerate(self.tool_order)
+                if key in self.tools
+                for target in (self.tool_layout(index, len(self.tool_order), connected[index]),)
+            ]
+            for item, values in moves:
+                for name, value in values:
+                    tween = item[name]
+                    if abs(tween.end - value) < 0.5:
+                        continue
+                    if tween.moving(now):
+                        left = tween.begin + tween.duration - now
+                        tween.to(value, now, max(1.0, left), curve=tween.curve)
+                    else:
+                        tween.jump(value)
+        self.relaid.emit()
+        self.update()
 
     # ---- time -------------------------------------------------------------------------
 

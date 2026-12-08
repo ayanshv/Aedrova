@@ -7,8 +7,10 @@ still applies. Only the presentation is new.
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLineEdit,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -36,6 +38,9 @@ def wraps(widget):
 
 SAFE_NOTE = "Buds only see what you connect, and they ask before changing anything."
 NOT_ADMIN = "Only workspace owners or admins can configure Buds."
+TOOLS_LATER = "Tools can be added later from your Bud's settings."
+TOOLS_LOADING = "Loading tools…"
+TOOLS_FAILED = "Tools could not load. You can add them later from your Bud's settings."
 
 
 class Pages(QWidget):
@@ -113,6 +118,7 @@ class BudIntro(QWidget):
         self.rows, self.sessions, self.connected = {}, {}, set()
         self.connectors = []  # the tools a Bud can connect, from the connector service
         self.saving = None  # the row waiting for the draft to save
+        self.finishing = False  # "Add" was clicked and the Bud is being added
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -140,7 +146,20 @@ class BudIntro(QWidget):
         self.stage.relaid.connect(self.place_words)
         self.stage.hide()
         self.canvas = Canvas(self)
-        root.addWidget(self.canvas, 1)
+        # A short window scrolls the words (and the Buds painted behind them) instead of
+        # cutting off the buttons at the bottom.
+        self.scroller = QScrollArea(self)
+        self.scroller.setObjectName("BudIntroScroll")
+        self.scroller.setWidgetResizable(True)
+        self.scroller.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroller.viewport().setAutoFillBackground(False)
+        self.scroller.setStyleSheet(
+            "QScrollArea#BudIntroScroll, QScrollArea#BudIntroScroll > QWidget > QWidget "
+            "{ background: transparent; }"
+        )
+        self.scroller.setWidget(self.canvas)
+        root.addWidget(self.scroller, 1)
         body = QVBoxLayout(self.canvas)
         body.setContentsMargins(0, 0, 0, 12)
         body.setSpacing(0)
@@ -154,6 +173,8 @@ class BudIntro(QWidget):
         body.addStretch(1)
         words = QVBoxLayout(column)
         words.setContentsMargins(0, 0, 0, 0)
+        # Never shrink the column below what its words need; overlap reads as broken.
+        words.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)
         words.setSpacing(8)
         self.heading = label("", "heading")
         self.heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -177,6 +198,10 @@ class BudIntro(QWidget):
         words.addWidget(self.skip, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.quiet = wraps(label("", "muted", wrap=True))
         self.quiet.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # A known width gives the wrapped note its true height, so the layout never squeezes
+        # it up under the button; the extra space keeps it clearly apart from Continue.
+        self.quiet.setFixedWidth(COLUMN)
+        words.addSpacing(12)
         words.addWidget(self.quiet)
         self.capacity = label("", "muted")
         self.capacity.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -215,9 +240,7 @@ class BudIntro(QWidget):
         self.tool_list = QVBoxLayout(tools)
         self.tool_list.setContentsMargins(0, 0, 0, 0)
         self.tool_list.setSpacing(4)
-        self.empty_tools = wraps(
-            label("Tools can be added later from your Bud's settings.", "muted", wrap=True)
-        )
+        self.empty_tools = wraps(label(TOOLS_LATER, "muted", wrap=True))
         self.empty_tools.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.tool_list.addWidget(self.empty_tools)
         self.lock = wraps(label("", "muted", wrap=True))
@@ -234,10 +257,15 @@ class BudIntro(QWidget):
         self.name.setMaxLength(32)
         self.name.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.name.setAccessibleName("Bud name")
+        # Fixed, so the page layout can never squeeze the field and cut off its words.
+        self.name.setFixedHeight(44)
         self.name.textChanged.connect(self.name_changed)
         self.name.returnPressed.connect(self.go_next)
-        hint = label("You can change its look, color and working style later.", "muted", wrap=True)
+        hint = wraps(
+            label("You can change its look, color and working style later.", "muted", wrap=True)
+        )
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setFixedWidth(COLUMN)
         fields.addWidget(self.name)
         fields.addWidget(hint)
         self.extras.addWidget(naming)
@@ -250,6 +278,7 @@ class BudIntro(QWidget):
         self.sessions = {}
         self.clear_rows()
         self.connected = set()
+        self.finishing = False
         self.chosen = self.dialog.appearance.currentData()
         if self.chosen not in LOOKS:
             self.chosen = "builder"
@@ -261,24 +290,36 @@ class BudIntro(QWidget):
         self.stage.show()
         self.show_screen(0)
 
+    def use_connectors(self, providers):
+        """The tool list arrived, from the dialog's own load or from a request of ours."""
+        if self.connectors:
+            return  # keep the first list: rebuilding the rows would drop a sign-in under way
+        self.connectors = list(providers)
+        if self.step == 1:
+            self.fill_card()
+        elif self.step == 2:
+            self.fill_tools()
+
     def load_connectors(self):
         if self.connectors:
             return
+        if getattr(self.dialog, "connectors", None):
+            self.use_connectors(self.dialog.connectors)
+            return
         from aedrova.desktop import dots
 
-        def loaded(value):
-            self.connectors = list(value)
-            if self.step == 1:
-                self.fill_card()
-            elif self.step == 2:
-                self.fill_tools()
-
         # A read, not a change: it must not put the dialog's form into its loading state.
-        self.run(
-            lambda service: dots.client(service).request("/api/buds/connectors")["providers"],
-            loaded,
-            recovery=True,
-        )
+        # A busy dialog skips it, so try again shortly instead of leaving the list empty.
+        if (
+            self.run(
+                lambda service: dots.client(service).request("/api/buds/connectors")["providers"],
+                self.use_connectors,
+                recovery=True,
+            )
+            is False
+            and self.isVisible()
+        ):
+            QTimer.singleShot(300, self, self.load_connectors)
 
     def show_screen(self, step):
         forward = step >= self.step
@@ -425,6 +466,7 @@ class BudIntro(QWidget):
             row.state_changed.connect(self.row_changed)
             self.tool_list.insertWidget(index, row)
             self.rows[key] = row
+        self.empty_tools.setText(TOOLS_LATER if self.connectors else TOOLS_LOADING)
         self.empty_tools.setVisible(not keys)
         self.lock.setText(
             f"{specialty.label} sees only what you connect. It asks before it changes "
@@ -478,6 +520,11 @@ class BudIntro(QWidget):
         return True
 
     def request_failed(self):
+        self.finishing = False
+        # The dialog's own status line is hidden behind these screens; say it here instead.
+        self.status.setText(self.dialog.status.text())
+        if not self.connectors and self.step == 2:
+            self.empty_tools.setText(TOOLS_FAILED)
         if self.saving is not None:
             row, self.saving = self.saving, None
             row.cancel(self.dialog.status.text() or "Your Bud could not be saved. Try again.")
@@ -527,16 +574,47 @@ class BudIntro(QWidget):
             name = " ".join(self.name.text().split())
             if not name:
                 return
+            if dialog.job or dialog.pending:
+                # Still loading: show the add is under way and run it the moment it is free.
+                self.finishing = True
+                self.update_controls()
+                QTimer.singleShot(150, self, self.finish_when_free)
+                return
+            self.finishing = True
+            self.update_controls()
             dialog.name.setText(name)
             current = dialog.current()
             if current and not dialog.has_changes():
-                # Nothing to save, but read the Bud again so new connections are included.
-                dialog.after_save = lambda row: self.completed.emit(row or current)
-                dialog.refresh()
+                # Nothing to save. Sign-ins finished here are already known, so close now.
+                self.completed.emit(self.finished_row(current, current))
                 return
-            self.save_then(lambda row: row and self.completed.emit(row))
+            self.save_then(
+                lambda row: row and self.completed.emit(self.finished_row(current, row)),
+                reload=False,
+            )
 
-    def save_then(self, after):
+    def finish_when_free(self):
+        if not self.finishing or self.step != 3 or not self.isVisible():
+            return
+        self.finishing = False
+        self.go_next()
+
+    def finished_row(self, current, saved):
+        """The saved Bud with every tool known to be connected, without reading all Buds again."""
+        row = {**(current or {}), **saved}
+        connections = [
+            c for c in (current or {}).get("connections", []) if c.get("status") == "Connected"
+        ]
+        known = {c.get("provider") for c in connections}
+        connections += [
+            {"provider": key, "status": "Connected"}
+            for key in self.rows
+            if key in self.connected and key not in known
+        ]
+        row["connections"] = connections
+        return row
+
+    def save_then(self, after, *, reload=True):
         dialog = self.dialog
         done = []
 
@@ -544,9 +622,12 @@ class BudIntro(QWidget):
             done.append(True)
             after(row)
 
-        dialog.save_dot(on_saved=saved, next_step=None)
+        dialog.save_dot(on_saved=saved, next_step=None, reload=reload)
         if not done and not dialog.pending and not dialog.job:
+            # Nothing was sent (the name or another check failed): let them fix it and retry.
+            self.finishing = False
             self.status.setText(dialog.status.text())
+            self.update_controls()
 
     def update_controls(self):
         waiting = self.pending()
@@ -562,10 +643,17 @@ class BudIntro(QWidget):
             text = continue_label(names, len(self.rows))
         else:
             name = " ".join(self.name.text().split())
-            text = f"Add {name or 'your Bud'} to the workspace"
+            if self.finishing:
+                text = f"Adding {name}…"
+            else:
+                text = f"Add {name or 'your Bud'} to the workspace"
         self.primary.setText(text)
         self.primary.setAccessibleName(text)
-        self.primary.setEnabled(not waiting and (self.step != 3 or bool(self.name.text().strip())))
+        self.primary.setEnabled(
+            not waiting
+            and not (self.step == 3 and self.finishing)
+            and (self.step != 3 or bool(self.name.text().strip()))
+        )
         self.skip.setVisible(self.step == 2 and bool(self.rows) and not names)
         capacity = self.dialog.capacity
         self.capacity.setText(self.dialog.capacity_note.text() if capacity else "")

@@ -176,3 +176,15 @@ def test_a_released_row_ignores_its_old_session(make):
     row.release()
     oauth.connected.emit()
     assert row.state == "busy"
+
+
+def test_use_this_answers_at_once_while_the_service_connects(make):
+    row, _ = make({"id": "github", "name": "GitHub", "oauth_available": True})
+    oauth = FakeOAuth()
+    row.activate()
+    row.begin(oauth, "bud-1")
+    oauth.choose_resource.emit([{"id": "r1", "name": "team/app"}], False)
+    row.picker.setCurrentIndex(row.picker.findData("r1"))
+    row.use.click()
+    assert row.state == "busy" and not row.chooser.isVisible()
+    assert row.subtitle.text() == "Connecting team/app…"

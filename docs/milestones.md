@@ -4620,3 +4620,18 @@ PostHog and Google Analytics support Pulse and the Marketing Bud. Each needs its
 provider app, consent review, read-only scopes and live acceptance, and the owner's
 permission before implementation begins. The website hero shows their icons and
 labels them planned. Linear stays out unless the owner brings it back.
+
+## December 4: Bud onboarding rebuilt
+
+Creating a Bud is now four short screens (meet, pick, connect, name) inside the Bud
+dialog, then the Bud glides into the conversation and introduces itself to everyone.
+Design: `docs/superpowers/specs/2026-12-04-bud-onboarding-design.md`. Editing an
+existing Bud is unchanged. Tools connect in place through the same browser sign-in
+and service checks as the connector gallery.
+
+Owner action, required before release (not now): apply
+`supabase/migrations/202612040001_bud_introductions.sql` to the hosted Supabase
+project (SQL editor, or `supabase db push`). Until then, Buds are created normally
+but their introduction is not posted. Its SQL test runs in the release-candidate
+workflow; it could not run locally because Node 20+ is not installed. The installer
+stays on hold.

@@ -280,3 +280,145 @@ def test_a_second_new_bud_starts_with_a_clean_tool_list(intro, qtbot):
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     rows = dialog.intro.findChildren(ConnectRow)
     assert [row.provider["id"] for row in rows] == ["github"]
+
+
+def test_tools_still_load_when_the_dialog_was_busy_at_the_pick_screen(editor, qtbot):  # noqa: F811
+    dialog, *_ = editor
+    flow = dialog.intro
+    flow.connectors = []
+    dialog.connectors = None  # the dialog's own load did not bring the tool list
+    dialog.job = object()  # the Bud list is still loading when the person reaches the pick
+    flow.primary.click()
+    assert flow.step == 1 and not flow.connectors
+    dialog.job = None
+    qtbot.waitUntil(lambda: bool(flow.connectors), timeout=3000)
+    flow.stage.picked.emit("designer")
+    flow.primary.click()
+    assert list(flow.rows) == ["figma", "notion"]
+
+
+def test_tools_arrive_with_the_dialogs_first_load(editor, qtbot):  # noqa: F811
+    dialog, *_ = editor
+    # No separate request: the list comes back with the Buds, so it never waits its turn.
+    qtbot.waitUntil(lambda: bool(dialog.intro.connectors), timeout=3000)
+    assert [p["id"] for p in dialog.intro.connectors] == ["github", "figma", "notion"]
+
+
+def test_tools_screen_says_it_is_loading_instead_of_empty(editor, qtbot):  # noqa: F811
+    dialog, *_ = editor
+    flow = dialog.intro
+    flow.connectors = []
+    dialog.connectors = None
+    dialog.job = object()
+    flow.primary.click()
+    dialog.job = None
+    flow.connectors = []
+    flow.show_screen(2)
+    assert flow.empty_tools.text() == "Loading tools…"
+
+
+def test_finishing_closes_without_reloading_every_bud(intro, qtbot, monkeypatch):
+    dialog, rows, saved, window, status, opened = intro
+    to_connect(dialog, "designer")
+    flow = dialog.intro
+    flow.primary.click()
+    flow.name.setText("Wren")
+    reloads = []
+    monkeypatch.setattr(dialog, "refresh", lambda: reloads.append(True))
+    with qtbot.waitSignal(flow.completed, timeout=3000) as signal:
+        flow.primary.click()
+    assert signal.args[0]["name"] == "Wren" and reloads == []
+
+
+def test_add_while_the_dialog_is_busy_waits_then_finishes(intro, qtbot):
+    dialog, rows, saved, window, status, opened = intro
+    to_connect(dialog, "designer")
+    flow = dialog.intro
+    flow.primary.click()
+    flow.name.setText("Wren")
+    dialog.job = object()  # a reload is still running
+    flow.primary.click()
+    assert flow.primary.text() == "Adding Wren…" and not flow.primary.isEnabled()
+    with qtbot.waitSignal(flow.completed, timeout=3000) as signal:
+        dialog.job = None
+    assert signal.args[0]["name"] == "Wren"
+
+
+def test_the_note_under_continue_has_room_to_breathe(intro, qtbot):
+    dialog, *_ = intro
+    flow = dialog.intro
+    qtbot.waitUntil(lambda: flow.quiet.isVisible() and flow.quiet.height() > 0)
+    button = flow.primary.geometry()
+    note = flow.quiet.geometry()
+    assert note.top() - button.bottom() >= 20
+
+
+def test_a_refused_request_is_shown_not_hidden(intro):
+    dialog, *_ = intro
+    dialog.status.setText("Could not verify your workspace. Sign in again or retry shortly.")
+    dialog.request_failed()
+    assert dialog.intro.status.text() == (
+        "Could not verify your workspace. Sign in again or retry shortly."
+    )
+
+
+def test_the_name_field_is_tall_enough_for_its_words(intro, qtbot):
+    dialog, *_ = intro
+    to_connect(dialog, "designer")
+    flow = dialog.intro
+    flow.primary.click()
+    qtbot.waitUntil(lambda: flow.name.isVisible())
+    assert flow.name.height() >= flow.name.sizeHint().height()
+    assert flow.name.height() >= 44
+
+
+def test_a_late_first_load_never_sends_the_person_back_to_the_start(intro, qtbot):
+    dialog, rows, *_ = intro
+    flow = dialog.intro
+    flow.primary.click()
+    assert flow.step == 1
+    rows.clear()
+    dialog.refresh()
+    qtbot.waitUntil(lambda: not dialog.job and not dialog.pending)
+    assert flow.step == 1 and flow.isVisible()
+
+
+def test_continue_can_always_be_reached_on_a_short_window(intro, qtbot):
+    dialog, *_ = intro
+    to_connect(dialog, "builder")
+    flow = dialog.intro
+    dialog.resize(dialog.width(), 520)
+    qtbot.waitUntil(lambda: flow.height() <= 520)
+    flow.scroller.ensureWidgetVisible(flow.primary)
+    qtbot.wait(20)
+    top = flow.primary.mapTo(flow.scroller.viewport(), flow.primary.rect().topLeft()).y()
+    assert 0 <= top and top + flow.primary.height() <= flow.scroller.viewport().height()
+
+
+def test_the_bud_glides_between_screens_instead_of_jumping(intro, qtbot):
+    dialog, *_ = intro
+    flow = dialog.intro
+    dialog.resize(dialog.width(), 560)  # short enough that the tools screen has to scroll
+    flow.primary.click()
+    flow.stage.picked.emit("finance")
+    qtbot.wait(1200)  # let the pick settle
+    flow.primary.click()
+    qtbot.wait(60)  # the next screen lays out and the canvas resizes
+    bud = flow.stage.buds["finance"]
+    assert bud["y"].moving(flow.stage.now()) or bud["x"].moving(flow.stage.now())
+
+
+@pytest.mark.parametrize("height", [600, 640])
+def test_screens_three_and_four_glide_when_the_scrollbar_comes_and_goes(intro, qtbot, height):
+    dialog, *_ = intro
+    flow = dialog.intro
+    dialog.resize(dialog.width(), height)
+    flow.primary.click()
+    flow.stage.picked.emit("finance")
+    qtbot.wait(1200)
+    for _step in (2, 3):
+        flow.primary.click()
+        qtbot.wait(300)
+        bud, now = flow.stage.buds["finance"], flow.stage.now()
+        assert any(bud[name].moving(now) for name in ("x", "y", "size"))
+        qtbot.wait(1200)

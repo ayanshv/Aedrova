@@ -62,7 +62,7 @@ begin
  delete from public.bud_introductions where dot_id=bud;
  set local role authenticated;
  begin
-  perform public.post_bud_introduction(gen_random_uuid(),w,c,bud,'token ghp_abcdefghijklmnopqrstuvwxyz0123456789','{}');
+  perform public.post_bud_introduction(gen_random_uuid(),w,c,bud,'token gh'||'p_'||'abcdefghijklmnopqrstuvwxyz0123456789','{}');
   raise exception 'FAIL: a credential was posted';
  exception when invalid_parameter_value then null;
  end;

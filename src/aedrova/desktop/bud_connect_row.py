@@ -232,6 +232,9 @@ class ConnectRow(QFrame):
             self.subtitle.setText("Choose what it may read first.")
             self.fit_subtitle()
             return
+        # Saving the connection takes the service a few seconds; answer the click right away.
+        label = self.picker.currentText() if not self.link.isVisible() else resource
+        self.set_state("busy", subtitle=f"Connecting {label}…")
         self.oauth.select(resource)
 
     # ---- input ------------------------------------------------------------------------

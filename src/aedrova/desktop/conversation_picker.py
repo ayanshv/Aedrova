@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.dialogs import button, label
+from aedrova.dots.roles import shown_role
 
 
 class ConversationPicker(AppDialog):
@@ -65,7 +66,8 @@ class ConversationPicker(AppDialog):
             for p in people
         ]
         self.entries += [
-            ("Buds", b["name"], "bud", b["id"], b.get("role") or "AI teammate") for b in buds
+            ("Buds", b["name"], "bud", b["id"], shown_role(b.get("role")) or "AI teammate")
+            for b in buds
         ]
         from aedrova.desktop.bud_art import appearance, sprite
 
