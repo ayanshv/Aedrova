@@ -291,6 +291,7 @@ class ReviewDialog(AppDialog):
             self.job = None
             self.set_busy(False)
             self.status.setText("Connection busy. Try again shortly.")
+            self.state.emit("error", "Connection busy. Try again shortly.")
 
     @Slot(object)
     def job_finished(self, result):
@@ -527,6 +528,7 @@ class ReviewDialog(AppDialog):
 
     def revoke(self):
         self.cancelled.set()
+        self.state.emit("revoked", None)
         if self.evidence_dialog:
             self.evidence_dialog.reject()
         if self.preview:

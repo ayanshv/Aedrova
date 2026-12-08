@@ -108,6 +108,7 @@ def main():
         "keyring",
         "livekit.rtc",
         "livekit.protocol",
+        "pygments",
     ):
         command.extend(["--collect-all", module])
     for module in ("py3langid", "sacremoses"):

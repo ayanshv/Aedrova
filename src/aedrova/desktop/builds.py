@@ -1203,11 +1203,10 @@ class BuildDialog(AppDialog):
                 self.review_dialog.state.connect(queue.wake)
         return self.review_dialog
 
-    def open_review(self):
-        from aedrova.desktop.review import ReviewDialog
-
+    def review_allowed(self):
+        """The signed-in person and open workspace still own this finished build."""
         user = self.window.current_user()
-        if (
+        return bool(
             user
             and str(user.id) == self.user
             and self.window.workspace_id == self.workspace
@@ -1215,7 +1214,16 @@ class BuildDialog(AppDialog):
             and self.successful_build
             and not self.pending
             and not self.invalidated
-        ):
+        )
+
+    def open_review_panel(self):
+        if self.review_allowed():
+            self.window.open_review_panel(self)
+
+    def open_review(self):
+        from aedrova.desktop.review import ReviewDialog
+
+        if self.review_allowed():
             if self.review_dialog and not self.review_dialog.cancelled.is_set():
                 self.review_dialog.show()
                 self.review_dialog.raise_()
@@ -1833,7 +1841,7 @@ class BuildDialog(AppDialog):
 
             def review_current_build():
                 if self.generation == generation and not self.invalidated:
-                    self.open_review()
+                    self.open_review_panel()
                 elif queue and run_id and queue.identity() == self.user:
                     queue.show_history(selected_run=run_id)
                 else:

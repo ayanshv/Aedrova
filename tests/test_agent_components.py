@@ -176,7 +176,10 @@ def delivery_fixture(qtbot, review_count=2):
             self.review = None
             self.calls = []
             self.scope = SimpleNamespace(text=lambda: "PRIVATE\nRepository: team/app")
-            self.studio = SimpleNamespace(open_review=lambda: self.calls.append("open"))
+            self.studio = SimpleNamespace(
+                open_review=lambda: self.calls.append("open"),
+                open_review_panel=lambda: self.calls.append("panel"),
+            )
 
         def apply(self, *, confirmed=False):
             self.calls.append(("apply", confirmed))
@@ -214,6 +217,12 @@ def test_delivery_card_applies_only_after_its_own_confirmation(qtbot):
     assert dialog.calls == [("apply", True)]
     dialog.state.emit("applied", "/recovery")
     assert not card.apply_button.isVisible() and "Applied" in card.headline.text()
+
+
+def test_delivery_card_review_opens_the_docked_panel(qtbot):
+    dialog, card = delivery_fixture(qtbot)
+    card.review_button.click()
+    assert dialog.calls == ["panel"]
 
 
 def test_pull_request_needs_a_prepared_scope_then_a_separate_confirmation(qtbot):

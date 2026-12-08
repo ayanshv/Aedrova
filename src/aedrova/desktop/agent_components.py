@@ -1393,7 +1393,7 @@ class DeliveryCard(QFrame):
 
     # -- actions -------------------------------------------------------------
     def open_review(self):
-        self.dialog.studio.open_review()
+        self.dialog.studio.open_review_panel()
 
     def ask_apply(self):
         review = self.dialog.review

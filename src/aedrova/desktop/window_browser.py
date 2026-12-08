@@ -43,6 +43,7 @@ def set_browser_visible(window, visible):
         return
     if visible:
         window.select_tab(0)  # the panel sits beside the conversation
+        window.close_review_panel()  # one side panel at a time; the review reopens from chat
         window.chat_row.setStretchFactor(panel, BROWSER_SHARE)
         panel.show()
         (panel.deny if panel.pending is not None else panel.address).setFocus()

@@ -134,6 +134,12 @@ def icon(name, color):
         p.drawLine(6, 12, 12, 12)
         p.drawLine(15, 9, 18, 9)
         p.drawLine(16, 9, 16, 16)
+    elif name == "chevron_left":
+        p.drawLine(12, 5, 7, 10)
+        p.drawLine(7, 10, 12, 15)
+    elif name == "chevron_right":
+        p.drawLine(8, 5, 13, 10)
+        p.drawLine(13, 10, 8, 15)
     elif name == "close":
         p.drawLine(5, 5, 15, 15)
         p.drawLine(15, 5, 5, 15)
