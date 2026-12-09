@@ -4,7 +4,6 @@ Everything here shows work the app actually observed. Steps come from real phase
 commands, never from invented progress, and approvals and questions are real gates.
 """
 
-import html
 import json
 import math
 import re
@@ -47,12 +46,16 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from aedrova.agents import narration
 from aedrova.desktop import motion
 from aedrova.desktop.working_spot import WorkingSpot
 
 COUNT_MS = 500  # a finished build is rare enough to take its time
 STEP_GAP = 14  # room for the working spot to move between steps
 SUMMARY_GAP = 5  # a finished list has no spot, so it stays compact
+UPDATE_STYLE = "margin:0; line-height:150%;"
+STORY_END = 16  # below an open story, before the answer it led to
+STORY_GAP = 10  # between the agent's kept updates, so each reads as its own thought
 ICON_GAP = 12
 ACCENT = "#3D74FF"
 SUCCESS = "#2E9E6B"
@@ -968,7 +971,9 @@ class UpdateRow(QWidget):
         self.pending = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(74, self.LEAD if first else self.GAP, 20, self.GAP)
-        self.label = QLabel('<p style="margin:0; line-height:150%">' + html.escape(text) + "</p>")
+        self.label = QLabel(
+            '<p style="margin:0; line-height:150%">' + narration.rich(text) + "</p>"
+        )
         self.label.setWordWrap(True)
         self.label.setTextFormat(Qt.TextFormat.RichText)
         self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -1198,13 +1203,19 @@ class StepSummary(QWidget):
         self.toggle.toggled.connect(self.expand)
         column.addWidget(self.toggle)
         column.addWidget(self.list)
-        self.said = QLabel("\n\n".join(updates))  # what the agent told the person as it went
+        told = narration.story(updates)  # what the agent told the person as it went, once each
+        self.said = QLabel(
+            "".join(
+                f'<p style="{UPDATE_STYLE} margin-bottom:{STORY_GAP}px">{narration.rich(line)}</p>'
+                for line in told
+            )
+        )
         self.said.setWordWrap(True)
-        self.said.setTextFormat(Qt.TextFormat.PlainText)
+        self.said.setTextFormat(Qt.TextFormat.RichText)
         self.said.setProperty("role", "muted")
         self.said.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.said.setAccessibleName("What the agent said while it worked")
-        self.has_story = bool(updates)
+        self.has_story = bool(told)
         self.said.setVisible(False)
         column.addWidget(self.said)
         self.expand(False)
@@ -1218,6 +1229,8 @@ class StepSummary(QWidget):
         self.toggle.setText(self.title)
         self.list.setVisible(expanded)
         self.said.setVisible(expanded and self.has_story)
+        # Open, the story ends with room before the answer; folded, it stays one quiet line.
+        self.layout().setContentsMargins(0, 0, 0, STORY_END if expanded else 0)
         self.changed.emit()
 
 

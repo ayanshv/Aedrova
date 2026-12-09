@@ -114,6 +114,11 @@ class StepDots(QWidget):
         self.setFixedWidth(count * 14 + 9)  # ends at the last dot, level with the content
         self.setAccessibleName("Setup progress")
 
+    def set_count(self, count):
+        self.count = count
+        self.setFixedWidth(count * 14 + 9)
+        self.set_current(min(self.current, count - 1))
+
     def set_current(self, index):
         self.current = index
         self.setAccessibleDescription(f"Step {index + 1} of {self.count}")

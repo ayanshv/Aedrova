@@ -41,9 +41,14 @@ class BudWorkStep(QWidget):
 
     finished = Signal(dict)
     skipped = Signal()
+    changed = Signal()  # what Finish says or allows may have changed
 
-    def __init__(self, bud, workspace, profiles, monitors, *, admin=False, parent=None):
+    def __init__(
+        self, bud, workspace, profiles, monitors, *, admin=False, embedded=False, parent=None
+    ):
         super().__init__(parent)
+        # Embedded in the Bud intro, the intro scrolls, titles and supplies Finish and Skip.
+        self.embedded = embedded
         self.bud, self.workspace = dict(bud), workspace
         self.profiles, self.monitors = profiles, monitors
         self.admin = admin is True
@@ -73,8 +78,12 @@ class BudWorkStep(QWidget):
         column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 16, 0)
         column.setSpacing(0)
-        scroll.setWidget(body)
-        root.addWidget(scroll, 1)
+        if embedded:
+            column.setContentsMargins(0, 0, 0, 0)
+            root.addWidget(body)
+        else:
+            scroll.setWidget(body)
+            root.addWidget(scroll, 1)
 
         # What the Bud takes care of, and how it asks. Owners and admins only.
         self.heading = label("What should " + self.name + " take care of?", "title")
@@ -173,6 +182,12 @@ class BudWorkStep(QWidget):
         actions.addWidget(self.skip)
         actions.addWidget(self.finish)
         root.addLayout(actions)
+        if embedded:
+            self.status.setContentsMargins(0, 0, 0, 0)
+            self.status.hide()  # shown only while it has something to say
+            root.setSpacing(8)
+            self.skip.hide()
+            self.finish.hide()
         self.refresh()
 
     # What shows.
@@ -188,6 +203,10 @@ class BudWorkStep(QWidget):
         self.profile_part.setVisible(shown)
         for widget in self.profile_widgets:
             widget.setVisible(shown)
+        if self.embedded:
+            # The intro's heading asks the question this part would title.
+            self.heading.hide()
+            self.watch_question.setVisible(shown)
         profile_open = not self.busy and self.state["profile"] != "saved"
         for widget in (self.responsibilities, self.ask_consequential, self.ask_writes):
             widget.setEnabled(profile_open)
@@ -206,6 +225,7 @@ class BudWorkStep(QWidget):
         )
         self.finish.setEnabled(not self.busy and not self.done and not too_long)
         self.skip.setEnabled(not self.busy and not self.done)
+        self.changed.emit()
 
     def counted(self):
         count = len(self.responsibilities.text().strip())  # as Finish counts it
@@ -226,6 +246,9 @@ class BudWorkStep(QWidget):
 
     def set_status(self, text, *, error=False):
         self.status.setText(text)
+        if self.embedded:
+            self.status.setVisible(bool(text))
+            self.changed.emit()
         role = "error" if error else "muted"
         if self.status.property("role") != role:
             self.status.setProperty("role", role)
@@ -378,7 +401,7 @@ class BudWorkStep(QWidget):
         super().closeEvent(event)
 
 
-def build_work_step(parent, bud, clients, on_done):
+def build_work_step(parent, bud, clients, on_done, *, embedded=False):
     """The one hook onboarding calls. `clients` holds "workspace", "profiles" (ProfileClient),
     "monitors" (MonitorClient) and "admin" (True for workspace owners and admins). `on_done`
     gets the finished result, or None when the person skipped."""
@@ -388,6 +411,7 @@ def build_work_step(parent, bud, clients, on_done):
         clients["profiles"],
         clients["monitors"],
         admin=clients.get("admin") is True,
+        embedded=embedded,
         parent=parent,
     )
     step.finished.connect(on_done)

@@ -306,9 +306,9 @@ class DotDialog(AppDialog):
     def sync_connection_rows(self, rows):
         cache = getattr(self.window, "dot_connection_states", {})
         for row in rows:
-            cache[(self.user, row["id"], row["version"])] = {
-                "status": row["status"],
-                "last_sync": row["last_sync"],
+            cache[(self.user, row["id"], row.get("version"))] = {
+                "status": row.get("status"),
+                "last_sync": row.get("last_sync"),
             }
         self.window.dot_connection_states = cache
         self.window.account_dialog.snapshot["dots"] = [
@@ -516,6 +516,13 @@ class DotDialog(AppDialog):
         self.show_step(2)
         self.update_controls()
 
+    def reject(self):
+        intro = getattr(self, "intro", None)
+        if getattr(self, "intro_active", False) and intro is not None and intro.work is not None:
+            intro.finish_later()  # the Bud is already added: closing here skips its Work step
+            return
+        super().reject()
+
     def finish_later(self):
 
         self.deferred_setup = True
@@ -651,6 +658,12 @@ class DotDialog(AppDialog):
 
     def intro_done(self, row):
         self.intro_finished = True
+        # The intro saves without reloading every Bud, so hand its saved Bud to the
+        # conversation now: @mentions and the team list use the new name straight away.
+        self.rows = [r for r in self.rows if r.get("id") != row.get("id")] + [
+            {**row, "workspace_id": self.workspace}
+        ]
+        self.sync_connection_rows(self.rows)
         self.accept()
         from aedrova.desktop import bud_handoff
 
