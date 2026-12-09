@@ -1873,6 +1873,19 @@ class BuildDialog(AppDialog):
                 file_summary=summary,
                 open_changes=review_current_build if summary else None,
             )
+            if (
+                summary
+                and self.window.workspace_id == self.workspace
+                and not getattr(self, "bud", None)
+                and not getattr(self, "teammate", None)
+            ):
+                # A finished build shows its changes at once; this also takes the place
+                # of a browser panel the agent left open and empty.
+                def show_changes_now():
+                    if self.generation == generation and not self.invalidated:
+                        self.open_review_panel()
+
+                QTimer.singleShot(0, show_changes_now)
             on_branch = result.get("workspace") == "branch"
             controller = getattr(self.window, "browser_controller", None)
             pictures = list(result.get("screenshots", ()))

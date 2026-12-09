@@ -96,3 +96,20 @@ def test_adding_a_final_newline_shows_as_a_changed_row():
     change = Change("a.txt", FileVersion(b"a\nb"), FileVersion(b"a\nb\n"))
     kinds = [r.kind for r in rows(change)]
     assert kinds == ["context", "remove", "add"]
+
+
+def test_a_big_file_of_repeated_lines_is_diffed_quickly():
+    import time
+    from types import SimpleNamespace
+
+    old = "\n".join("}" if i % 3 else "  x" for i in range(2500))
+    new = "\n".join("}" if i % 3 else "  y" for i in range(2500))
+    change = SimpleNamespace(
+        path="a.js",
+        before=SimpleNamespace(data=old.encode()),
+        after=SimpleNamespace(data=new.encode()),
+    )
+    started = time.monotonic()
+    result = rows(change)
+
+    assert time.monotonic() - started < 3 and any(r.kind == "add" for r in result)

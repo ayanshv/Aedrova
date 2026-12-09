@@ -14,6 +14,7 @@ from pygments.util import ClassNotFound
 CONTEXT = 3
 FOLD_OVER = 6
 MAX_BYTES = 1024 * 1024
+EXACT_LINES = 1500  # past this, an exact diff of repetitive lines can take minutes
 
 
 @dataclass(frozen=True)
@@ -133,7 +134,9 @@ def rows(change):
     old_spans = line_spans(old_text, change.path) if old else []
     new_spans = line_spans(new_text, change.path) if new else []
     numbered = []
-    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    matcher = difflib.SequenceMatcher(
+        None, old, new, autojunk=len(old) + len(new) > EXACT_LINES
+    )
     for operation, a, b, c, d in matcher.get_opcodes():
         if operation == "equal":
             for i, j in zip(range(a, b), range(c, d), strict=True):
