@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QRectF
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QImage, QPainter
 
 from aedrova.desktop.bud_art import LOOKS, appearance, paint_bud, sprite
@@ -56,7 +56,16 @@ def test_blink_closes_eyes_without_squashing_body(qapp):
         open_eye, closed_eye = sprite(look).toImage(), blinking_sprite(look).toImage()
         assert open_eye != closed_eye
         assert open_eye.size() == closed_eye.size()
-        assert open_eye.pixelColor(100, 100) == closed_eye.pixelColor(100, 100)
+        first, second = open_eye.pixelColor(100, 100), closed_eye.pixelColor(100, 100)
+        # The generated open/closed source frames have slight lighting variation.
+        assert (
+            max(
+                abs(first.red() - second.red()),
+                abs(first.green() - second.green()),
+                abs(first.blue() - second.blue()),
+            )
+            <= 5
+        )
 
 
 def test_custom_colors_keep_full_resolution_and_exact_edge_opacity(qapp):
@@ -118,4 +127,22 @@ def test_closed_eyes_are_a_soft_dark_lid(qapp):
     darkest = min(closed.pixelColor(middle, line + dy).red() for dy in range(-2, 9))
     assert darkest < 90
     assert closed.pixelColor(middle, y + 4).red() > 150
-    assert open_eye.pixelColor(middle, y + 12).red() < 60
+    assert open_eye.pixelColor(middle, y + height // 2).red() < 60
+
+
+def test_generated_palette_uses_the_selected_matrix_frame(qapp):
+    from aedrova.desktop.bud_art import GENERATED_COLORS, blinking_sprite, generated_sheet
+
+    sheet = generated_sheet()
+    assert sheet.width() == 1536 and sheet.height() == 2560
+    for row, color in enumerate(("", *GENERATED_COLORS)):
+        for column, look in enumerate(LOOKS):
+            expected = sheet.copy(column * 256, row * 512, 256, 256).scaled(
+                512,
+                512,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            expected = expected.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+            assert sprite(look, color).toImage() == expected
+            assert blinking_sprite(look, color).toImage() != expected

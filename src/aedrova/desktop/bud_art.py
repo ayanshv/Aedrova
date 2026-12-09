@@ -63,7 +63,9 @@ def tinted_body(tile, look, target, base):
     target_hue = max(0.0, target.hslHueF())
 
     pivot = max(0.18, min(0.86, base_light + (target.lightnessF() - base_light) * 0.75))
-    saturation_rate = -math.log1p(-target.hslSaturationF() * 0.995) / max(0.1, base.hslSaturationF())
+    saturation_rate = -math.log1p(-target.hslSaturationF() * 0.995) / max(
+        0.1, base.hslSaturationF()
+    )
     for y in range(tile.height()):
         for x in range(tile.width()):
             pixel = tile.pixelColor(x, y)
@@ -102,16 +104,49 @@ def tinted_body(tile, look, target, base):
     return tile
 
 
+GENERATED_COLORS = ("#F06472", "#55CCA3", "#AD76E3", "#35383D")
+
+
+@lru_cache(maxsize=1)
+def generated_sheet():
+    return QImage(str(Path(__file__).parent / "assets/buds/buds-variants.png"))
+
+
+def generated_frame(look, color, blink=False):
+    """Read the selected generated frame without changing its color or highlights."""
+    original = color.upper() in {"", LEGACY_DEFAULT}
+    if original:
+        sheet = generated_sheet()
+        row = int(blink)
+    elif color.upper() in GENERATED_COLORS:
+        sheet = generated_sheet()
+        row = (GENERATED_COLORS.index(color.upper()) + 1) * 2 + int(blink)
+    else:
+        return None
+    if sheet.isNull():
+        return None
+    return QPixmap.fromImage(
+        sheet.copy(LOOKS.index(look) * 256, row * 256, 256, 256).scaled(
+            512,
+            512,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    )
+
+
 @lru_cache(maxsize=32)
 def sprite(look, color=""):
+    exact = generated_frame(look, color)
+    if exact is not None:
+        return exact
     index = LOOKS.index(look)
     if color.upper() in {"", LEGACY_DEFAULT}:
         color = BASE_COLORS[index]
-    atlas = atlas_image()
-    if atlas.isNull():
+    source = generated_frame(look, "")
+    if source is None:
         return QPixmap()
-    width, height = atlas.width() // 3, atlas.height() // 2
-    tile = atlas.copy((index % 3) * width, (index // 3) * height, width, height)
+    tile = source.toImage()
     if color.upper() != ATLAS_COLORS[index].upper():
         target = QColor(color)
         if target.isValid():
@@ -178,18 +213,21 @@ def paint_ground_shadow(p, side):
 
 
 EYES = {
-    "builder": ((257, 206, 26, 52), (317, 205, 24, 53)),
-    "designer": ((245, 199, 29, 59), (326, 196, 28, 62)),
-    "marketing": ((217, 202, 28, 56), (297, 203, 28, 55)),
-    "finance": ((252, 167, 24, 48), (322, 167, 22, 48)),
-    "research": ((230, 202, 26, 54), (296, 206, 26, 50)),
-    "product": ((211, 217, 24, 48), (269, 216, 24, 49)),
+    "builder": ((260, 210, 20, 44), (320, 208, 20, 46)),
+    "designer": ((248, 204, 24, 50), (330, 204, 22, 50)),
+    "marketing": ((220, 208, 24, 46), (300, 202, 24, 52)),
+    "finance": ((252, 170, 20, 42), (324, 172, 18, 38)),
+    "research": ((232, 210, 22, 44), (298, 208, 22, 46)),
+    "product": ((212, 222, 20, 40), (274, 220, 18, 42)),
 }
 
 
 @lru_cache(maxsize=32)
 def blinking_sprite(look, color=""):
     """Close only the eyes: fill them with adjacent satin, then draw a soft lid line."""
+    exact = generated_frame(look, color, blink=True)
+    if exact is not None:
+        return exact
     original = sprite(look, color)
     closed = original.copy()
     painter = QPainter(closed)
