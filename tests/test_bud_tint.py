@@ -2,25 +2,42 @@ import pytest
 
 from aedrova.desktop import bud_art
 
-# Where the tile (512 px square) shows body just under the Navigator's cap brim, and the cap.
-UNDER_BRIM = [(270, 224), (300, 226), (340, 224), (380, 226)]
-CAP = [(270, 150), (300, 150), (340, 160), (200, 170)]
-NAVY_HUE = 224
+# Points on each 512 px tile: the body, and clothes or props that must keep their own color.
+BODY_AND_CLOTHES = {
+    "builder": ([(300, 250), (330, 160)], [(190, 70), (250, 400)]),
+    "designer": ([(256, 100), (200, 140)], [(300, 330), (256, 380)]),
+    "marketing": ([(256, 140), (256, 330)], [(150, 300)]),
+    "finance": ([(260, 300), (300, 230)], [(200, 330), (160, 400)]),
+    "research": ([(265, 262), (330, 190)], [(300, 380), (180, 300)]),
+    "product": ([(250, 230), (256, 320)], [(160, 380)]),
+}
+COLORS = [("#E5484D", 358), ("#30A46C", 150), ("#8E4EC6", 271)]
 
 
 def hue_gap(pixel, degrees):
     return abs((pixel.hslHueF() * 360 - degrees + 180) % 360 - 180)
 
 
-@pytest.mark.parametrize("color,hue", [("#E5484D", 358), ("#30A46C", 150), ("#8E4EC6", 271)])
-def test_navigator_body_under_the_brim_takes_the_chosen_color(qapp, color, hue):
-    image = bud_art.sprite("builder", color).toImage()
-    for x, y in UNDER_BRIM:
-        assert hue_gap(image.pixelColor(x, y), hue) < 25, (x, y)
+def channel_gap(first, second):
+    return max(
+        abs(first.red() - second.red()),
+        abs(first.green() - second.green()),
+        abs(first.blue() - second.blue()),
+    )
 
 
-@pytest.mark.parametrize("color", ["#E5484D", "#30A46C", "#8E4EC6", "#111111"])
-def test_navigator_cap_stays_navy(qapp, color):
-    image = bud_art.sprite("builder", color).toImage()
-    for x, y in CAP:
-        assert hue_gap(image.pixelColor(x, y), NAVY_HUE) < 8, (x, y)
+@pytest.mark.parametrize("look", bud_art.LOOKS)
+@pytest.mark.parametrize("color,hue", COLORS)
+def test_body_takes_the_chosen_color(qapp, look, color, hue):
+    image = bud_art.sprite(look, color).toImage()
+    for x, y in BODY_AND_CLOTHES[look][0]:
+        assert hue_gap(image.pixelColor(x, y), hue) < 25, (look, x, y)
+
+
+@pytest.mark.parametrize("look", bud_art.LOOKS)
+@pytest.mark.parametrize("color", ["#E5484D", "#30A46C", "#8E4EC6", "#111111", "#FFFFFF"])
+def test_clothes_and_props_keep_their_own_colors(qapp, look, color):
+    original = bud_art.sprite(look).toImage()
+    image = bud_art.sprite(look, color).toImage()
+    for x, y in BODY_AND_CLOTHES[look][1]:
+        assert channel_gap(image.pixelColor(x, y), original.pixelColor(x, y)) < 14, (look, x, y)
