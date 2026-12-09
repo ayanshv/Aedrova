@@ -142,15 +142,14 @@ def reply(
     Poll cancellation even when the upstream connection is waiting for its first byte.
     The one retry is waiting for the run's turn (see turns); nothing was sent upstream then.
     """
-    options = (timeout, web, effort, wait_for_turn)
+    turn = {"wait_for_turn": wait_for_turn}
     try:
-        return asyncio.run(_reply(access, prompt, cancelled, emit, *options))
+        return asyncio.run(_reply(access, prompt, cancelled, emit, timeout, web, effort, **turn))
     except RuntimeError as exc:
         if not (web and str(exc).startswith(HOSTED_TOOLS_REFUSED)):
             raise
         # The service has no web search: answer without it rather than not at all.
-        options = (timeout, False, effort, wait_for_turn)
-        return asyncio.run(_reply(access, prompt, cancelled, emit, *options))
+        return asyncio.run(_reply(access, prompt, cancelled, emit, timeout, False, effort, **turn))
 
 
 def reply_request(access, prompt, web=False, effort="low"):

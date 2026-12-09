@@ -69,7 +69,7 @@ def test_a_service_without_web_search_still_answers(monkeypatch):
 
     asked = []
 
-    async def respond(access, prompt, cancelled, emit, timeout, web, effort):
+    async def respond(access, prompt, cancelled, emit, timeout, web, effort, **_turn):
         asked.append(web)
         if web:
             raise RuntimeError(HOSTED_TOOLS_REFUSED + " in this beta gateway.")
