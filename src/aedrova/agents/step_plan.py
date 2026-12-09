@@ -63,7 +63,15 @@ def steps_for(access, request, flow, cancelled):
     if access is None or not request.strip() or credential_rules(request.encode()):
         return []
     try:
-        text = reply(access, plan_prompt(request, flow), cancelled, timeout=TIMEOUT, effort="low")
+        # Never wait for the run's turn: the checklist must not hold up the work itself.
+        text = reply(
+            access,
+            plan_prompt(request, flow),
+            cancelled,
+            timeout=TIMEOUT,
+            effort="low",
+            wait_for_turn=False,
+        )
         return parse_steps(text)
     except Exception:
         return []

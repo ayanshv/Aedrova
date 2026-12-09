@@ -14,7 +14,10 @@ import http.client
 import http.server
 import json
 import threading
+import time
 from urllib.parse import urlsplit
+
+from aedrova.agents import turns
 
 SEPARATOR = "__"
 HOP_BY_HOP = {"host", "content-length", "connection", "transfer-encoding", "accept-encoding"}
@@ -105,10 +108,25 @@ class Relay(http.server.BaseHTTPRequestHandler):
                 if upstream.scheme == "https"
                 else http.client.HTTPConnection
             )
-            connection = connection_class(upstream.netloc, timeout=900)
-            try:
+            give_up = time.monotonic() + turns.WAIT_SECONDS
+            while True:
+                refused = None
+                connection = connection_class(upstream.netloc, timeout=900)
                 connection.request("POST", self.path, body=raw, headers=headers)
                 response = connection.getresponse()
+                if response.status != 403 or time.monotonic() >= give_up:
+                    break
+                refused = response.read()
+                try:
+                    message = json.loads(refused).get("error")
+                except (ValueError, AttributeError):
+                    message = None
+                if not turns.is_busy(message):
+                    break
+                # The step checklist holds this run's one request; the build waits its turn.
+                connection.close()
+                time.sleep(turns.POLL_SECONDS)
+            try:
                 self.send_response(response.status)
                 streaming = "text/event-stream" in (response.getheader("content-type") or "")
                 for key, value in response.getheaders():
@@ -118,7 +136,8 @@ class Relay(http.server.BaseHTTPRequestHandler):
                     self.end_headers()
                     self.relay_events(response, names)
                 else:
-                    payload = response.read()
+                    # A refusal already read above passes through as it came.
+                    payload = response.read() if refused is None else refused
                     try:
                         payload = json.dumps(restore_names(json.loads(payload), names)).encode()
                     except ValueError:
