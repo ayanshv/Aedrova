@@ -96,10 +96,12 @@ def test_calls_in_a_reply_get_their_group_back():
 
 class Upstream(http.server.BaseHTTPRequestHandler):
     seen = []
+    raw = []
     mode = "stream"
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["content-length"]))
+        Upstream.raw.append(body)
         Upstream.seen.append((self.path, dict(self.headers), json.loads(body)))
         if Upstream.mode == "busy" and len(Upstream.seen) == 1:
             self.send_response(403)
@@ -138,7 +140,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
 def proxy():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    Upstream.seen, Upstream.mode = [], "stream"
+    Upstream.seen, Upstream.raw, Upstream.mode = [], [], "stream"
     running = FlattenProxy(f"http://127.0.0.1:{server.server_port}/api/v1")
     local = running.start()
     yield local
@@ -197,3 +199,16 @@ def test_a_busy_run_is_retried_until_its_turn(proxy, monkeypatch):
     assert response.status == 200
     response.read()
     assert len(Upstream.seen) == 2
+
+
+def test_requests_reach_the_service_without_firewall_triggers(proxy):
+    text = "migrate; DROP TABLE users; read ../../../etc/passwd"
+    request = urllib.request.Request(
+        proxy + "/responses",
+        data=json.dumps({"input": text}).encode(),
+        headers={"Authorization": "Bearer token-1", "Content-Type": "application/json"},
+    )
+    urllib.request.urlopen(request, timeout=10).read()
+    _path, _headers, body = Upstream.seen[0]
+    assert body["input"] == text
+    assert b"; DROP" not in Upstream.raw[0] and b"../" not in Upstream.raw[0]

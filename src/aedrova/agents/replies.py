@@ -6,7 +6,7 @@ import re
 
 import httpx
 
-from aedrova.agents import turns
+from aedrova.agents import edge_safe, turns
 from aedrova.agents.runtime import HOSTED_TOOLS_REFUSED, BuildCancelled
 
 
@@ -187,6 +187,35 @@ def reply_request(access, prompt, web=False, effort="low"):
     return path, body
 
 
+def refusal_without_reason(status, raw, ray=""):
+    """What to tell someone when the service refused a reply but gave no readable reason.
+
+    The cause is rarely their plan: a firewall page, an expired run, a busy or failing service.
+    """
+    page = re.search(rb"(?i)<!doctype html|<html[\s>]", raw)
+    if page:
+        found = ray or (
+            m[1].decode()
+            if (m := re.search(rb"(?i)(?:cf-ray|ray id):\s*([0-9a-f]{8,}(?:-[A-Z]{3})?)", raw))
+            else ""
+        )
+        return (
+            "The AI service’s hosting blocked this request before it reached your workspace. "
+            "Send it again. If it keeps happening, send this to support"
+            + (f": Reference {found}." if found else " with the time it happened.")
+        )
+    if status in (401, 403):
+        return (
+            "This AI request was refused without a reason. Send it again. If it keeps "
+            "happening, tell your workspace owner."
+        )
+    if status == 429:
+        return "The AI service is busy right now. Wait a moment and ask again."
+    if status >= 500:
+        return "The AI service had a problem. Try again in a moment."
+    return "AI could not answer this time. Try again in a moment."
+
+
 async def _reply(
     access, prompt, cancelled, emit, timeout, web=False, effort="low", wait_for_turn=True
 ):
@@ -211,8 +240,11 @@ async def _reply(
             client.stream(
                 "POST",
                 access.base_url + path,
-                json=body,
-                headers={"Authorization": "Bearer " + access.token},
+                content=edge_safe.encode(body),
+                headers={
+                    "Authorization": "Bearer " + access.token,
+                    "Content-Type": "application/json",
+                },
             ) as response,
         ):
             if response.status_code != 200:
@@ -231,7 +263,9 @@ async def _reply(
                 if isinstance(message, str) and message.strip() and access.token not in message:
                     raise RuntimeError(message[:350])
                 raise RuntimeError(
-                    "AI could not authorize this reply. Check your team’s plan and retry."
+                    refusal_without_reason(
+                        response.status_code, bytes(raw), response.headers.get("cf-ray", "")
+                    )
                 )
             async for line in response.aiter_lines():
                 size += len(line.encode())
