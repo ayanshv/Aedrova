@@ -193,6 +193,7 @@ def test_partial_development_configuration_fails_closed(monkeypatch):
         (False, "https://stage-example.supabase.co", True),
         (True, "https://stage-example.supabase.co", False),
         (False, "https://cpelagtufyocepnqcqqd.supabase.co", False),
+        (False, "https://auth.aedrova.com", False),
     ],
 )
 def test_source_staging_context_override_cannot_enable_public_build(

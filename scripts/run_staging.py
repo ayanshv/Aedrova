@@ -20,6 +20,7 @@ PRODUCTION_HOSTS = {
     "www.aedrova.com",
     "aedrova-connectors.onrender.com",
     "cpelagtufyocepnqcqqd.supabase.co",
+    "auth.aedrova.com",
 }
 
 
