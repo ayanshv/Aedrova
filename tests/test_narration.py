@@ -265,3 +265,53 @@ def test_the_story_does_not_leak_into_the_next_run(qtbot, tmp_path):
     feed.finish_with_result("Next run done.")
     summary = getattr(feed.reply_row, "step_summary", None)
     assert summary is None or "An old update." not in summary.said.text()
+
+
+def test_citation_tags_never_reach_the_person():
+    text = (
+        "The outcome is a small calculator. "
+        "(message:cdb084a6-d337-46a5-ba13-93e958e8c0f8, "
+        "message:9f1c2b3a-1111-2222-3333-444455556666)"
+    )
+    assert narration.clip(text) == "The outcome is a small calculator."
+    assert narration.clip("Read the brief [meeting:ab12cd34ef] first.") == "Read the brief first."
+
+
+def test_a_cut_off_citation_is_removed_too():
+    text = "Plain HTML only, so it runs anywhere. (message:cdb084a6-d337-46a5-ba13, message…"
+    assert narration.clip(text) == "Plain HTML only, so it runs anywhere."
+
+
+def test_the_story_drops_repeated_updates():
+    told = narration.story(
+        [
+            "I'll read the workspace evidence now.",
+            "I'll read the workspace evidence now.",
+            "I found an empty repo.",
+            "  I found an empty repo. ",
+        ]
+    )
+    assert told == ["I'll read the workspace evidence now.", "I found an empty repo."]
+
+
+def test_code_in_an_update_is_set_as_code_not_backticks():
+    shown = narration.rich("Writing `index.html` and <b>bold</b> now.")
+    assert "`" not in shown
+    assert "index.html</code>" in shown
+    assert "<b>" not in shown and "&lt;b&gt;" in shown
+
+
+def test_the_kept_story_sets_code_as_code(qtbot, tmp_path):
+    feed = finished_feed(qtbot, tmp_path, ["I'm writing `script.js` now."])
+    shown = feed.reply_row.step_summary.said.text()
+    assert "script.js</code>" in shown and "`" not in shown
+
+
+def test_the_open_story_is_set_apart_from_the_answer_below(qtbot, tmp_path):
+    feed = finished_feed(qtbot, tmp_path, ["I read the project first.", "Then I built it."])
+    summary = feed.reply_row.step_summary
+    summary.toggle.setChecked(True)
+    # the answer that follows starts a new thought, not another update
+    assert summary.layout().contentsMargins().bottom() >= 12
+    summary.toggle.setChecked(False)
+    assert summary.layout().contentsMargins().bottom() == 0  # folded stays compact

@@ -2,11 +2,26 @@
 
 from __future__ import annotations
 
+import html
 import re
 
 MARK = "Update: "
 LIMIT = 240
 SENTENCES = 2
+# Source tags the agent cites for Aedrova's checks, such as (message:<id>) or [meeting:<id>].
+# They prove the plan; a person reading along has no use for them. A tag cut off by the
+# length limit runs to the end of the line, so it goes too.
+CITATION = re.compile(
+    r"\s*[(\[]\s*(?:message|meeting|file|chat|channel|thread|doc|document|project|source)"
+    r"\s*[:#][^)\]]*(?:[)\]]|$)",
+    re.IGNORECASE,
+)
+CODE = re.compile(r"`([^`\n]+)`")
+# The same faces the review panel sets code in, slightly smaller so it sits in the line.
+CODE_HTML = (
+    "<code style=\"font-family:'SF Mono','Menlo','Cascadia Mono','Consolas',monospace;"
+    ' font-size:92%">\\1</code>'
+)
 
 
 def mark(text):
@@ -33,9 +48,25 @@ def clip(text):
     """At most two short sentences of plain prose. Code, lists and walls of text are not updates."""
     text = str(text)
     text = text[: text.find("AEDROVA_")] if "AEDROVA_" in text else text  # protocol, not prose
-    text = " ".join(text.split())
+    text = " ".join(CITATION.sub("", text).split())
     if not text or "```" in text:
         return ""
     sentences = re.split(r"(?<=[.!?])\s+", text)
     short = " ".join(sentences[:SENTENCES])
     return short if len(short) <= LIMIT else short[: LIMIT - 1].rstrip() + "…"
+
+
+def story(updates):
+    """What the agent said as it went, each thing once, in the order it was said."""
+    told, seen = [], set()
+    for update in updates:
+        line = " ".join(str(update).split())
+        if line and line.casefold() not in seen:
+            seen.add(line.casefold())
+            told.append(line)
+    return told
+
+
+def rich(text):
+    """An update as safe rich text: file names and commands in `backticks` read as code."""
+    return CODE.sub(CODE_HTML, html.escape(str(text), quote=False))
