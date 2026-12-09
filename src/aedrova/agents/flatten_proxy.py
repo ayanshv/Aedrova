@@ -17,7 +17,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from aedrova.agents import turns
+from aedrova.agents import edge_safe, turns
 
 SEPARATOR = "__"
 HOP_BY_HOP = {"host", "content-length", "connection", "transfer-encoding", "accept-encoding"}
@@ -95,7 +95,7 @@ class Relay(http.server.BaseHTTPRequestHandler):
             raw = self.rfile.read(int(self.headers.get("content-length") or 0))
             try:
                 body, names = flatten_request(json.loads(raw))
-                raw = json.dumps(body).encode()
+                raw = edge_safe.encode(body)
             except ValueError:
                 names = {}  # not JSON: the service will refuse it itself
             headers = {

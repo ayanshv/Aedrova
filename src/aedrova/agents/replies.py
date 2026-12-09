@@ -6,7 +6,7 @@ import re
 
 import httpx
 
-from aedrova.agents import turns
+from aedrova.agents import edge_safe, turns
 from aedrova.agents.runtime import HOSTED_TOOLS_REFUSED, BuildCancelled
 
 
@@ -240,8 +240,11 @@ async def _reply(
             client.stream(
                 "POST",
                 access.base_url + path,
-                json=body,
-                headers={"Authorization": "Bearer " + access.token},
+                content=edge_safe.encode(body),
+                headers={
+                    "Authorization": "Bearer " + access.token,
+                    "Content-Type": "application/json",
+                },
             ) as response,
         ):
             if response.status_code != 200:
