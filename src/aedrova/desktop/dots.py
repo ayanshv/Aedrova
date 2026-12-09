@@ -516,6 +516,13 @@ class DotDialog(AppDialog):
         self.show_step(2)
         self.update_controls()
 
+    def reject(self):
+        intro = getattr(self, "intro", None)
+        if getattr(self, "intro_active", False) and intro is not None and intro.work is not None:
+            intro.finish_later()  # the Bud is already added: closing here skips its Work step
+            return
+        super().reject()
+
     def finish_later(self):
 
         self.deferred_setup = True

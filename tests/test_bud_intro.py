@@ -3,9 +3,9 @@
 import pytest
 from test_bud_setup import editor  # noqa: F401  (shared fixture)
 
-from aedrova.desktop import bud_oauth
+from aedrova.desktop import bud_intro, bud_oauth
 from aedrova.desktop.bud_art import BASE_COLORS, LOOKS
-from aedrova.desktop.bud_intro import CONNECT, NAME
+from aedrova.desktop.bud_intro import CONNECT, NAME, WORK
 from aedrova.desktop.dots import BUD_LIMIT, DotDialog
 
 ORIGIN, STATE = "http://127.0.0.1:8090", "b" * 43
@@ -32,6 +32,7 @@ def intro(editor, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(bud_oauth, "client", lambda service: API())
     monkeypatch.setattr(bud_oauth, "connector_origin", lambda: ORIGIN)
+    monkeypatch.setattr(bud_intro, "find_tasks", lambda service: None)  # Bud tasks off
     monkeypatch.setattr(
         bud_oauth.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True
     )
@@ -199,7 +200,7 @@ def test_name_screen_needs_a_name_and_saves_it(intro, qtbot):
     assert signal.args[0]["name"] == "Wren"
 
 
-def test_finishing_closes_setup_and_hands_the_bud_to_the_conversation(intro, monkeypatch):
+def test_finishing_closes_setup_and_hands_the_bud_to_the_conversation(intro, monkeypatch, qtbot):
     dialog, rows, saved, window, status, opened = intro
     handed = []
     monkeypatch.setattr(
@@ -209,6 +210,7 @@ def test_finishing_closes_setup_and_hands_the_bud_to_the_conversation(intro, mon
     to_connect(dialog, "designer", name="Wren")
     flow = dialog.intro
     flow.primary.click()
+    qtbot.waitUntil(lambda: not dialog.isVisible())  # once it knows Bud tasks are off
     assert not dialog.isVisible() and dialog.result() == dialog.DialogCode.Accepted
     assert handed == [("Wren", dialog.owner_first_name())]
 
@@ -472,3 +474,76 @@ def test_naming_creates_the_bud_so_connect_goes_straight_to_sign_in(intro):
     dialog.intro.rows["figma"].activate()
     assert len(saved) == 1 and reloads == []
     assert opened == [ORIGIN + "/buds/authorize/" + STATE]
+
+
+class Tasks:
+    api = object()
+
+
+def with_work(monkeypatch, dialog):
+    from test_bud_work_step import FakeMonitors, FakeProfiles
+
+    profiles, monitors = FakeProfiles(), FakeMonitors()
+    monkeypatch.setattr(bud_intro, "find_tasks", lambda service: Tasks())
+    monkeypatch.setattr(bud_intro, "profile_client", lambda tasks: profiles)
+    monkeypatch.setattr(bud_intro, "monitor_client", lambda tasks: monitors)
+    dialog.intro.check_tasks()  # the intro asked when it opened, before this patch
+    return profiles, monitors
+
+
+def to_work(dialog, qtbot):
+    to_connect(dialog, "finance", name="Wren")
+    flow = dialog.intro
+    qtbot.waitUntil(lambda: flow.tasks_known)
+    flow.primary.click()
+    qtbot.waitUntil(lambda: flow.step == WORK)
+    return flow
+
+
+def test_with_bud_tasks_on_adding_opens_the_work_screen(intro, qtbot, monkeypatch):
+    dialog, rows, saved, *_ = intro
+    with_work(monkeypatch, dialog)
+    flow = to_work(dialog, qtbot)
+    assert flow.heading.text() == "What should Wren take care of?"
+    assert flow.marks.count == 5 and flow.primary.text() == "Finish"
+    assert flow.skip.isVisible() and not flow.back.isVisible()
+    assert flow.work.watch_yes.isVisible()  # the daily update is offered here
+    assert not flow.work.finish.isVisible()  # one set of buttons: the intro's
+
+
+def test_finishing_the_work_screen_saves_it_then_the_bud_arrives(intro, qtbot, monkeypatch):
+    dialog, rows, saved, *_ = intro
+    profiles, monitors = with_work(monkeypatch, dialog)
+    flow = to_work(dialog, qtbot)
+    flow.work.responsibilities.setText("Watch the revenue numbers")
+    with qtbot.waitSignal(flow.completed, timeout=3000) as signal:
+        flow.primary.click()
+    assert profiles.saves and signal.args[0]["name"] == "Wren"
+    assert len(saved) == 1  # the work screen never re-saves the Bud's settings
+
+
+def test_skipping_the_work_screen_still_brings_the_bud_in(intro, qtbot, monkeypatch):
+    dialog, *_ = intro
+    profiles, monitors = with_work(monkeypatch, dialog)
+    flow = to_work(dialog, qtbot)
+    with qtbot.waitSignal(flow.completed, timeout=3000):
+        flow.skip.click()
+    assert not profiles.saves and not monitors.created
+
+
+def test_closing_on_the_work_screen_still_brings_the_bud_in(intro, qtbot, monkeypatch):
+    dialog, *_ = intro
+    with_work(monkeypatch, dialog)
+    flow = to_work(dialog, qtbot)
+    with qtbot.waitSignal(flow.completed, timeout=3000):
+        flow.later.click()
+    assert dialog.intro_finished
+
+
+def test_with_bud_tasks_off_adding_finishes_at_once(intro, qtbot):
+    dialog, *_ = intro
+    to_connect(dialog, "finance", name="Wren")
+    flow = dialog.intro
+    with qtbot.waitSignal(flow.completed, timeout=3000):
+        flow.primary.click()
+    assert flow.step == CONNECT and flow.marks.count == 4

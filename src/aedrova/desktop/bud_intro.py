@@ -25,8 +25,30 @@ from aedrova.desktop.dialogs import button, label
 
 # The name comes before the tools: connecting creates the Bud, and any later save would
 # move its settings version on and leave the tools it just connected needing sign-in again.
-NAME, CONNECT = 2, 3
-SCENES = ("meet", "pick", "name", "connect")
+NAME, CONNECT, WORK = 2, 3, 4
+SCENES = ("meet", "pick", "name", "connect", "name")
+TASKS_WAIT = 3.0  # seconds "Add" waits to learn whether the server runs Bud tasks
+
+
+def find_tasks(service):
+    """The server's Bud task client when Bud tasks are on, otherwise None (network call)."""
+    from aedrova.desktop.bud_chat import task_client
+
+    return task_client(service)
+
+
+def profile_client(tasks):
+    from aedrova.desktop.bud_chat import profile_client as make
+
+    return make(tasks)
+
+
+def monitor_client(tasks):
+    from aedrova.desktop.bud_chat import monitor_client as make
+
+    return make(tasks)
+
+
 COLUMN = 460
 
 
@@ -122,6 +144,9 @@ class BudIntro(QWidget):
         self.connectors = []  # the tools a Bud can connect, from the connector service
         self.saving = None  # the row waiting for the draft to save
         self.finishing = False  # "Add" was clicked and the Bud is being added
+        # The Work screen (what the Bud takes care of, its daily update) needs Bud tasks.
+        self.tasks, self.tasks_known, self.tasks_call = None, False, None
+        self.work, self.added_row, self.added_by = None, None, 0.0
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -135,7 +160,7 @@ class BudIntro(QWidget):
         self.marks = StepDots(4)
         self.later = button("Finish later")
         self.later.setObjectName("BudBack")
-        self.later.clicked.connect(dialog.finish_later)
+        self.later.clicked.connect(self.finish_later)
         top.addWidget(self.back)
         top.addStretch()
         top.addWidget(self.marks)
@@ -197,7 +222,7 @@ class BudIntro(QWidget):
         words.addWidget(self.primary)
         self.skip = button("Skip for now")
         self.skip.setObjectName("BudBack")
-        self.skip.clicked.connect(self.go_next)
+        self.skip.clicked.connect(self.skip_work)
         words.addWidget(self.skip, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.quiet = wraps(label("", "muted", wrap=True))
         self.quiet.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -270,8 +295,13 @@ class BudIntro(QWidget):
         hint.setFixedWidth(COLUMN)
         fields.addWidget(self.name)
         fields.addWidget(hint)
-        self.extras.addWidget(naming)  # pages follow the screens: name, then tools
+        self.extras.addWidget(naming)  # pages follow the screens: name, tools, then work
         self.extras.addWidget(tools)
+        self.work_page = QWidget(self.extras)
+        self.work_page.setMinimumWidth(COLUMN)  # the column's layout would narrow to its form
+        self.work_box = QVBoxLayout(self.work_page)
+        self.work_box.setContentsMargins(0, 0, 0, 0)
+        self.extras.addWidget(self.work_page)
 
     # ---- flow -------------------------------------------------------------------------
 
@@ -282,6 +312,10 @@ class BudIntro(QWidget):
         self.clear_rows()
         self.connected = set()
         self.finishing = False
+        self.drop_work()
+        self.added_row = None
+        self.marks.set_count(4)
+        self.check_tasks()
         self.chosen = self.dialog.appearance.currentData()
         if self.chosen not in LOOKS:
             self.chosen = "builder"
@@ -336,6 +370,11 @@ class BudIntro(QWidget):
                 "Who should join first?",
                 "What should we call it?",
                 f"Give {self.bud_name() or label_text} its tools",
+                (
+                    f"What should {self.bud_name()} take care of?"
+                    if self.work and self.work.profile_shown()
+                    else f"Anything for {self.bud_name()} to keep an eye on?"
+                ),
             )[step]
         )
         self.lede.setText(
@@ -345,6 +384,7 @@ class BudIntro(QWidget):
                 "Pick a specialty. You can add more Buds later.",
                 "Mention its name with @ in any conversation to bring it in.",
                 "Connect what it should know about. Each one is optional.",
+                "Everything here is optional, and you can change it later in its profile.",
             )[step]
         )
         self.extras.setCurrentIndex(step)
@@ -361,6 +401,8 @@ class BudIntro(QWidget):
             self.stage.say(f"Call me {self.name.text().strip() or '…'}?")
         elif step == CONNECT:
             self.fill_tools()
+        elif step == WORK:
+            self.stage.say("I can keep an eye on things for you.")
         self.place_words()
         if forward and step and not motion.reduced():
             motion.fade_in(self.column, motion.SLOW)
@@ -557,13 +599,17 @@ class BudIntro(QWidget):
         self.update_controls()
 
     def go_back(self):
-        if self.step > 0 and not self.pending():
+        if 0 < self.step < WORK and not self.pending():
             self.show_screen(self.step - 1)
 
     def go_next(self):
         if self.pending():
             return
         dialog = self.dialog
+        if self.step == WORK:
+            if self.work is not None:
+                self.work.finish_step()
+            return
         self.status.clear()
         if self.step == 0:
             self.show_screen(1)
@@ -607,12 +653,113 @@ class BudIntro(QWidget):
             current = dialog.current()
             if current and not dialog.has_changes():
                 # Nothing to save. Sign-ins finished here are already known, so close now.
-                self.completed.emit(self.finished_row(current, current))
+                self.added(self.finished_row(current, current))
                 return
             self.save_then(
-                lambda row: row and self.completed.emit(self.finished_row(current, row)),
+                lambda row: row and self.added(self.finished_row(current, row)),
                 reload=False,
             )
+
+    # ---- the Work screen -----------------------------------------------------------------
+
+    def check_tasks(self):
+        """Learn early, off the GUI thread, whether the server runs Bud tasks."""
+        from PySide6.QtCore import QThreadPool
+
+        from aedrova.desktop.bud_task_view import Call
+
+        self.tasks, self.tasks_known = None, False
+        account = getattr(getattr(self.dialog, "window", None), "account_dialog", None)
+        service = getattr(account, "service", None)
+        call = self.tasks_call = Call(lambda: find_tasks(service))
+
+        def answered(result):
+            if self.tasks_call is not call:
+                return
+            self.tasks, self.tasks_known = result.get("value"), True
+            if self.tasks is not None:
+                self.marks.set_count(5)
+
+        call.signals.result.connect(answered)
+        QThreadPool.globalInstance().start(call)
+
+    def added(self, row):
+        """The Bud is in the workspace. With Bud tasks on, ask about its work first."""
+        import time
+
+        self.added_row = row
+        self.added_by = time.monotonic() + TASKS_WAIT
+        self.after_added()
+
+    def after_added(self):
+        import time
+
+        if not self.isVisible() or self.added_row is None:
+            return
+        if not self.tasks_known and time.monotonic() < self.added_by:
+            QTimer.singleShot(100, self, self.after_added)
+            return
+        if self.tasks is None:
+            self.completed.emit(self.added_row)
+            return
+        from aedrova.desktop.bud_work_step import build_work_step
+
+        dialog = self.dialog
+        clients = {
+            "workspace": dialog.workspace,
+            "profiles": profile_client(self.tasks),
+            "monitors": monitor_client(self.tasks),
+            "admin": dialog.admin(),
+        }
+        self.drop_work()
+        self.work = build_work_step(
+            self.work_page, self.added_row, clients, self.work_done, embedded=True
+        )
+        self.work.changed.connect(self.update_controls)
+        self.work.changed.connect(self.fit_work)
+        self.work_box.addWidget(self.work)
+        self.finishing = False
+        self.show_screen(WORK)
+        self.fit_work()
+        self.work.responsibilities.setFocus()
+
+    def fit_work(self):
+        """Give the Work step the height its words need at the column's width. Wrapped
+        labels report a small minimum, and the intro's column would squeeze them together."""
+        work = self.work
+        if work is None:
+            return
+        box = work.layout()
+        box.activate()
+        height = (
+            box.totalHeightForWidth(COLUMN)
+            if box.hasHeightForWidth()
+            else box.totalSizeHint().height()
+        )
+        work.setMinimumHeight(max(height, box.totalSizeHint().height()))
+        self.place_words()
+
+    def work_done(self, _result):
+        if self.added_row is not None:
+            self.completed.emit(self.added_row)
+
+    def skip_work(self):
+        if self.step == WORK and self.work is not None:
+            self.work.skip_step()
+
+    def finish_later(self):
+        if self.step == WORK and self.work is not None:
+            # The Bud is already added: leaving here skips the rest, it never discards it.
+            self.work.skip_step()
+            return
+        self.dialog.finish_later()
+
+    def drop_work(self):
+        if self.work is not None:
+            self.work.closed = True
+            self.work.hide()
+            self.work.deleteLater()
+        self.work = None
 
     def named(self, _row):
         self.finishing = False
@@ -656,7 +803,7 @@ class BudIntro(QWidget):
 
     def update_controls(self):
         waiting = self.pending()
-        self.back.setVisible(self.step > 0)
+        self.back.setVisible(0 < self.step < WORK)
         self.back.setEnabled(not waiting)
         self.later.setEnabled(not waiting)
         if self.step == 0:
@@ -665,6 +812,8 @@ class BudIntro(QWidget):
             text = "Continue with " + SPECIALTIES[self.chosen].label
         elif self.step == NAME:
             text = f"Saving {self.bud_name()}…" if self.finishing else "Continue"
+        elif self.step == WORK:
+            text = self.work.finish.text() if self.work else "Finish"
         else:
             name = self.bud_name()
             # The last screen: tools are optional, so this one button adds the Bud either way.
@@ -675,11 +824,15 @@ class BudIntro(QWidget):
         self.primary.setEnabled(
             not waiting and not self.finishing and (self.step != NAME or bool(self.bud_name()))
         )
-        self.skip.setVisible(False)  # adding the Bud with no tools is the skip
+        work = self.work if self.step == WORK else None
+        if work is not None:
+            self.primary.setEnabled(work.finish.isEnabled())
+        # Adding the Bud with no tools is the tools' skip; the Work screen has its own.
+        self.skip.setVisible(work is not None)
         capacity = self.dialog.capacity
         self.capacity.setText(self.dialog.capacity_note.text() if capacity else "")
         self.capacity.setVisible(self.step == 0 and bool(capacity))
-        self.skip.setEnabled(not waiting)
+        self.skip.setEnabled(work.skip.isEnabled() if work is not None else not waiting)
 
     def keyPressEvent(self, event):  # noqa: N802
         if self.step == 1 and event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
