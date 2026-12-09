@@ -5,6 +5,7 @@ from test_bud_setup import editor  # noqa: F401  (shared fixture)
 
 from aedrova.desktop import bud_oauth
 from aedrova.desktop.bud_art import BASE_COLORS, LOOKS
+from aedrova.desktop.bud_intro import CONNECT, NAME
 from aedrova.desktop.dots import BUD_LIMIT, DotDialog
 
 ORIGIN, STATE = "http://127.0.0.1:8090", "b" * 43
@@ -37,12 +38,21 @@ def intro(editor, monkeypatch):  # noqa: F811
     return dialog, rows, saved, window, status, opened
 
 
-def to_connect(dialog, look):
+def to_name(dialog, look):
     flow = dialog.intro
     flow.primary.click()
     flow.stage.picked.emit(look)
     flow.primary.click()
-    assert flow.step == 2
+    assert flow.step == NAME
+
+
+def to_connect(dialog, look, name=None):
+    to_name(dialog, look)
+    flow = dialog.intro
+    if name is not None:
+        flow.name.setText(name)
+    flow.primary.click()
+    assert flow.step == CONNECT, (flow.status.text(), dialog.status.text())
 
 
 def connect(dialog, key, status):
@@ -91,7 +101,7 @@ def test_connect_lists_tools_the_service_can_connect(intro):
     dialog, *_ = intro
     to_connect(dialog, "designer")
     assert list(dialog.intro.rows) == ["figma", "notion"]
-    assert dialog.intro.heading.text() == "Give Designer its tools"
+    assert dialog.intro.heading.text() == f"Give {dialog.intro.bud_name()} its tools"
 
 
 def test_no_connectable_tool_says_so_plainly(intro):
@@ -108,23 +118,41 @@ def test_connecting_saves_the_draft_once_then_opens_sign_in(intro):
     row = connect(dialog, "figma", status)
     assert len(saved) == 1 and opened == [ORIGIN + "/buds/authorize/" + STATE]
     assert row.state == "connected"
-    assert dialog.intro.primary.text() == "Continue with Figma"
+    name = dialog.intro.bud_name()
+    assert dialog.intro.primary.text() == f"Add {name} to the workspace"
     assert not dialog.intro.skip.isVisible()
 
 
-def test_failed_draft_save_leaves_the_row_ready_and_opens_nothing(intro, monkeypatch):
+def test_naming_first_keeps_connected_tools_valid(intro, qtbot):
+    """Every save moves the Bud's settings version on, which leaves earlier sign-ins needing
+    authorization again. The name is saved before any tool connects, never after."""
+    dialog, rows, saved, window, status, opened = intro
+    to_connect(dialog, "finance" if "finance" in LOOKS else "designer", name="Wren")
+    flow = dialog.intro
+    key = next(iter(flow.rows))
+    connect(dialog, key, status)
+    assert len(saved) == 1 and saved[0]["p_name"] == "Wren"
+    with qtbot.waitSignal(flow.completed) as signal:
+        flow.primary.click()
+    assert len(saved) == 1  # finishing saved nothing, so the connection stays valid
+    assert signal.args[0]["name"] == "Wren"
+
+
+def test_failed_save_on_the_name_screen_keeps_it_open_and_says_why(intro, monkeypatch):
     dialog, rows, saved, window, status, opened = intro
 
     def failing(self, operation, completed, **kwargs):
         self.status.setText("That name is already used by an agent.")
         self.request_failed()
 
-    to_connect(dialog, "designer")
+    to_name(dialog, "designer")
     monkeypatch.setattr(DotDialog, "run", failing)
-    row = dialog.intro.rows["figma"]
-    row.activate()
-    assert row.state == "ready" and opened == []
-    assert "already used" in row.subtitle.text()
+    flow = dialog.intro
+    flow.name.setText("Wren")
+    flow.primary.click()
+    assert flow.step == NAME and opened == []
+    assert "already used" in flow.status.text()
+    assert flow.primary.isEnabled() and flow.primary.text() == "Continue"
 
 
 def test_back_and_a_new_specialty_resave_the_same_bud(intro):
@@ -133,10 +161,12 @@ def test_back_and_a_new_specialty_resave_the_same_bud(intro):
     connect(dialog, "notion", status)
     flow = dialog.intro
     flow.back.click()
+    flow.back.click()
     assert flow.step == 1
     flow.stage.picked.emit("research")
     flow.primary.click()
-    assert flow.step == 2, (flow.status.text(), dialog.status.text())
+    flow.primary.click()
+    assert flow.step == CONNECT, (flow.status.text(), dialog.status.text())
     assert saved[-1]["p_id"] == saved[0]["p_id"] or saved[-1]["p_id"] == "bud-1"
     assert saved[-1]["p_role"].startswith("Research")
     assert flow.rows["notion"].state == "connected"
@@ -153,13 +183,15 @@ def test_pending_sign_in_holds_the_screen(intro):
 
 def test_name_screen_needs_a_name_and_saves_it(intro, qtbot):
     dialog, rows, saved, window, status, opened = intro
-    to_connect(dialog, "designer")
+    to_name(dialog, "designer")
     flow = dialog.intro
-    flow.primary.click()
-    assert flow.step == 3 and flow.name.text() == dialog.free_name() or flow.name.text()
+    assert flow.name.text()
     flow.name.setText("   ")
     assert not flow.primary.isEnabled()
     flow.name.setText("Wren")
+    assert flow.primary.text() == "Continue"
+    flow.primary.click()
+    assert flow.step == CONNECT and flow.heading.text() == "Give Wren its tools"
     assert flow.primary.text() == "Add Wren to the workspace"
     with qtbot.waitSignal(flow.completed) as signal:
         flow.primary.click()
@@ -174,10 +206,8 @@ def test_finishing_closes_setup_and_hands_the_bud_to_the_conversation(intro, mon
         "aedrova.desktop.bud_handoff.play_handoff",
         lambda window, row, first: handed.append((row["name"], first)),
     )
-    to_connect(dialog, "designer")
+    to_connect(dialog, "designer", name="Wren")
     flow = dialog.intro
-    flow.primary.click()
-    flow.name.setText("Wren")
     flow.primary.click()
     assert not dialog.isVisible() and dialog.result() == dialog.DialogCode.Accepted
     assert handed == [("Wren", dialog.owner_first_name())]
@@ -235,14 +265,14 @@ def test_wrapped_words_are_never_cut_off(intro, qtbot):
     assert fits(flow.lede) and fits(flow.card_what)
     flow.primary.click()
     qtbot.wait(20)
+    gap = flow.primary.geometry().top() - flow.extras.geometry().bottom()
+    assert gap < 40  # the name screen is not padded to the tallest screen
+    flow.primary.click()
+    qtbot.wait(20)
     for row in flow.rows.values():
         row.set_state("connected")
     qtbot.wait(20)
     assert all(fits(row.subtitle) for row in flow.rows.values())
-    flow.primary.click()
-    qtbot.wait(20)
-    gap = flow.primary.geometry().top() - flow.extras.geometry().bottom()
-    assert gap < 40  # the name screen is not padded to the tallest screen
 
 
 def test_connect_while_the_dialog_is_busy_says_so(intro):
@@ -253,7 +283,7 @@ def test_connect_while_the_dialog_is_busy_says_so(intro):
     row.activate()
     dialog.pending = False
     assert row.state == "ready" and row.subtitle.text() == "Still loading. Try again."
-    assert not dialog.intro.pending() and not saved
+    assert not dialog.intro.pending() and len(saved) == 1  # only the name step's save
 
 
 def test_finishing_unchanged_reads_the_latest_connections(intro, qtbot):
@@ -262,7 +292,6 @@ def test_finishing_unchanged_reads_the_latest_connections(intro, qtbot):
     connect(dialog, "figma", status)
     rows[0]["connections"] = [{"provider": "figma", "status": "Connected"}]
     flow = dialog.intro
-    flow.primary.click()
     with qtbot.waitSignal(flow.completed) as signal:
         flow.primary.click()  # the default name is kept: nothing new to save
     assert signal.args[0]["connections"] == [{"provider": "figma", "status": "Connected"}]
@@ -294,6 +323,7 @@ def test_tools_still_load_when_the_dialog_was_busy_at_the_pick_screen(editor, qt
     qtbot.waitUntil(lambda: bool(flow.connectors), timeout=3000)
     flow.stage.picked.emit("designer")
     flow.primary.click()
+    flow.primary.click()
     assert list(flow.rows) == ["figma", "notion"]
 
 
@@ -313,16 +343,14 @@ def test_tools_screen_says_it_is_loading_instead_of_empty(editor, qtbot):  # noq
     flow.primary.click()
     dialog.job = None
     flow.connectors = []
-    flow.show_screen(2)
+    flow.show_screen(CONNECT)
     assert flow.empty_tools.text() == "Loading tools…"
 
 
 def test_finishing_closes_without_reloading_every_bud(intro, qtbot, monkeypatch):
     dialog, rows, saved, window, status, opened = intro
-    to_connect(dialog, "designer")
+    to_connect(dialog, "designer", name="Wren")
     flow = dialog.intro
-    flow.primary.click()
-    flow.name.setText("Wren")
     reloads = []
     monkeypatch.setattr(dialog, "refresh", lambda: reloads.append(True))
     with qtbot.waitSignal(flow.completed, timeout=3000) as signal:
@@ -332,10 +360,8 @@ def test_finishing_closes_without_reloading_every_bud(intro, qtbot, monkeypatch)
 
 def test_add_while_the_dialog_is_busy_waits_then_finishes(intro, qtbot):
     dialog, rows, saved, window, status, opened = intro
-    to_connect(dialog, "designer")
+    to_connect(dialog, "designer", name="Wren")
     flow = dialog.intro
-    flow.primary.click()
-    flow.name.setText("Wren")
     dialog.job = object()  # a reload is still running
     flow.primary.click()
     assert flow.primary.text() == "Adding Wren…" and not flow.primary.isEnabled()
@@ -364,9 +390,8 @@ def test_a_refused_request_is_shown_not_hidden(intro):
 
 def test_the_name_field_is_tall_enough_for_its_words(intro, qtbot):
     dialog, *_ = intro
-    to_connect(dialog, "designer")
+    to_name(dialog, "designer")
     flow = dialog.intro
-    flow.primary.click()
     qtbot.waitUntil(lambda: flow.name.isVisible())
     assert flow.name.height() >= flow.name.sizeHint().height()
     assert flow.name.height() >= 44
@@ -422,3 +447,28 @@ def test_screens_three_and_four_glide_when_the_scrollbar_comes_and_goes(intro, q
         bud, now = flow.stage.buds["finance"], flow.stage.now()
         assert any(bud[name].moving(now) for name in ("x", "y", "size"))
         qtbot.wait(1200)
+
+
+def test_a_named_bud_can_be_mentioned_by_its_new_name_at_once(intro, monkeypatch):
+    dialog, rows, saved, window, status, opened = intro
+    monkeypatch.setattr("aedrova.desktop.bud_handoff.play_handoff", lambda *args: None)
+    to_connect(dialog, "designer", name="Wren")
+    flow = dialog.intro
+    flow.primary.click()
+    for composer in (window.composer, window.thread_composer):
+        names = [entry[1] for entry in composer.mention_entries() if entry[0] == "Buds"]
+        assert "Wren" in names
+    assert any(r["name"] == "Wren" for r in window.account_dialog.snapshot["dots"])
+
+
+def test_naming_creates_the_bud_so_connect_goes_straight_to_sign_in(intro):
+    """Connect must open the browser after one request, not a save and a full reload."""
+    dialog, rows, saved, window, status, opened = intro
+    to_connect(dialog, "designer", name="Wren")
+    assert len(saved) == 1 and saved[0]["p_name"] == "Wren"
+    assert dialog.current() is not None and not dialog.has_changes()
+    reloads = []
+    dialog.refresh = lambda: reloads.append(True)
+    dialog.intro.rows["figma"].activate()
+    assert len(saved) == 1 and reloads == []
+    assert opened == [ORIGIN + "/buds/authorize/" + STATE]

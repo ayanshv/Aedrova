@@ -18,12 +18,15 @@ from PySide6.QtWidgets import (
 from aedrova.desktop import motion
 from aedrova.desktop.bud_art import BASE_COLORS, LOOKS
 from aedrova.desktop.bud_connect_row import ConnectRow
-from aedrova.desktop.bud_intro_copy import SPECIALTIES, continue_label, intro_tools
+from aedrova.desktop.bud_intro_copy import SPECIALTIES, intro_tools
 from aedrova.desktop.bud_oauth import BudOAuth
 from aedrova.desktop.bud_stage import BudStage
 from aedrova.desktop.dialogs import button, label
 
-SCENES = ("meet", "pick", "connect", "name")
+# The name comes before the tools: connecting creates the Bud, and any later save would
+# move its settings version on and leave the tools it just connected needing sign-in again.
+NAME, CONNECT = 2, 3
+SCENES = ("meet", "pick", "name", "connect")
 COLUMN = 460
 
 
@@ -247,7 +250,6 @@ class BudIntro(QWidget):
         self.lock.setFixedWidth(COLUMN)
         self.empty_tools.setFixedWidth(COLUMN)
         self.tool_list.addWidget(self.lock)
-        self.extras.addWidget(tools)
         naming = QWidget(self.extras)
         fields = QVBoxLayout(naming)
         fields.setContentsMargins(0, 0, 0, 0)
@@ -268,7 +270,8 @@ class BudIntro(QWidget):
         hint.setFixedWidth(COLUMN)
         fields.addWidget(self.name)
         fields.addWidget(hint)
-        self.extras.addWidget(naming)
+        self.extras.addWidget(naming)  # pages follow the screens: name, then tools
+        self.extras.addWidget(tools)
 
     # ---- flow -------------------------------------------------------------------------
 
@@ -297,7 +300,7 @@ class BudIntro(QWidget):
         self.connectors = list(providers)
         if self.step == 1:
             self.fill_card()
-        elif self.step == 2:
+        elif self.step == CONNECT:
             self.fill_tools()
 
     def load_connectors(self):
@@ -331,8 +334,8 @@ class BudIntro(QWidget):
             (
                 "Meet your Buds",
                 "Who should join first?",
-                f"Give {label_text} its tools",
                 "What should we call it?",
+                f"Give {self.bud_name() or label_text} its tools",
             )[step]
         )
         self.lede.setText(
@@ -340,8 +343,8 @@ class BudIntro(QWidget):
                 "Buds are teammates that know your tools. Each one has a specialty, "
                 "and they work right inside your conversations.",
                 "Pick a specialty. You can add more Buds later.",
-                "Connect what it should know about. Each one is optional.",
                 "Mention its name with @ in any conversation to bring it in.",
+                "Connect what it should know about. Each one is optional.",
             )[step]
         )
         self.extras.setCurrentIndex(step)
@@ -354,10 +357,10 @@ class BudIntro(QWidget):
         elif step == 1:
             self.load_connectors()
             self.fill_card()
-        elif step == 2:
-            self.fill_tools()
-        elif step == 3:
+        elif step == NAME:
             self.stage.say(f"Call me {self.name.text().strip() or '…'}?")
+        elif step == CONNECT:
+            self.fill_tools()
         self.place_words()
         if forward and step and not motion.reduced():
             motion.fade_in(self.column, motion.SLOW)
@@ -468,8 +471,9 @@ class BudIntro(QWidget):
             self.rows[key] = row
         self.empty_tools.setText(TOOLS_LATER if self.connectors else TOOLS_LOADING)
         self.empty_tools.setVisible(not keys)
+        who = self.bud_name() or specialty.label
         self.lock.setText(
-            f"{specialty.label} sees only what you connect. It asks before it changes "
+            f"{who} sees only what you connect. It asks before it changes "
             "anything, and you can disconnect anytime in Settings."
         )
         self.lock.setVisible(bool(keys))
@@ -523,7 +527,7 @@ class BudIntro(QWidget):
         self.finishing = False
         # The dialog's own status line is hidden behind these screens; say it here instead.
         self.status.setText(self.dialog.status.text())
-        if not self.connectors and self.step == 2:
+        if not self.connectors and self.step == CONNECT:
             self.empty_tools.setText(TOOLS_FAILED)
         if self.saving is not None:
             row, self.saving = self.saving, None
@@ -544,8 +548,11 @@ class BudIntro(QWidget):
             row.state in ("busy", "choose") for row in self.rows.values()
         )
 
+    def bud_name(self):
+        return " ".join(self.name.text().split())
+
     def name_changed(self, text):
-        if self.step == 3:
+        if self.step == NAME:
             self.stage.say(f"Call me {text.strip() or '…'}?")
         self.update_controls()
 
@@ -565,15 +572,29 @@ class BudIntro(QWidget):
                 self.status.setText(NOT_ADMIN)
                 return
             if dialog.current() and dialog.has_changes():
-                self.save_then(lambda _row: self.show_screen(2))
+                self.save_then(lambda _row: self.show_screen(NAME))
             else:
-                self.show_screen(2)
-        elif self.step == 2:
-            self.show_screen(3)
-        elif self.step == 3:
-            name = " ".join(self.name.text().split())
+                self.show_screen(NAME)
+        elif self.step == NAME:
+            name = self.bud_name()
             if not name:
                 return
+            if dialog.job or dialog.pending:
+                self.finishing = True
+                self.update_controls()
+                QTimer.singleShot(150, self, self.finish_when_free)
+                return
+            dialog.name.setText(name)
+            if dialog.has_changes():
+                # The Bud is created or renamed here, so a tool's Connect opens sign-in at
+                # once, and no save comes after a tool is tied to the Bud's settings.
+                self.finishing = True
+                self.update_controls()
+                self.save_then(self.named)
+            else:
+                self.show_screen(CONNECT)
+        elif self.step == CONNECT:
+            name = self.bud_name()
             if dialog.job or dialog.pending:
                 # Still loading: show the add is under way and run it the moment it is free.
                 self.finishing = True
@@ -593,8 +614,12 @@ class BudIntro(QWidget):
                 reload=False,
             )
 
+    def named(self, _row):
+        self.finishing = False
+        self.show_screen(CONNECT)
+
     def finish_when_free(self):
-        if not self.finishing or self.step != 3 or not self.isVisible():
+        if not self.finishing or self.step not in (NAME, CONNECT) or not self.isVisible():
             return
         self.finishing = False
         self.go_next()
@@ -634,27 +659,23 @@ class BudIntro(QWidget):
         self.back.setVisible(self.step > 0)
         self.back.setEnabled(not waiting)
         self.later.setEnabled(not waiting)
-        names = [row.provider["name"] for key, row in self.rows.items() if row.state == "connected"]
         if self.step == 0:
             text = "Continue"
         elif self.step == 1:
             text = "Continue with " + SPECIALTIES[self.chosen].label
-        elif self.step == 2:
-            text = continue_label(names, len(self.rows))
+        elif self.step == NAME:
+            text = f"Saving {self.bud_name()}…" if self.finishing else "Continue"
         else:
-            name = " ".join(self.name.text().split())
-            if self.finishing:
-                text = f"Adding {name}…"
-            else:
-                text = f"Add {name or 'your Bud'} to the workspace"
+            name = self.bud_name()
+            # The last screen: tools are optional, so this one button adds the Bud either way.
+            adding = f"Add {name or 'your Bud'} to the workspace"
+            text = f"Adding {name}…" if self.finishing else adding
         self.primary.setText(text)
         self.primary.setAccessibleName(text)
         self.primary.setEnabled(
-            not waiting
-            and not (self.step == 3 and self.finishing)
-            and (self.step != 3 or bool(self.name.text().strip()))
+            not waiting and not self.finishing and (self.step != NAME or bool(self.bud_name()))
         )
-        self.skip.setVisible(self.step == 2 and bool(self.rows) and not names)
+        self.skip.setVisible(False)  # adding the Bud with no tools is the skip
         capacity = self.dialog.capacity
         self.capacity.setText(self.dialog.capacity_note.text() if capacity else "")
         self.capacity.setVisible(self.step == 0 and bool(capacity))
