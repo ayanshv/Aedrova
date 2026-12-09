@@ -17,6 +17,9 @@ from supabase_auth.errors import AuthApiError, AuthRetryableError, AuthSessionMi
 
 from supabase import ClientOptions, create_client
 
+# The production project answers on its own address and on its custom domain.
+PRODUCTION_SUPABASE_HOSTS = {"cpelagtufyocepnqcqqd.supabase.co", "auth.aedrova.com"}
+
 
 class ReadInterrupted(Exception):
     """A read-only background batch yielded to queued interactive work."""
@@ -88,7 +91,7 @@ class IdentityService:
             if (
                 not getattr(sys, "frozen", False)
                 and os.getenv("AEDROVA_DEPLOYMENT_ENVIRONMENT") == "staging"
-                and "cpelagtufyocepnqcqqd" not in connection.url
+                and urlparse(connection.url).hostname not in PRODUCTION_SUPABASE_HOSTS
             ):
                 meeting_context_enabled = os.getenv("AEDROVA_MEETING_CONTEXT_ENABLED") == "true"
         self.meeting_context_enabled = meeting_context_enabled is True

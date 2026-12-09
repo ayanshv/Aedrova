@@ -48,6 +48,7 @@ def test_staging_launcher_rejects_production_fallback_and_private_keys():
     assert validate(config) == config
     for change in (
         {"supabase_url": "https://cpelagtufyocepnqcqqd.supabase.co"},
+        {"supabase_url": "https://auth.aedrova.com"},
         {"managed_origin": "https://aedrova.com"},
         {"connector_origin": "https://aedrova-connectors.onrender.com"},
         {"supabase_publishable_key": "sb_secret_fixture"},
@@ -72,3 +73,11 @@ def test_reopening_account_leaves_old_creation_confirmation_before_network(
     assert account.pages.currentIndex() == 4
     window.show_account("manage")
     assert account.pages.currentIndex() == 1
+
+
+def test_the_shipped_sign_in_address_is_the_production_custom_domain():
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).parents[1] / "src/aedrova/desktop/assets/public-config.json"
+    assert json.loads(path.read_text())["supabase_url"] == "https://auth.aedrova.com"
