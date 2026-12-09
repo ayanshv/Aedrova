@@ -86,17 +86,32 @@ def part_of_line(points, fraction):
     return line
 
 
+def settle(t):
+    """Fast out, a hair of overshoot, then still: a light spring."""
+    t = max(0.0, min(1.0, t))
+    c = 1.35
+    return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2
+
+
 class FourDots(QWidget):
-    """Four dots that trade places in turn. They rest while a step is pulsing below."""
+    """Four dots that trade places in turn, the first leading and the rest following.
+
+    Each dot starts a beat after the one before it, lifts on its own arc, grows a little
+    in flight and settles with a slight overshoot. The accent dot carries a soft glow.
+    They rest while a step is pulsing below.
+    """
 
     PATTERNS = ((1, 0, 3, 2), (0, 2, 1, 3), (3, 1, 2, 0), (1, 0, 3, 2), (2, 3, 0, 1))
-    STEP_MS = 640
-    TICK_MS = 33
+    STEP_MS = 900
+    TICK_MS = 24
+    LAG = 0.09  # share of the step between one dot leaving and the next
+    SPAN = 0.55  # share of the step one dot spends in flight
+    LIFT = (3.6, -4.6, 3.0, -4.0)
 
     def __init__(self, parent=None, *, spacing=9, radius=2.6):
         super().__init__(parent)
         self.spacing, self.radius = spacing, radius
-        self.setFixedSize(round(spacing * 3 + radius * 2 + 4), 18)
+        self.setFixedSize(round(spacing * 3 + radius * 2 + 4), 20)
         self.setAccessibleName("Agent is working")
         self.slots = [0, 1, 2, 3]  # slot of each dot at rest
         self.target = list(self.slots)
@@ -107,8 +122,10 @@ class FourDots(QWidget):
         self.timer.setInterval(self.TICK_MS)
         self.timer.timeout.connect(self.advance)
 
-    def progress(self):
-        return min(1.0, self.elapsed / (self.STEP_MS * 0.7))
+    def progress(self, dot=0):
+        """How far one dot has travelled, 0 to 1, after its own delay."""
+        started = dot * self.LAG * self.STEP_MS
+        return max(0.0, min(1.0, (self.elapsed - started) / (self.STEP_MS * self.SPAN)))
 
     def advance(self):
         self.elapsed += self.TICK_MS
@@ -142,19 +159,26 @@ class FourDots(QWidget):
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
         text = self.palette().color(QPalette.ColorRole.Text)
         accent = QColor(ACCENT)
-        t = 0.0 if self.resting else ease(self.progress())
         mid = self.height() / 2
         for dot, (start, end) in enumerate(zip(self.slots, self.target, strict=True)):
-            x = self.radius + 2 + (start + (end - start) * t) * self.spacing
-            moving = start != end
-            y = mid + (math.sin(math.pi * t) * (5 if dot % 2 else -5) if moving else 0)
+            moving = start != end and not self.resting
+            raw = self.progress(dot) if moving else 0.0
+            x = self.radius + 2 + (start + (end - start) * settle(raw)) * self.spacing
+            flight = math.sin(math.pi * raw)  # 0 at both ends, 1 mid-flight
+            y = mid + flight * self.LIFT[dot]
+            size = self.radius * (1 + 0.28 * flight)
             color = QColor(accent if dot == 0 else text)
-            color.setAlpha(255 if dot == 0 else (150 if moving else 95))
+            color.setAlpha(255 if dot == 0 else round(95 + 85 * flight))
+            if dot == 0 and not self.resting:
+                glow = QColor(accent)
+                glow.setAlpha(round(34 + 26 * flight))
+                painter.setBrush(glow)
+                painter.drawEllipse(QPointF(x, y), size * 1.8, size * 1.8)
             painter.setBrush(color)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawEllipse(QPointF(x, y), self.radius, self.radius)
+            painter.drawEllipse(QPointF(x, y), size, size)
 
 
 class StepIcon(QWidget):
