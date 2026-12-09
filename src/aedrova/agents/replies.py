@@ -207,18 +207,8 @@ async def _reply(access, prompt, cancelled, emit, timeout, web=False, effort="lo
                     message = json.loads(raw).get("error", "")
                 except (ValueError, AttributeError):
                     message = ""
-                if (
-                    isinstance(message, str)
-                    and message.startswith(
-                        (
-                            "Monthly AI budget reached.",
-                            "Monthly AI request limit reached.",
-                            "Shared five-hour AI capacity reached.",
-                            HOSTED_TOOLS_REFUSED,
-                        )
-                    )
-                    and access.token not in message
-                ):
+                # The gateway's refusals are written for people; show the real reason.
+                if isinstance(message, str) and message.strip() and access.token not in message:
                     raise RuntimeError(message[:350])
                 raise RuntimeError(
                     "AI could not authorize this reply. Check your team’s plan and retry."
