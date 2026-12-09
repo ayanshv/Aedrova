@@ -27,6 +27,8 @@ from aedrova.desktop.monitor_form import MonitorForm
 
 PARTS = ("profile", "monitor")
 COUNT_FROM = 500  # the responsibilities counter shows from here
+# A daily update starts on, so it starts with something to watch; the person can change it.
+DEFAULT_GOALS = "What changed, what needs attention and what comes next"
 EXISTING = {"existing": True}  # a daily update the server already had (409)
 
 
@@ -116,13 +118,13 @@ class BudWorkStep(QWidget):
         )
         self.profile_part = QWidget()
         part = QVBoxLayout(self.profile_part)
-        part.setContentsMargins(0, 0, 0, 32)
+        part.setContentsMargins(0, 0, 0, 20)
         part.setSpacing(0)
         part.addWidget(self.heading)
         part.addSpacing(12)
         part.addWidget(self.responsibilities)
         part.addWidget(self.responsibilities_counter)
-        part.addSpacing(28)
+        part.addSpacing(16)
         part.addWidget(self.style_heading)
         part.addSpacing(8)
         part.addWidget(self.ask_consequential)
@@ -145,7 +147,7 @@ class BudWorkStep(QWidget):
         self.watch_group = QButtonGroup(self)
         self.watch_group.addButton(self.watch_yes)
         self.watch_group.addButton(self.watch_no)
-        self.watch_no.setChecked(True)
+        self.watch_yes.setChecked(True)  # the daily update is on unless the person says No
         self.watch_yes.toggled.connect(self.watch_changed)
         choices = QHBoxLayout()
         choices.setSpacing(24)
@@ -159,6 +161,7 @@ class BudWorkStep(QWidget):
         column.addLayout(choices)
         self.form = MonitorForm(self.name, stacked=True)
         self.form.fill(None, self.bud.get("connections"), system_timezone())
+        self.form.goals.setPlainText(DEFAULT_GOALS)
         self.form.edited.connect(self.refresh)
         self.form_gap = QWidget()
         self.form_gap.setFixedHeight(16)

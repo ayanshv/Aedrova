@@ -421,9 +421,10 @@ class ClockPicker(QWidget):
     timeChanged = Signal(QTime)
     timezoneChanged = Signal(str)
 
-    def __init__(self, parent=None, *, label="Daily update time"):
+    def __init__(self, parent=None, *, label="Daily update time", compact=False):
         super().__init__(parent)
         self.label = label
+        self.compact = compact
         self._time = QTime(9, 0)
         self._zone = system_timezone()
         self.setAccessibleName(label)
@@ -434,6 +435,9 @@ class ClockPicker(QWidget):
         self.face = ClockFace(self)
         self.face.setAccessibleName(label)
         column.addWidget(self.face, 0, Qt.AlignmentFlag.AlignHCenter)
+        # Compact: the digits and the zone share one row and the dial is left out. The hands
+        # and the typed fields set the same time, so nothing is lost but the picture.
+        self.face.setVisible(not compact)
 
         # "9:30 AM" set as one time: the hour, colon and minutes sit tight together.
         row = QHBoxLayout()
@@ -466,7 +470,14 @@ class ClockPicker(QWidget):
         row.addSpacing(4)
         row.addWidget(self.meridiem)
         row.addStretch()
-        column.addLayout(row)
+        if compact:
+            row.setContentsMargins(0, 0, 0, 0)
+            line = QHBoxLayout()
+            line.setSpacing(12)
+            line.addLayout(row)
+            column.addLayout(line)
+        else:
+            column.addLayout(row)
 
         self.zone = ChoiceBox(self)
         self.zone.setObjectName("ClockZone")
@@ -485,7 +496,10 @@ class ClockPicker(QWidget):
         self.zone.setCurrentIndex(self.zone.findData(self._zone))
         self.zone.currentIndexChanged.connect(self.zone_chosen)
         self.zone.lineEdit().editingFinished.connect(self.show_zone)
-        column.addWidget(self.zone)
+        if compact:
+            line.addWidget(self.zone, 1)
+        else:
+            column.addWidget(self.zone)
 
         QWidget.setTabOrder(self.hour_field, self.minute_field)
         QWidget.setTabOrder(self.minute_field, self.meridiem)

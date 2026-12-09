@@ -83,7 +83,7 @@ def collect(step):
     return finished, skipped
 
 
-def test_renders_without_the_monitoring_part(qtbot):
+def test_renders_with_the_daily_update_on_by_default(qtbot):
     step = made(qtbot)
     assert step.heading.text() == "What should Ruby take care of?"
     assert not step.responsibilities.isHidden()
@@ -93,7 +93,11 @@ def test_renders_without_the_monitoring_part(qtbot):
     assert step.ask_consequential.isChecked()
     assert step.consequential_note.text() == "Sending, publishing, deleting and money always ask."
     assert step.watch_question.text() == "Anything to keep an eye on?"
-    assert step.watch_no.isChecked() and not step.watch_yes.isChecked()
+    assert step.watch_yes.isChecked() and not step.watch_no.isChecked()
+    assert not step.form.isHidden()
+    assert step.form.goals.toPlainText() == module.DEFAULT_GOALS
+    assert not step.form.clock.face.isVisible()  # compact: no dial, so the screen stays short
+    step.watch_no.click()
     assert step.form.isHidden()
     assert step.finish.text() == "Finish"
     assert step.skip.text() == "Skip for now"
@@ -130,6 +134,7 @@ def test_finish_without_monitoring_sends_only_the_profile(qtbot):
     finished, skipped = collect(step)
     step.responsibilities.setText("  Keep the release on track  ")
     step.ask_writes.click()
+    step.watch_no.click()
     step.finish.click()
     qtbot.waitUntil(lambda: bool(finished))
     assert profiles.saves == [(WORKSPACE, the_bud["id"], "Keep the release on track", "ask_writes")]
@@ -176,7 +181,7 @@ def test_monitoring_needs_goals_before_anything_is_sent(qtbot):
     profiles, monitors = FakeProfiles(), FakeMonitors()
     step = made(qtbot, profiles=profiles, monitors=monitors)
     finished, _ = collect(step)
-    step.watch_yes.click()
+    step.form.goals.clear()
     step.finish.click()
     qtbot.wait(50)
     assert step.status.text() == "Tell Ruby what to watch."
@@ -294,10 +299,21 @@ def test_non_admin_sees_no_profile_fields(qtbot):
     assert finished[0]["profile"] is None
 
 
+def test_non_admin_finishing_with_the_default_sends_the_daily_update(qtbot):
+    profiles, monitors = FakeProfiles(), FakeMonitors()
+    step = made(qtbot, admin=False, profiles=profiles, monitors=monitors)
+    finished, _ = collect(step)
+    step.finish.click()
+    qtbot.waitUntil(lambda: bool(finished))
+    assert profiles.saves == []
+    assert [call[2] for call in monitors.created] == [module.DEFAULT_GOALS]
+
+
 def test_non_admin_finishing_without_monitoring_sends_nothing(qtbot):
     profiles, monitors = FakeProfiles(), FakeMonitors()
     step = made(qtbot, admin=False, profiles=profiles, monitors=monitors)
     finished, _ = collect(step)
+    step.watch_no.click()
     step.finish.click()
     qtbot.waitUntil(lambda: bool(finished))
     assert profiles.saves == [] and monitors.created == []
