@@ -6,6 +6,7 @@ import re
 
 import httpx
 
+from aedrova.agents import turns
 from aedrova.agents.runtime import HOSTED_TOOLS_REFUSED, BuildCancelled
 
 
@@ -120,21 +121,36 @@ def needs_sources(question):
     )
 
 
+class _TurnTaken(Exception):
+    """The run's one model request is in use (by the step checklist); try again shortly."""
+
+
 def reply(
-    access, prompt, cancelled, emit=lambda _text: None, *, timeout=90, web=False, effort="low"
+    access,
+    prompt,
+    cancelled,
+    emit=lambda _text: None,
+    *,
+    timeout=90,
+    web=False,
+    effort="low",
+    wait_for_turn=True,
 ):
     """No local process, tools, implicit retries or shared provider key.
 
     The gateway retains membership checks, reservations and conservative settlement.
     Poll cancellation even when the upstream connection is waiting for its first byte.
+    The one retry is waiting for the run's turn (see turns); nothing was sent upstream then.
     """
+    options = (timeout, web, effort, wait_for_turn)
     try:
-        return asyncio.run(_reply(access, prompt, cancelled, emit, timeout, web, effort))
+        return asyncio.run(_reply(access, prompt, cancelled, emit, *options))
     except RuntimeError as exc:
         if not (web and str(exc).startswith(HOSTED_TOOLS_REFUSED)):
             raise
         # The service has no web search: answer without it rather than not at all.
-        return asyncio.run(_reply(access, prompt, cancelled, emit, timeout, False, effort))
+        options = (timeout, False, effort, wait_for_turn)
+        return asyncio.run(_reply(access, prompt, cancelled, emit, *options))
 
 
 def reply_request(access, prompt, web=False, effort="low"):
@@ -172,12 +188,15 @@ def reply_request(access, prompt, web=False, effort="low"):
     return path, body
 
 
-async def _reply(access, prompt, cancelled, emit, timeout, web=False, effort="low"):
+async def _reply(
+    access, prompt, cancelled, emit, timeout, web=False, effort="low", wait_for_turn=True
+):
     if cancelled.is_set():
         raise BuildCancelled()
     if len(prompt.encode()) > 240000:
         raise ValueError("This question has too much context. Try a narrower request.")
     path, body = reply_request(access, prompt, web, effort)
+    give_up = asyncio.get_running_loop().time() + turns.WAIT_SECONDS
 
     async def consume():
         text, complete, size, stopped = "", False, 0, False
@@ -207,6 +226,8 @@ async def _reply(access, prompt, cancelled, emit, timeout, web=False, effort="lo
                     message = json.loads(raw).get("error", "")
                 except (ValueError, AttributeError):
                     message = ""
+                if wait_for_turn and turns.is_busy(message) and clock() < give_up:
+                    raise _TurnTaken()
                 # The gateway's refusals are written for people; show the real reason.
                 if isinstance(message, str) and message.strip() and access.token not in message:
                     raise RuntimeError(message[:350])
@@ -279,7 +300,14 @@ async def _reply(access, prompt, cancelled, emit, timeout, web=False, effort="lo
             emit(text)
         return text
 
-    task = asyncio.create_task(consume())
+    async def take_turn():
+        while True:
+            try:
+                return await consume()
+            except _TurnTaken:
+                await asyncio.sleep(turns.POLL_SECONDS)
+
+    task = asyncio.create_task(take_turn())
     try:
         async with asyncio.timeout(min(timeout, access.limits.get("run_seconds", timeout))):
             while not task.done():

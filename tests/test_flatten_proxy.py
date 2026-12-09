@@ -6,6 +6,7 @@ import urllib.request
 
 import pytest
 
+from aedrova.agents import turns
 from aedrova.agents.flatten_proxy import FlattenProxy, flatten_request, restore_names
 
 
@@ -100,6 +101,12 @@ class Upstream(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["content-length"]))
         Upstream.seen.append((self.path, dict(self.headers), json.loads(body)))
+        if Upstream.mode == "busy" and len(Upstream.seen) == 1:
+            self.send_response(403)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": turns.BUSY + " Wait before retrying."}).encode())
+            return
         if Upstream.mode == "error":
             self.send_response(403)
             self.send_header("content-type", "application/json")
@@ -181,3 +188,12 @@ def test_service_errors_pass_through_unchanged(proxy):
         post(proxy, {"tools": []})
     assert caught.value.code == 403
     assert json.loads(caught.value.read()) == {"error": "nope"}
+
+
+def test_a_busy_run_is_retried_until_its_turn(proxy, monkeypatch):
+    monkeypatch.setattr(turns, "POLL_SECONDS", 0.01)
+    Upstream.mode = "busy"
+    response = post(proxy, {"tools": []})
+    assert response.status == 200
+    response.read()
+    assert len(Upstream.seen) == 2
