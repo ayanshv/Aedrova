@@ -1,6 +1,7 @@
 """Per-account, per-workspace project bindings kept locally on this Mac."""
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -22,6 +23,8 @@ from aedrova.delivery.github import GitHub, repository_name
 from aedrova.desktop.controls import AppDialog, CodingProviderChoice, choose_project
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.jobs import deliver
+
+log = logging.getLogger(__name__)
 
 
 def binding_key(user, workspace):
@@ -220,6 +223,8 @@ class Job(QRunnable):
         except (ValueError, PermissionError) as exc:
             result = {"error": readable_error(exc, str(exc))}
         except Exception:
+            # The person sees a calm sentence; the cause goes to the log for whoever debugs it.
+            log.warning("A background action failed", exc_info=True)
             result = {
                 "error": "The action did not finish. Check the connection and current "
                 "state before retrying."

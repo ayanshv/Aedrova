@@ -147,6 +147,9 @@ class BudIntro(QWidget):
         # The Work screen (what the Bud takes care of, its daily update) needs Bud tasks.
         self.tasks, self.tasks_known, self.tasks_call = None, False, None
         self.work, self.added_row, self.added_by = None, None, 0.0
+        # The screens move on at once; a save runs behind them. What needs the saved Bud
+        # (a tool's sign-in, adding it) waits in `after_bud` until the save lands.
+        self.bud_saving, self.save_return, self.after_bud = False, 0, []
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -314,6 +317,7 @@ class BudIntro(QWidget):
         self.finishing = False
         self.drop_work()
         self.added_row = None
+        self.bud_saving, self.after_bud = False, []
         self.marks.set_count(4)
         self.check_tasks()
         self.chosen = self.dialog.appearance.currentData()
@@ -396,6 +400,8 @@ class BudIntro(QWidget):
             self.greeting.start(0 if motion.reduced() else 1150)
         elif step == 1:
             self.load_connectors()
+            if not (self.dialog.current() or {}).get("id"):
+                self.apply_look(self.chosen)  # a new Bud starts with the offered look's color
             self.fill_card()
         elif step == NAME:
             self.stage.say(f"Call me {self.name.text().strip() or '…'}?")
@@ -457,6 +463,14 @@ class BudIntro(QWidget):
     def pick(self, look):
         if self.step != 1 or look not in LOOKS:
             return
+        self.apply_look(look)
+        self.stage.set_scene("pick", look)
+        self.fill_card()
+        self.update_controls()
+
+    def apply_look(self, look):
+        """The specialty sets the Bud's look, role and color, picked or kept as offered:
+        otherwise the color left from another Bud in the form would be saved with it."""
         self.chosen = look
         from aedrova.desktop.bud_setup import choose_look
 
@@ -465,9 +479,6 @@ class BudIntro(QWidget):
         if self.dialog.color.findData(color) < 0:
             self.dialog.color.addItem(SPECIALTIES[look].label, color)
         self.dialog.color.setCurrentIndex(self.dialog.color.findData(color))
-        self.stage.set_scene("pick", look)
-        self.fill_card()
-        self.update_controls()
 
     def fill_card(self):
         specialty = SPECIALTIES[self.chosen]
@@ -532,6 +543,10 @@ class BudIntro(QWidget):
         if not dialog.admin():
             row.cancel(NOT_ADMIN)
             return
+        if self.bud_saving:
+            # The row already says it is connecting; sign-in opens once the Bud is saved.
+            self.after_bud.append(lambda _saved: self.start_row(row))
+            return
         if dialog.job or dialog.pending:
             # The dialog drops requests while one is running; say so instead of waiting.
             row.cancel("Still loading. Try again.")
@@ -566,6 +581,9 @@ class BudIntro(QWidget):
         return True
 
     def request_failed(self):
+        if self.bud_saving:
+            self.save_failed()
+            return
         self.finishing = False
         # The dialog's own status line is hidden behind these screens; say it here instead.
         self.status.setText(self.dialog.status.text())
@@ -618,9 +636,9 @@ class BudIntro(QWidget):
                 self.status.setText(NOT_ADMIN)
                 return
             if dialog.current() and dialog.has_changes():
-                self.save_then(lambda _row: self.show_screen(NAME))
-            else:
-                self.show_screen(NAME)
+                if not self.save_behind(1):
+                    return  # nothing was sent; save_then has said why
+            self.show_screen(NAME)
         elif self.step == NAME:
             name = self.bud_name()
             if not name:
@@ -630,17 +648,24 @@ class BudIntro(QWidget):
                 self.update_controls()
                 QTimer.singleShot(150, self, self.finish_when_free)
                 return
+            if self.bud_saving:
+                # The specialty is still saving: carry on the moment it lands.
+                self.after_bud.append(lambda _row: self.go_next())
+                return
             dialog.name.setText(name)
             if dialog.has_changes():
-                # The Bud is created or renamed here, so a tool's Connect opens sign-in at
-                # once, and no save comes after a tool is tied to the Bud's settings.
-                self.finishing = True
-                self.update_controls()
-                self.save_then(self.named)
-            else:
-                self.show_screen(CONNECT)
+                # The Bud is created or renamed here, before any tool is tied to its
+                # settings. The tools show at once; the save finishes behind them.
+                if not self.save_behind(NAME):
+                    return  # nothing was sent; save_then has said why
+            self.show_screen(CONNECT)
         elif self.step == CONNECT:
             name = self.bud_name()
+            if self.bud_saving:
+                self.finishing = True
+                self.update_controls()
+                self.after_bud.append(lambda _row: self.finish_after_save())
+                return
             if dialog.job or dialog.pending:
                 # Still loading: show the add is under way and run it the moment it is free.
                 self.finishing = True
@@ -761,9 +786,41 @@ class BudIntro(QWidget):
             self.work.deleteLater()
         self.work = None
 
-    def named(self, _row):
+    def save_behind(self, back_to):
+        """Save the Bud while the next screen shows. A failure returns to `back_to`.
+
+        False when nothing was sent because a check failed before the request."""
+        dialog = self.dialog
+        self.bud_saving, self.save_return, self.after_bud = True, back_to, []
+        answered = []
+
+        def landed(row):
+            answered.append(True)
+            self.bud_saving = False
+            waiting, self.after_bud = self.after_bud, []
+            for step in waiting:
+                step(row)
+            self.update_controls()
+
+        self.save_then(landed)
+        if answered or dialog.pending or dialog.job:
+            return True
+        self.bud_saving = False
+        return False
+
+    def save_failed(self):
+        """The save behind the screens did not land: go back to where it was asked for."""
+        self.bud_saving, self.after_bud, self.finishing = False, [], False
+        for row in self.rows.values():
+            if row.state == "busy":
+                row.cancel()
+        message = self.dialog.status.text() or "Your Bud could not be saved. Try again."
+        self.show_screen(self.save_return)
+        self.status.setText(message)
+
+    def finish_after_save(self):
         self.finishing = False
-        self.show_screen(CONNECT)
+        self.go_next()
 
     def finish_when_free(self):
         if not self.finishing or self.step not in (NAME, CONNECT) or not self.isVisible():
@@ -804,7 +861,7 @@ class BudIntro(QWidget):
     def update_controls(self):
         waiting = self.pending()
         self.back.setVisible(0 < self.step < WORK)
-        self.back.setEnabled(not waiting)
+        self.back.setEnabled(not waiting and not self.bud_saving)
         self.later.setEnabled(not waiting)
         if self.step == 0:
             text = "Continue"

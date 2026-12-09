@@ -1,5 +1,6 @@
 """Native Dot shelf, provider picker and contextual connection profile."""
 
+import re
 from copy import deepcopy
 from datetime import datetime
 from uuid import uuid4
@@ -79,6 +80,33 @@ class DotSection(TeamSection):
             marble.widget.setToolTip(
                 row["name"] + " · " + row["provider"].title() + "\nClick for a private conversation"
             )
+
+
+# Codes our SQL raises with sentences written for people: a plan limit, a role check, a
+# name already in use, a value out of range. Postgres raises the same codes for internal
+# faults, whose text names tables and functions, so those keep the generic message.
+DATABASE_REFUSALS = {"P0001", "42501", "23505", "22023", "23514"}
+INTERNAL = re.compile(r"^(permission denied for|relation |function |column |duplicate key)")
+
+
+def call_bud(operation, service):
+    """Run one Bud request on its own service, turning a deliberate refusal into its words."""
+    try:
+        return operation(service)
+    except RuntimeError as error:
+        raise ValueError(str(error)) from None
+    except Exception as error:
+        code, message = getattr(error, "code", None), getattr(error, "message", None)
+        if (
+            code in DATABASE_REFUSALS
+            and isinstance(message, str)
+            and message.strip()
+            and not INTERNAL.match(message)
+        ):
+            raise ValueError(message.strip()) from None
+        raise
+    finally:
+        service.close_context()
 
 
 class DotDialog(AppDialog):
@@ -245,12 +273,7 @@ class DotDialog(AppDialog):
             service = value["service"]
 
             def work():
-                try:
-                    return operation(service)
-                except RuntimeError as error:
-                    raise ValueError(str(error)) from None
-                finally:
-                    service.close_context()
+                return call_bud(operation, service)
 
             job = Job(work)
             self.job = job
@@ -939,8 +962,10 @@ class DotDialog(AppDialog):
             return
         provider_id, resource = self.provider.currentData(), self.resource.text().strip()
         if not row and not resource:
-            # Tools are optional. A Bud saved without one can connect tools later.
-            provider_id, resource = "search", "General research"
+            # Tools are optional. A Bud saved without one can connect tools later. A workspace
+            # allows one Bud per tool and resource, so each gets a placeholder of its own.
+            name = " ".join(self.name.text().split())
+            provider_id, resource = "search", f"General research for {name}"
         elif not row and not any(
             p.get("configurable") and p["id"] == provider_id for p in self.providers
         ):

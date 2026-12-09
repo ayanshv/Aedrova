@@ -154,7 +154,9 @@ def test_bud_saves_without_any_tool_and_never_blocks_on_connectors(editor):
     assert dialog.next.text() == "Skip tools for now"
     dialog.next.click()
     assert saved[0]["p_provider"] == "search"
-    assert saved[0]["p_resource"] == "General research"
+    # Each Bud without a tool gets its own placeholder: a workspace allows one Bud per
+    # tool and resource, so a shared one refused every Bud after the first.
+    assert saved[0]["p_resource"] == "General research for Scout"
     assert dialog.pages.currentIndex() == 6
     assert rows[0]["name"] == "Scout"
 

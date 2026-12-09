@@ -547,3 +547,98 @@ def test_with_bud_tasks_off_adding_finishes_at_once(intro, qtbot):
     with qtbot.waitSignal(flow.completed, timeout=3000):
         flow.primary.click()
     assert flow.step == CONNECT and flow.marks.count == 4
+
+
+class SlowServer:
+    """Holds every Bud request until `flush`, the way a real round trip keeps it waiting."""
+
+    def __init__(self, dialog, monkeypatch):
+        self.dialog, self.waiting = dialog, []
+        self.service = dialog.window.account_dialog.service
+        server = self
+
+        def run(self, operation, completed, **kwargs):
+            if self.job:
+                return
+            self.job = object()
+            server.waiting.append((operation, completed))
+
+        monkeypatch.setattr(DotDialog, "run", run)
+
+    def flush(self):
+        dialog = self.dialog
+        while self.waiting:
+            operation, completed = self.waiting.pop(0)
+            dialog.job = None
+            try:
+                value = operation(self.service)
+            except ValueError as error:
+                dialog.status.setText(str(error))
+                dialog.request_failed()
+                continue
+            completed(value)
+
+
+def test_naming_moves_to_the_tools_at_once_while_the_bud_saves(intro, monkeypatch):
+    dialog, rows, saved, *_ = intro
+    to_name(dialog, "designer")
+    server = SlowServer(dialog, monkeypatch)
+    flow = dialog.intro
+    flow.name.setText("Wren")
+    flow.primary.click()
+    assert flow.step == CONNECT and flow.heading.text() == "Give Wren its tools"
+    assert saved == []  # still on its way
+    server.flush()
+    assert len(saved) == 1 and saved[0]["p_name"] == "Wren"
+    assert dialog.current()["name"] == "Wren"
+
+
+def test_a_tool_chosen_while_the_bud_saves_opens_sign_in_when_it_lands(intro, monkeypatch):
+    dialog, rows, saved, window, status, opened = intro
+    to_name(dialog, "designer")
+    server = SlowServer(dialog, monkeypatch)
+    flow = dialog.intro
+    flow.name.setText("Wren")
+    flow.primary.click()
+    row = flow.rows["figma"]
+    row.activate()
+    assert row.state == "busy" and opened == []  # it answers at once
+    server.flush()
+    assert opened == [ORIGIN + "/buds/authorize/" + STATE]
+
+
+def test_a_failed_background_save_returns_to_the_name_with_the_reason(intro, monkeypatch):
+    dialog, rows, saved, window, status, opened = intro
+    to_name(dialog, "designer")
+    server = SlowServer(dialog, monkeypatch)
+
+    def refuse(parameters):
+        raise ValueError("That name is already used by an agent.")
+
+    window.account_dialog.service.save_bud = refuse
+    flow = dialog.intro
+    flow.name.setText("Wren")
+    flow.primary.click()
+    row = flow.rows["figma"]
+    row.activate()
+    server.flush()
+    assert flow.step == NAME and "already used" in flow.status.text()
+    assert row.state == "ready" and opened == []
+    assert flow.primary.isEnabled()
+
+
+def test_keeping_the_preselected_specialty_saves_its_own_color(intro):
+    """Continuing past the pick screen without clicking must not keep another Bud's color."""
+    dialog, rows, saved, *_ = intro
+    green = BASE_COLORS[LOOKS.index("finance")]
+    if dialog.color.findData(green) < 0:
+        dialog.color.addItem("Finance", green)
+    dialog.color.setCurrentIndex(dialog.color.findData(green))  # left over from another Bud
+    flow = dialog.intro
+    flow.primary.click()  # meet → pick, Navigator preselected
+    assert flow.chosen == "builder"
+    flow.primary.click()  # keep it
+    flow.name.setText("Orbit")
+    flow.primary.click()
+    assert saved[0]["p_color"] == BASE_COLORS[LOOKS.index("builder")]
+    assert saved[0]["p_appearance"] == "builder"
