@@ -10,13 +10,17 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 LOOKS = ("builder", "designer", "marketing", "finance", "research", "product")
 LABELS = ("Navigator", "Designer", "Marketing", "Finance", "Research", "Product")
 
-BASE_COLORS = ("#9BC8ED", "#BAA1EA", "#F4CD68", "#BAD28B", "#9CCCE6", "#F3B59E")
+# The color each character is painted in inside the atlas image; the tint starts from these.
+ATLAS_COLORS = ("#9BC8ED", "#BAA1EA", "#F4CD68", "#BAD28B", "#9CCCE6", "#F3B59E")
+# Each Bud's own starting color, spread around the hue wheel so six Buds side by side read as
+# six different characters (the atlas colors put Marketing, Product and Finance close together).
+BASE_COLORS = ("#86B4F2", "#A98BF0", "#F2BE45", "#8FD18B", "#4FC3B0", "#F29AAE")
+LEGACY_DEFAULT = "#4388F5"
 
 
 def original_color(config):
-    """The visible original body color, including Research's distinct mint tint."""
-    look = appearance(config)
-    return "#70C8B7" if look == "research" else BASE_COLORS[LOOKS.index(look)]
+    """The visible original body color of this Bud's character."""
+    return BASE_COLORS[LOOKS.index(appearance(config))]
 
 
 def appearance(config):
@@ -66,7 +70,9 @@ def tinted_body(tile, look, target, base):
 
             px, py = x * 512 / tile.width(), y * 512 / tile.height()
             if look == "builder":
-                strength *= smoothstep(-2, 8, py - (270 - 0.14 * px))
+                # The navy cap sits about 15 degrees of hue away from the body, so the hue
+                # alone keeps the cap navy; a fixed cutoff line left the head under the brim blue.
+                strength *= 1 - smoothstep(0.02, 0.04, abs(distance))
             elif look == "designer" and px > 390 and py < 225:
                 strength *= 1 - smoothstep(0.02, 0.045, abs(distance))
             elif look == "research":
@@ -98,18 +104,18 @@ def tinted_body(tile, look, target, base):
 
 @lru_cache(maxsize=32)
 def sprite(look, color=""):
-    if look == "research" and color.upper() in {"", "#4388F5", "#9CCCE6"}:
-        color = "#70C8B7"
+    index = LOOKS.index(look)
+    if color.upper() in {"", LEGACY_DEFAULT}:
+        color = BASE_COLORS[index]
     atlas = atlas_image()
     if atlas.isNull():
         return QPixmap()
-    index = LOOKS.index(look)
     width, height = atlas.width() // 3, atlas.height() // 2
     tile = atlas.copy((index % 3) * width, (index // 3) * height, width, height)
-    if color and color.upper() not in {"#4388F5", BASE_COLORS[index].upper()}:
+    if color.upper() != ATLAS_COLORS[index].upper():
         target = QColor(color)
         if target.isValid():
-            tile = tinted_body(tile, look, target, QColor(BASE_COLORS[index]))
+            tile = tinted_body(tile, look, target, QColor(ATLAS_COLORS[index]))
     return QPixmap.fromImage(tile)
 
 
