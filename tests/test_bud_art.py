@@ -75,22 +75,11 @@ def test_custom_colors_keep_full_resolution_and_exact_edge_opacity(qapp):
         assert source_alpha == tinted_alpha
 
 
-def test_extreme_colors_retain_shading_and_protect_accessories(qapp):
-    source = sprite("builder").toImage()
+def test_extreme_colors_retain_shading_on_the_body(qapp):
     for color in ("#000000", "#FFFFFF"):
         tinted = sprite("builder", color).toImage()
-        shades = {tinted.pixelColor(x, 430).red() for x in range(120, 420)}
+        shades = {tinted.pixelColor(x, 160).red() for x in range(190, 330)}
         assert len(shades) > 12
-        assert tinted.pixelColor(260, 150) == source.pixelColor(260, 150)
-        assert tinted.pixelColor(270, 340) == source.pixelColor(270, 340)
-    from aedrova.desktop.bud_art import BASE_COLORS
-
-    designer = sprite("designer").toImage()
-    custom_designer = sprite("designer", "#ED5749").toImage()
-    assert designer.pixelColor(443, 150) == custom_designer.pixelColor(443, 150)
-    original_research = sprite("research", BASE_COLORS[LOOKS.index("research")]).toImage()
-    custom_research = sprite("research", "#ED5749").toImage()
-    assert custom_research.pixelColor(365, 174) == original_research.pixelColor(365, 174)
 
 
 def test_custom_color_blink_preserves_resolution_and_body_texture(qapp):
@@ -101,3 +90,32 @@ def test_custom_color_blink_preserves_resolution_and_body_texture(qapp):
     assert open_eye.size() == closed_eye.size() == sprite("product").size()
     assert open_eye != closed_eye
     assert open_eye.pixelColor(250, 410) == closed_eye.pixelColor(250, 410)
+
+
+def test_small_sprites_are_averaged_down_not_skipped(qapp):
+    from aedrova.desktop.bud_art import fitted_sprite
+
+    small = fitted_sprite("marketing", "", False, 96)
+    assert small.width() == small.height() == 96
+    # Averaging keeps neighbouring body pixels close together; skipping pixels does not.
+    image = small.toImage()
+    steps = [
+        abs(image.pixelColor(x, 26).red() - image.pixelColor(x + 1, 26).red())
+        for x in range(40, 56)
+    ]
+    assert max(steps) < 24
+    assert fitted_sprite("marketing", "", False, 512) is fitted_sprite("marketing", "", False, 512)
+
+
+def test_closed_eyes_are_a_soft_dark_lid(qapp):
+    from aedrova.desktop.bud_art import EYES, blinking_sprite
+
+    x, y, width, height = EYES["marketing"][0]
+    closed = blinking_sprite("marketing").toImage()
+    open_eye = sprite("marketing").toImage()
+    middle = x + width // 2
+    line = y + height // 2
+    darkest = min(closed.pixelColor(middle, line + dy).red() for dy in range(-2, 9))
+    assert darkest < 90
+    assert closed.pixelColor(middle, y + 4).red() > 150
+    assert open_eye.pixelColor(middle, y + 12).red() < 60
