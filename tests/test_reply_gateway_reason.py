@@ -51,14 +51,14 @@ def test_gateway_refusal_never_echoes_the_token(monkeypatch):
     with pytest.raises(RuntimeError) as caught:
         _ask()
     assert TOKEN not in str(caught.value)
-    assert "could not authorize" in str(caught.value)
+    assert "refused without a reason" in str(caught.value)
 
 
 def test_gateway_refusal_without_reason_stays_generic(monkeypatch):
     _refuse(monkeypatch, {"detail": "nope"}, status=500)
     with pytest.raises(RuntimeError) as caught:
         _ask()
-    assert "could not authorize" in str(caught.value)
+    assert "had a problem" in str(caught.value)
 
 
 BUSY = "This build already has a model request running. Wait before retrying."
