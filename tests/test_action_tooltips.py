@@ -51,9 +51,11 @@ def test_crossing_several_icons_quickly_shows_only_the_one_you_stop_on(qtbot, sh
         ("bad", "Bad response"),
     ):
         tip.move((key, text), text, owner)
-        qtbot.wait(10)  # well under the pause: nothing may flash
+        # Deliver all pointer moves in one event-loop turn so a busy runner
+        # cannot consume the hover delay between moves.
+        assert tip.timer.isActive()
     assert shown == []
-    qtbot.wait(150)
+    qtbot.waitUntil(lambda: bool(shown), timeout=2000)
     assert shown == ["Bad response"]
 
 
