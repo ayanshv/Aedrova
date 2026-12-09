@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
 
 LOOKS = ("builder", "designer", "marketing", "finance", "research", "product")
 LABELS = ("Navigator", "Designer", "Marketing", "Finance", "Research", "Product")
@@ -63,7 +63,7 @@ def tinted_body(tile, look, target, base):
     target_hue = max(0.0, target.hslHueF())
 
     pivot = max(0.18, min(0.86, base_light + (target.lightnessF() - base_light) * 0.75))
-    saturation_rate = -math.log1p(-target.hslSaturationF() * 0.92) / max(0.1, base.hslSaturationF())
+    saturation_rate = -math.log1p(-target.hslSaturationF() * 0.995) / max(0.1, base.hslSaturationF())
     for y in range(tile.height()):
         for x in range(tile.width()):
             pixel = tile.pixelColor(x, y)
@@ -87,8 +87,8 @@ def tinted_body(tile, look, target, base):
             )
             tint = QColor.fromHslF(
                 (target_hue + distance * 0.08) % 1.0,
-                -math.expm1(-saturation_rate * saturation),
-                shaded,
+                min(1.0, -math.expm1(-saturation_rate * saturation) * 1.08),
+                max(0.0, min(1.0, 0.5 + (shaded - 0.5) * 1.12)),
                 alpha,
             )
 
@@ -155,9 +155,26 @@ def paint_bud(p, rect, config, *, phase=0, blink=False, look=0, rotation=0):
 
     p.scale(breathing, breathing)
     p.translate(max(-1, min(1, look)) * rect.width() * 0.012, math.sin(phase) * 0.4)
+    paint_ground_shadow(p, side)
     p.drawPixmap(QRectF(-side / 2, -side / 2, side, side), pixmap, QRectF(pixmap.rect()))
     p.restore()
     return True
+
+
+def paint_ground_shadow(p, side):
+    """A soft contact shadow under the feet: dark in the middle, fading to nothing at the edge."""
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    # The feet rest near 97% of the way down the art; squash a circle into a flat ellipse there.
+    p.translate(0, side * 0.468)
+    p.scale(1.0, 0.16)
+    glow = QRadialGradient(QPointF(0, 0), side * 0.36)
+    glow.setColorAt(0.0, QColor(0, 0, 0, 120))
+    glow.setColorAt(0.55, QColor(0, 0, 0, 55))
+    glow.setColorAt(1.0, QColor(0, 0, 0, 0))
+    p.setBrush(glow)
+    p.drawEllipse(QPointF(0, 0), side * 0.36, side * 0.36)
+    p.restore()
 
 
 EYES = {
