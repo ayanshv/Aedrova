@@ -3,8 +3,8 @@
 Updated December 10, 2026 for the connector expansion (waves 0 and 1). The
 October 10 notes below are kept as history; where they differ, the December
 sections win. Linear is back, now over its hosted MCP server. Instagram and
-TikTok are retired: their grants are deleted with their tokens, and Buffer can
-still post to those networks.
+TikTok are retired: their grants are deleted with their tokens. Buffer can post
+to those networks only once its writes are turned on.
 
 ## Workspace connections (December 10)
 
@@ -28,13 +28,13 @@ migration deferred".
 | --- | --- | --- |
 | native | Account sign-in (OAuth) or a scoped token; Aedrova calls the provider's API | Encrypted token |
 | mcp | Account sign-in to the vendor's hosted MCP server (Linear, Supabase) | Encrypted token |
-| api_key | The customer's own key for a paid API, so Aedrova never pays for those calls | Encrypted key |
+| api_key | The customer's own key for a paid API, so Aedrova never pays for those calls (no tool uses this yet) | Encrypted key |
 | browser | Opened in the person's own browser inside Aedrova's desktop app | Nothing: no password or token |
 
 MCP tools run behind Aedrova's own approval layer. Aedrova offers only the
 vendor tools it has reviewed, each pinned by a hash of its input schema. If the
-vendor changes a tool, it is blocked and shows "changed by the vendor, under
-review" until it is reviewed and re-pinned. Tools that delete or archive are not
+vendor changes a tool, it is blocked and shows the vendor's name in "changed by
+Linear, under review" (or Supabase) until it is reviewed and re-pinned. Tools that delete or archive are not
 offered. Vendor results are untrusted evidence, capped at 12,000 characters like
 native reads.
 
@@ -44,6 +44,8 @@ for them.
 
 ### Linear (MCP)
 
+Linear stays off until `AEDROVA_LINEAR_MCP` is on. Until then the gallery shows
+"Linear is being set up. It will be available soon." and its tools are blocked.
 Linear connects to the whole Linear workspace the member signs in to. Reads:
 teams, projects, issues, one issue, comments and issue statuses. Writes, offered
 only while `AEDROVA_LINEAR_BUD_WRITES` is on: create an issue, add a comment
@@ -52,7 +54,10 @@ needs approval, because it can mark work done, canceled or a duplicate.
 
 ### Supabase (MCP)
 
-Supabase now runs over its hosted MCP server, pinned to one project picked after
+Supabase stays off until `AEDROVA_SUPABASE_MCP` is on, shown the same way as
+Linear. Existing Supabase connections lose their old native read on deploy.
+Once `AEDROVA_SUPABASE_MCP` is on, they show "Needs authorization" until a member
+reconnects. Supabase now runs over its hosted MCP server, pinned to one project picked after
 sign-in. While `AEDROVA_SUPABASE_BUD_WRITES` is off, the connection is opened
 read-only, so Supabase itself refuses writes. Reads: tables, extensions,
 migrations, logs, advisors, Edge Functions and the Supabase docs. The only write
@@ -104,11 +109,17 @@ Roles not listed can't use the tool. Write flags stay off until live acceptance.
 
 None of these were needed to build it. They gate turning it on.
 
-1. **Re-pin Linear and Supabase tools from a live connection** before turning on their write flags. The pinned tool lists were built from public docs, so Linear and Supabase tools will likely show "changed by the vendor, under review" until re-pinned. Use a free Linear workspace and a non-production Supabase project.
-2. **GitHub App permissions** (before enabling GitHub writes): GitHub → Settings → Developer settings → GitHub Apps → Aedrova → Permissions: Pull requests Read & write, Contents Read & write (needed for merge — confirm in GitHub's docs), Checks Read (for the checks summary). Existing installs must accept the new permissions.
-3. **Staging database grant:** grant EXECUTE on `public.bud_task_authority` to `aedrova_website` on staging, then watch the startup log for "Workspace connection migration deferred".
-4. **Reconnect Supabase** once after deploy (old grants show "Needs authorization"). Existing per-person connections become workspace-shared on deploy.
-5. **Flags** `AEDROVA_LINEAR_BUD_WRITES`, `AEDROVA_SUPABASE_BUD_WRITES` stay off until live acceptance; set in `render.yaml`, not the dashboard.
+1. **Re-pin Linear and Supabase tools from a live connection** before turning either on. Linear and Supabase stay off (`AEDROVA_LINEAR_MCP` / `AEDROVA_SUPABASE_MCP` set to `false`) until their tools are re-pinned from a live connection. The pinned tool lists were built from public docs, so their tools would likely show "changed by Linear, under review" (or Supabase) until re-pinned. Use a free Linear workspace and a non-production Supabase project.
+2. **GitHub App permissions** (before enabling GitHub writes): GitHub → Settings → Developer settings → GitHub Apps → Aedrova → Permissions: Pull requests Read & write, Contents Read & write (needed for merge; confirm in GitHub's docs), Checks Read (for the checks summary). Existing installs must accept the new permissions.
+3. **Database grant, before deploy.** In the Supabase dashboard, open the staging project → SQL Editor, run the line below, then repeat on the production project:
+
+   ```sql
+   GRANT EXECUTE ON FUNCTION public.bud_task_authority(uuid,uuid,uuid) TO aedrova_website;
+   ```
+
+   Good result: the query succeeds, and after the next deploy the website's startup log on Render no longer shows "Workspace connection migration deferred". Until this is done, per-person connections are not moved to the workspace.
+4. **Reconnect Supabase** once `AEDROVA_SUPABASE_MCP` is on: existing Supabase connections lose their old read on deploy and show "Needs authorization" from then on. Existing per-person connections become workspace-shared on deploy.
+5. **Flags** `AEDROVA_LINEAR_MCP`, `AEDROVA_SUPABASE_MCP`, `AEDROVA_LINEAR_BUD_WRITES` and `AEDROVA_SUPABASE_BUD_WRITES` stay `false` until live acceptance; set them in `render.yaml`, not the Render dashboard.
 6. **Optional cleanup on Render:** delete the old Instagram/TikTok env vars and `AEDROVA_SUPABASE_BUD_CLIENT_ID` / `AEDROVA_SUPABASE_BUD_CLIENT_SECRET`, which are no longer used.
 7. Live acceptance of Linear, Supabase and GitHub PR tools joins the existing release gate (real model, real apps, real worker).
 
@@ -174,21 +185,22 @@ Live UI: existing Google sign-in returned to the desktop, workspace navigation
 worked, and the hosted Bud setup loaded successfully. A fresh Google account and
 its new provider grant have not been tested. Existing grants must be located in
 the owning account/workspace before claiming a new live source-backed Bud answer.
-Do not reset a real grant's expiry or disconnect it solely to simulate a test.
+Real grants were not to be reset or disconnected solely to simulate a test.
 
 ### Owner actions and release gates
 
-For the next live acceptance, open Aedrova with the Google account that owns the
-existing Pebble/Orbit Buds, select their workspace, then open Account → Connectors.
-This identifies the existing authorized resources without creating broader access.
-Any fresh provider consent is a separate explicit approval step.
+For the next live acceptance, the owner was to open Aedrova with the Google account
+that owned the existing Pebble/Orbit Buds, select their workspace, then open
+Account → Connectors. This identified the existing authorized resources without
+creating broader access. Any fresh provider consent was a separate explicit
+approval step.
 
-For Finance later: in Stripe Dashboard → Developers → API keys, create a restricted
-**test** key with Account and Balance read access only. Enter it in Aedrova's masked
-Stripe connector field with the matching account ID; never send it in chat.
-Brave and Vercel need their scoped keys. These block those providers' live acceptance, not
-this completed code test pass. No purchase or production Stripe checkout is needed
-for read-only connector testing.
+For Finance, the plan was a restricted Stripe **test** key (Stripe Dashboard →
+Developers → API keys) with Account and Balance read access only, entered in
+Aedrova's masked Stripe connector field with the matching account ID and never
+sent in chat. Brave and Vercel needed their scoped keys. These blocked those
+providers' live acceptance, not that code test pass. No purchase or production
+Stripe checkout was needed for read-only connector testing.
 
 Marketing image/video generation remains planned after connector acceptance.
 Publishing will require separate scopes and approval. M14, always-on hosting,
@@ -212,10 +224,10 @@ Intermediate tokens stay encrypted on the connector service for the existing
 No new OAuth scopes, SQL migration, developer app or customer-entered code is
 required for this improvement. No provider publishing/review gates are bypassed.
 
-Owner required now: quit the desktop preview (⌘Q), reopen
+The owner step at the time was to quit the desktop preview (⌘Q), reopen
 `/Users/ayanshvarma/Documents/Aedrova/dist/Aedrova.app`, open a Bud's Connectors,
-choose the service and click Connect account. Authorize only intended resources.
-Fresh live consent and selected-resource reads remain acceptance checks; local
-HTTP tests do not substitute for those. Stripe, Vercel and Search
+choose the service and click Connect account, authorizing only intended
+resources. Fresh live consent and selected-resource reads remained acceptance
+checks; local HTTP tests did not substitute for those. Stripe, Vercel and Search
 still need their outstanding provider support/setup before they can offer the
 same account-login experience. M14 and public Beta remain deferred.
