@@ -396,13 +396,16 @@ class TrayBackend(Backend):
 
 
 def in_app_bundle():
-    """True only inside a real macOS .app with a bundle identifier."""
+    """True only inside an Aedrova release or preview macOS app bundle."""
     try:
         from Foundation import NSBundle
     except ImportError:
         return False
     bundle = NSBundle.mainBundle()
-    return bool(bundle.bundleIdentifier()) and str(bundle.bundlePath()).endswith(".app")
+    return bundle.bundleIdentifier() in {
+        "com.aedrova.desktop",
+        "com.aedrova.desktop.preview",
+    } and str(bundle.bundlePath()).endswith(".app")
 
 
 def create(parent=None, *, icon=None, icon_path=None):

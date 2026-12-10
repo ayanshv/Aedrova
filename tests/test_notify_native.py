@@ -51,7 +51,7 @@ def test_bundled_sound_names_match_the_packaged_resources(tmp_path, monkeypatch)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS bindings")
-def test_macos_delegate_defines_once_and_bundle_check_is_safe():
+def test_macos_delegate_defines_once():
     import objc
     import UserNotifications as un
     from Foundation import NSObject
@@ -59,8 +59,6 @@ def test_macos_delegate_defines_once_and_bundle_check_is_safe():
     first = notify_native._delegate_class(objc, un, NSObject)
     assert notify_native._delegate_class(objc, un, NSObject) is first
     assert first.alloc().init() is not None
-    # The test interpreter is not an .app, so the native center must never be touched.
-    assert notify_native.in_app_bundle() is False
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows bindings")
@@ -82,3 +80,22 @@ def test_windows_toast_bindings_accept_aedrovas_payload():
         ToastNotificationManager, "create_toast_notifier_with_id"
     )
     assert notify_native.windows_quiet() in (True, False, None)
+
+
+@pytest.mark.parametrize(
+    "identifier,path,expected",
+    [
+        ("com.aedrova.desktop", "/Applications/Aedrova.app", True),
+        ("com.aedrova.desktop.preview", "/Applications/Aedrova Preview.app", True),
+        ("org.python.python", "/Library/Python.app", False),
+        (None, "/Applications/Aedrova.app", False),
+        ("com.aedrova.desktop", "/tmp/python", False),
+    ],
+)
+def test_native_notifications_require_an_aedrova_bundle(monkeypatch, identifier, path, expected):
+    from types import SimpleNamespace
+
+    bundle = SimpleNamespace(bundleIdentifier=lambda: identifier, bundlePath=lambda: path)
+    foundation = SimpleNamespace(NSBundle=SimpleNamespace(mainBundle=lambda: bundle))
+    monkeypatch.setitem(sys.modules, "Foundation", foundation)
+    assert notify_native.in_app_bundle() is expected
