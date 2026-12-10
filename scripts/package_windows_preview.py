@@ -109,6 +109,8 @@ def main():
         "livekit.rtc",
         "livekit.protocol",
         "pygments",
+        # Native toast notifications.
+        "winrt",
     ):
         command.extend(["--collect-all", module])
     for module in ("py3langid", "sacremoses"):

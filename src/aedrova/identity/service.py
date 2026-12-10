@@ -680,6 +680,40 @@ class IdentityService:
         self.collaboration_available = True
         return result
 
+    def notification_feed(self, since=None):
+        """The person's recent notifications across the workspaces they can still see.
+
+        Raises APIError with code PGRST202 until the notification migration is applied.
+        """
+        self._authenticated()
+        return self.client.rpc("notification_feed", {"p_since": since}).execute().data or {}
+
+    def record_notification(self, notification):
+        """Store a notification raised on this device so the person's other devices see it."""
+        self._authenticated()
+        allowed = (
+            "key",
+            "type",
+            "title",
+            "body",
+            "source",
+            "workspace_id",
+            "destination",
+            "priority",
+            "read",
+            "dismissed",
+        )
+        data = {k: notification[k] for k in allowed if notification.get(k) is not None}
+        self.client.rpc("record_notification", {"p_data": data}).execute()
+
+    def notification_action(self, action, keys):
+        self._authenticated()
+        if action not in ("read", "dismiss"):
+            raise ValueError("Unsupported notification action")
+        keys = [str(k) for k in keys][:500]
+        if keys:
+            self.client.rpc("notification_action", {"p_action": action, "p_keys": keys}).execute()
+
     def messages(self, channel_id):
         self._authenticated()
         rows = (

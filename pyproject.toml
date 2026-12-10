@@ -26,6 +26,11 @@ dependencies = [
     "pygments>=2.18,<3",
     # Windows ships no IANA time zone data for Python's zoneinfo.
     "tzdata>=2025.2; sys_platform == 'win32'",
+    "pyobjc-framework-usernotifications>=11 ; sys_platform == 'darwin'",
+    "winrt-runtime>=3,<4 ; sys_platform == 'win32'",
+    "winrt-windows-ui-notifications>=3,<4 ; sys_platform == 'win32'",
+    "winrt-windows-data-xml-dom>=3,<4 ; sys_platform == 'win32'",
+    "winrt-windows-foundation>=3,<4 ; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

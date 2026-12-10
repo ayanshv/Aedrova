@@ -268,10 +268,16 @@ def test_closing_forgets_the_review(qtbot, tmp_path):
 def test_log_out_closes_the_panel(qtbot, tmp_path, monkeypatch):
     w = window(qtbot, tmp_path)
     w.open_review_panel(studio())
-    monkeypatch.setattr(w, "current_user", lambda: SimpleNamespace(id="u"))
-    w.account_dialog = SimpleNamespace(show=lambda: None, sign_out=lambda: None)
-    w.log_out()
+    w.account_dialog = SimpleNamespace(service=None, show=lambda: None, sign_out=lambda: None)
+    with monkeypatch.context() as signed_in:
+        signed_in.setattr(w, "current_user", lambda: SimpleNamespace(id="u"))
+        w.log_out()
     assert w.review_panel.isHidden()
+    # Timers can flush after the signed-in test override has been restored.
+    assert w.current_user() is None
+    from aedrova.desktop.notifications import controller
+
+    controller(w).flush()
 
 
 def test_a_revoked_flow_closes_the_panel(qtbot, tmp_path):
