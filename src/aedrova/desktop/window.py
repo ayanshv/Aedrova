@@ -1121,7 +1121,7 @@ class AedrovaWindow(QMainWindow):
         if (
             update_activity
             and (building or querying)
-            and not text.startswith(("Running:", "$ ", "Files changed:"))
+            and not text.startswith(("Running:", "$ ", "Files changed:", "Tool: "))
         ):
             self.agent_activity(workspace, text)
             return

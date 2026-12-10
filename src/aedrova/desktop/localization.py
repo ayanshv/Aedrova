@@ -267,6 +267,16 @@ class Localizer(QObject):
                     from aedrova.desktop.conversation import markdown_html
 
                     translated = self.text(source)
+                    if hasattr(widget, "render"):
+                        widget.render(
+                            translated,
+                            options=widget.property("aedrovaReplyOptions"),
+                            rating=widget.property("aedrovaReplyRating") or "",
+                            file_summary=widget.property("aedrovaFileSummary"),
+                            documents=widget.property("aedrovaDocuments") or (),
+                            plain=bool(widget.property("aedrovaPlainReply")),
+                        )
+                        continue
                     if widget.property("aedrovaPlainReply"):
                         # Choices and actions live in their own widgets under the answer.
                         rendered = markdown_html(

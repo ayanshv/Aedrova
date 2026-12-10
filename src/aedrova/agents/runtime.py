@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from aedrova.agents import craft, narration, network, windows_sandbox
+from aedrova.agents import craft, narration, network, tool_calls, windows_sandbox
 from aedrova.agents.flatten_proxy import FlattenProxy
 
 # Keeps console windows from flashing up over the desktop app. Zero outside Windows.
@@ -1085,6 +1085,12 @@ class LocalRunner:
                                 self.emit("Files changed: " + json.dumps(item.get("changes", [])))
                         elif kind == "item.started" and item.get("type") == "command_execution":
                             self.emit("Running: " + item.get("command", ""))
+                        elif kind == "item.started" and item.get("type") == "mcp_tool_call":
+                            self.emit(
+                                tool_calls.event(item.get("server", ""), item.get("tool", ""))
+                            )
+                        elif kind == "item.started" and item.get("type") == "web_search":
+                            self.emit(tool_calls.event("search", item.get("query", "")))
                         elif kind == "turn.completed":
                             completed = True
                             self.usage = event.get("usage") or {}
