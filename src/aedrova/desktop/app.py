@@ -59,6 +59,14 @@ def main():
     QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     import PySide6.QtWebEngineWidgets  # noqa: F401
 
+    if sys.platform == "win32":
+        # One identity for the taskbar, the Start menu shortcut and toast notifications.
+        import ctypes
+
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Aedrova.Desktop")
+        except (AttributeError, OSError):
+            pass
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Aedrova")
     app.setOrganizationName("Aedrova")

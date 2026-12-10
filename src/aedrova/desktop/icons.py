@@ -153,6 +153,17 @@ def icon(name, color):
         path.arcTo(3, 3, 14, 14, 90, 180)
         path.closeSubpath()
         p.fillPath(path, QColor(color))
+    elif name == "bell":
+        path = QPainterPath()
+        path.moveTo(4, 14)
+        path.lineTo(16, 14)
+        path.cubicTo(14.6, 12.6, 14.6, 11.4, 14.6, 9)
+        path.cubicTo(14.6, 6, 12.6, 4, 10, 4)
+        path.cubicTo(7.4, 4, 5.4, 6, 5.4, 9)
+        path.cubicTo(5.4, 11.4, 5.4, 12.6, 4, 14)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawArc(QRectF(8, 14.5, 4, 3), 180 * 16, 180 * 16)
     elif name == "search":
         p.drawEllipse(QRectF(3, 3, 10, 10))
         p.drawLine(12, 12, 17, 17)

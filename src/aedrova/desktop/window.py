@@ -152,6 +152,9 @@ class AedrovaWindow(QMainWindow):
         self.theme_button.setFixedSize(34, 34)
         self.theme_button.clicked.connect(self.toggle_theme)
         top_layout.addWidget(self.theme_button)
+        from aedrova.desktop.notification_center import install as install_notifications
+
+        install_notifications(self, top_layout)
         vertical.addWidget(top)
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -1372,6 +1375,9 @@ class AedrovaWindow(QMainWindow):
         self.update_agent_cancel()
         if successful and parent is None and not bud_avatar:
             self.getting_started.reply_received(workspace, channel, prompt_id, text)
+        from aedrova.desktop.notification_events import agent_reply
+
+        agent_reply(self, workspace, channel, parent, text, author, successful=successful)
 
     def start_agent_request(self, text, *, composer=None):
         from aedrova.agents.context import agent_mention, build_command, without_mention

@@ -16,6 +16,7 @@ from aedrova.desktop.conversation import Composer
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.dot_analysis import QueryJob
 from aedrova.desktop.dots import shelf_rows
+from aedrova.desktop.notification_events import bud_task_state
 from aedrova.desktop.projects import binding
 from aedrova.dots.tasks import REQUEST_LIMIT, TERMINAL
 
@@ -587,6 +588,9 @@ class BudChat(AppDialog):
         self.task_view, self.task_question = view, question["id"]
         view.settled_signal.connect(lambda task, v=view: self.task_settled(v, task))
         view.changed.connect(lambda _state, v=view: self.task_changed(v))
+        view.changed.connect(
+            lambda state, v=view: bud_task_state(self.host, self.bud, v.task, state)
+        )
         view.build_requested.connect(lambda text: build_handoff(self.host, text))
         view.ask_requested.connect(self.ask_handoff)
         self.status.setText("")

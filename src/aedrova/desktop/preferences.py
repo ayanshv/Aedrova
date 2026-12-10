@@ -219,22 +219,13 @@ class SettingsDialog(AppDialog):
         layout = section(
             "notifications",
             "Notifications",
-            "Choose when Aedrova tells you about new activity.",
-            "activity",
+            "Choose what Aedrova tells you about, and how.",
+            "bell",
         )
-        self.activity_alerts = QCheckBox("Show an alert when there is new activity")
-        self.activity_alerts.setChecked(window.settings.value("notifyActivity", True, type=bool))
-        self.activity_alerts.toggled.connect(
-            lambda checked: window.settings.setValue("notifyActivity", checked)
-        )
-        layout.addWidget(self.activity_alerts)
-        layout.addWidget(
-            label(
-                "Set your status to Busy to pause alerts without changing this.",
-                "muted",
-                wrap=True,
-            )
-        )
+        from aedrova.desktop.notification_settings import build as notification_settings
+
+        self.notification_page = notification_settings(window, layout)
+        self.activity_alerts = self.notification_page.enabled
         layout.addStretch(1)
         layout = section(
             "workflow", "Editor", "Your preferred app for opening project files.", "folder"

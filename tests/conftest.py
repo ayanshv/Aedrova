@@ -38,3 +38,12 @@ def this_computers_installed_tools_stay_out(monkeypatch):
     from aedrova.agents import toolchain
 
     monkeypatch.setattr(toolchain, "this_computer", lambda: "")
+
+
+@pytest.fixture(autouse=True)
+def notifications_stay_in_the_test(monkeypatch, tmp_path_factory):
+    """Notification records go to a temporary folder, and no real banner is ever shown."""
+    from aedrova.desktop import notifications
+
+    folder = tmp_path_factory.mktemp("notifications")
+    monkeypatch.setattr(notifications, "data_folder", lambda: folder)

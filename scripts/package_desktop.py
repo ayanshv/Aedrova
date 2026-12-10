@@ -127,6 +127,13 @@ for asset in (
 asset_args.extend(
     [
         "--add-data",
+        f"{ROOT / 'src/aedrova/desktop/assets/sounds'}:aedrova/desktop/assets/sounds",
+        # Native banners: UNUserNotificationCenter through PyObjC.
+        "--hidden-import",
+        "UserNotifications",
+        "--hidden-import",
+        "Foundation",
+        "--add-data",
         f"{ROOT / 'src/aedrova/desktop/assets/fonts'}:aedrova/desktop/assets/fonts",
         "--add-data",
         f"{ROOT / 'src/aedrova/desktop/assets/onboarding'}:aedrova/desktop/assets/onboarding",
@@ -244,6 +251,10 @@ info.update(
     }
 )
 info.update(install_macos_icon(ROOT, bundle / "Contents"))
+# macOS plays a notification's sound only from the bundle's own Resources folder (or the
+# person's ~/Library/Sounds), so the bundled sounds are placed there under fixed names.
+for sound in (ROOT / "src/aedrova/desktop/assets/sounds").glob("*.wav"):
+    shutil.copy2(sound, bundle / "Contents/Resources" / f"Aedrova-{sound.name}")
 with info_path.open("wb") as stream:
     plistlib.dump(info, stream)
 if identity:

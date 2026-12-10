@@ -16,4 +16,4 @@ SetupIconFile=..\src\aedrova\desktop\assets\aedrova.ico
 Source: "..\dist\windows-preview\Aedrova\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Aedrova Preview"; Filename: "{app}\Aedrova.exe"
+Name: "{autoprograms}\Aedrova Preview"; Filename: "{app}\Aedrova.exe"; AppUserModelID: "Aedrova.Desktop"
