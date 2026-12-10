@@ -436,19 +436,28 @@ def test_the_bud_glides_between_screens_instead_of_jumping(intro, qtbot):
 
 
 @pytest.mark.parametrize("height", [600, 640])
-def test_screens_three_and_four_glide_when_the_scrollbar_comes_and_goes(intro, qtbot, height):
+def test_screens_three_and_four_glide_when_the_scrollbar_comes_and_goes(
+    intro, qtbot, monkeypatch, height
+):
     dialog, *_ = intro
     flow = dialog.intro
     dialog.resize(dialog.width(), height)
     flow.primary.click()
     flow.stage.picked.emit("finance")
     qtbot.wait(1200)
+    # The stage clock is held still while a screen lays out, so a slow test machine cannot
+    # run the 600 ms glide out before we look at it.
+    stage = flow.stage
+    now = [stage.now()]
+    monkeypatch.setattr(stage, "now", lambda: now[0])
     for _step in (2, 3):
         flow.primary.click()
-        qtbot.wait(300)
-        bud, now = flow.stage.buds["finance"], flow.stage.now()
-        assert any(bud[name].moving(now) for name in ("x", "y", "size"))
-        qtbot.wait(1200)
+        qtbot.wait(100)  # the next screen lays out and the canvas resizes
+        now[0] += 300
+        bud = stage.buds["finance"]
+        assert any(bud[name].moving(now[0]) for name in ("x", "y", "size"))
+        now[0] += 1200
+        qtbot.wait(50)
 
 
 def test_a_named_bud_can_be_mentioned_by_its_new_name_at_once(intro, monkeypatch):
