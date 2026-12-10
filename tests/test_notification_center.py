@@ -433,3 +433,21 @@ def test_bell_opens_the_center_and_settings_link(ready, qtbot):
     dialog = window.preferences_dialog
     qtbot.addWidget(dialog)
     assert dialog.view.sections.currentIndex() == dialog.view.pages["notifications"]
+
+
+def test_notification_settings_rows_wrap_not_scroll_sideways(qtbot, tmp_path, monkeypatch):
+    # Windows fonts run wider than macOS ones; every row of controls has to wrap.
+    import tests.test_settings_structure as structure
+    from aedrova.desktop.preferences import SettingsDialog
+
+    monkeypatch.setattr("aedrova.desktop.preferences.application_origin", lambda: "")
+    window, _ = structure.setup(qtbot, tmp_path)
+    dialog = SettingsDialog(window)
+    qtbot.addWidget(dialog)
+    dialog.resize(dialog.minimumWidth() or 560, 620)
+    dialog.show()
+    dialog.view.show_section("notifications")
+    qtbot.wait(5)
+    page = dialog.view.sections.currentWidget()
+    assert page.horizontalScrollBar().maximum() == 0
+    assert page.widget().minimumSizeHint().width() <= page.viewport().width() * 0.75

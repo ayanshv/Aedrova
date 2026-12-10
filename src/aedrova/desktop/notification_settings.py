@@ -56,6 +56,7 @@ class NotificationSettingsPage:
 
     def __init__(self, window, layout):
         from aedrova.desktop.controls import ChoiceBox
+        from aedrova.desktop.design_system import FlowActions
         from aedrova.desktop.dialogs import button, label
         from aedrova.desktop.notifications import controller
 
@@ -113,7 +114,7 @@ class NotificationSettingsPage:
         )
         self.permission = label("", "muted", wrap=True)
         layout.addWidget(self.permission)
-        test_row = QHBoxLayout()
+        test_row = FlowActions()
         self.test_button = button("Send test notification", role="outline")
         self.test_button.clicked.connect(self.send_test)
         test_row.addWidget(self.test_button)
@@ -188,7 +189,7 @@ class NotificationSettingsPage:
         sounds_holder.setLayout(sound_grid)
         layout.addWidget(sounds_holder)
         self.fill_sound_boxes()
-        sound_actions = QHBoxLayout()
+        sound_actions = FlowActions()
         add = button("Add your own sound…", role="outline")
         add.clicked.connect(self.add_custom_sound)
         sound_actions.addWidget(add)
@@ -207,7 +208,7 @@ class NotificationSettingsPage:
         self.quiet.setChecked(q.enabled)
         self.quiet.toggled.connect(self.save_quiet)
         layout.addWidget(self.quiet)
-        times = QHBoxLayout()
+        times = FlowActions()
         self.quiet_start = QTimeEdit(QTime(q.start // 60, q.start % 60))
         self.quiet_end = QTimeEdit(QTime(q.end // 60, q.end % 60))
         for edit, name in ((self.quiet_start, "Quiet hours start"), (self.quiet_end, "end")):
@@ -222,7 +223,7 @@ class NotificationSettingsPage:
         times.addWidget(self.quiet_end)
         times.addStretch(1)
         layout.addLayout(times)
-        days = QHBoxLayout()
+        days = FlowActions()
         days.setSpacing(4)
         self.day_buttons = []
         for index, day in enumerate(DAYS):
@@ -246,7 +247,7 @@ class NotificationSettingsPage:
         self.quiet_mode.currentIndexChanged.connect(self.save_quiet)
         layout.addWidget(self.quiet_mode)
         layout.addWidget(label("Still allow during quiet hours", "muted"))
-        allowed = QHBoxLayout()
+        allowed = FlowActions()
         self.allowed_boxes = {}
         for category in CATEGORIES:
             box = QCheckBox(CATEGORY_LABELS[category])
