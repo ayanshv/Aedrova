@@ -28,7 +28,7 @@ def gallery(qtbot, tmp_path, monkeypatch):
             ("figma", "Figma", "Design & knowledge", "Design file context", "file key"),
             ("notion", "Notion", "Design & knowledge", "Shared page content", "page UUID"),
             ("stripe", "Stripe", "Finance", "Account balance", "acct_ account ID"),
-            ("tiktok", "TikTok", "Marketing", "Recent public videos", "open_id"),
+            ("buffer", "Buffer", "Marketing", "Social channels", "organization"),
             ("search", "Web search", "Research", "Search results", "research topic"),
         ]
     ]
@@ -254,7 +254,7 @@ def test_resource_links_reject_foreign_hosts_and_credentials(url):
         normalize_resource("github", url)
 
 
-@pytest.mark.parametrize("provider_id", ["github", "notion", "figma", "tiktok"])
+@pytest.mark.parametrize("provider_id", ["github", "notion", "figma", "buffer"])
 def test_account_sign_in_requires_no_id_or_token(gallery, monkeypatch, provider_id):
     dialog, _, _, providers = gallery
     provider = next(p for p in providers if p["id"] == provider_id)
@@ -273,7 +273,7 @@ def test_account_sign_in_requires_no_id_or_token(gallery, monkeypatch, provider_
 
     monkeypatch.setattr("aedrova.desktop.bud_connectors.client", lambda _: API())
     dialog.connect_oauth()
-    assert calls[0][1]["resource"] == ("me" if provider_id == "tiktok" else "")
+    assert calls[0][1]["resource"] == ""
     assert "credential" not in calls[0][1]
 
 
@@ -419,3 +419,38 @@ def test_web_search_description_is_provider_neutral():
     assert connector_description({"id": "github", "description": "Repository changes"}) == (
         "Repository changes"
     )
+
+
+RETIRED = ("instagram", "tiktok")
+
+
+def test_no_retired_providers_in_roles():
+    from aedrova.dots.roles import NAMES, ROLES, SOURCE_SCOPE, recommendation_set
+
+    for key in RETIRED:
+        assert key not in NAMES and key not in SOURCE_SCOPE
+        assert all(key not in recommendation_set(role) for role in ROLES)
+
+
+def test_no_retired_providers_in_desktop_surfaces():
+    from aedrova.agents.tool_calls import PROVIDERS
+    from aedrova.desktop import bud_connectors, bud_intro_copy, connector_icons
+
+    tables = (
+        connector_icons.COLORS,
+        bud_connectors.HELP,
+        bud_connectors.RESOURCE_HELP,
+        bud_connectors.GLYPHS,
+        bud_intro_copy._REASONS,
+        PROVIDERS,
+    )
+    for key in RETIRED:
+        assert all(key not in table for table in tables)
+        assert not (connector_icons.ASSETS / (key + ".svg")).exists()
+
+
+def test_a_provider_without_local_help_still_opens(gallery):
+    dialog, _, _, providers = gallery
+    provider = {**providers[0], "id": "tiktok", "name": "TikTok"}
+    dialog.open_provider(provider)
+    assert dialog.detail_heading.text() == "TikTok"

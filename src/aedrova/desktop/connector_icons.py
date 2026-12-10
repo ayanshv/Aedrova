@@ -15,8 +15,6 @@ COLORS = {
     "figma": "#F24E1E",
     "notion": "#000000",
     "stripe": "#635BFF",
-    "instagram": "#E4405F",
-    "tiktok": "#000000",
     "search": "#64748B",
     "vercel": "#000000",
 }

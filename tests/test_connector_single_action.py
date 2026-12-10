@@ -9,7 +9,7 @@ from test_bud_connectors import gallery as _gallery
 connector_gallery = _gallery
 
 
-@pytest.mark.parametrize("provider_id", ["github", "figma", "notion", "stripe", "tiktok"])
+@pytest.mark.parametrize("provider_id", ["github", "figma", "notion", "stripe", "buffer"])
 def test_disconnected_detail_has_one_connection_action_and_no_inputs(
     connector_gallery, provider_id
 ):

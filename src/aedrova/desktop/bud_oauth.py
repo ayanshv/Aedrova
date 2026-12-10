@@ -72,7 +72,7 @@ class BudOAuth(QObject):
             "workspace": self.workspace,
             "dot": bud_id,
             "provider": provider["id"],
-            "resource": "me" if provider["id"] == "tiktok" else "",
+            "resource": "",
             "hours": CONNECTION_HOURS,
         }
 

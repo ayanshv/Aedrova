@@ -49,16 +49,6 @@ HELP = {
         "Use a restricted Stripe key (rk_test_ or rk_live_) with read access to Account "
         "and Balance. Enter the matching acct_ account ID."
     ),
-    "instagram": (
-        "Use an Instagram Login access token with instagram_business_basic for a "
-        "Business or Creator account. Enter the Instagram user ID. Provider app "
-        "approval is required for public use."
-    ),
-    "tiktok": (
-        "Use a TikTok Display API user access token with user.info.basic and "
-        "video.list. Enter its matching open_id. Provider app approval is required for "
-        "public use."
-    ),
     "search": (
         "Use your configured web-search API token. Enter a research topic. Searches "
         "use your provider allowance; up to five snippets are retrieved."
@@ -85,11 +75,6 @@ RESOURCE_HELP = {
     "stripe": (
         "Open Stripe → Settings → Business → Account details. Copy your account ID beginning acct_."
     ),
-    "instagram": "Use the Instagram user ID returned by your authorized professional account’s "
-    "profile API. This is a numeric ID, not your @handle.",
-    "tiktok": "For browser sign-in, enter me to select the authorized TikTok account. "
-    "For a scoped token, use open_id from TikTok’s authorization token response. "
-    "This is not your username.",
     "search": (
         "Enter the topic your Bud should research, such as competitor pricing. "
         "No project ID is needed."
@@ -106,8 +91,6 @@ GLYPHS = {
     "figma": "F",
     "notion": "N",
     "stripe": "S",
-    "instagram": "◎",
-    "tiktok": "♪",
     "search": "⌕",
     "vercel": "▲",
 }
@@ -794,8 +777,6 @@ class ConnectorsDialog(AppDialog):
         self.resource.setText(
             self.row().get("resource", "") if self.row().get("provider") == provider["id"] else ""
         )
-        if provider["id"] == "tiktok" and provider.get("oauth_available"):
-            self.resource.setText("me")
         self.resource.setPlaceholderText("Paste a resource link or " + provider["resource_hint"])
         automatic = bool(provider.get("oauth_available"))
         link_help = {
@@ -807,7 +788,7 @@ class ConnectorsDialog(AppDialog):
         self.resource_help.setText(
             "Sign in first. Choose what your Bud can read when you return."
             if automatic
-            else link_help.get(provider["id"], RESOURCE_HELP[provider["id"]])
+            else link_help.get(provider["id"], RESOURCE_HELP.get(provider["id"], ""))
         )
         self.credential.clear()
         self.refresh_existing()
@@ -894,7 +875,7 @@ class ConnectorsDialog(AppDialog):
             self.poll_oauth()
             return
         provider = self.selected_provider
-        resource = "me" if provider and provider["id"] == "tiktok" else ""
+        resource = ""
         if not provider or not (
             provider.get("oauth_available") or provider.get("managed_available")
         ):
