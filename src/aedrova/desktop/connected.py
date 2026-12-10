@@ -346,6 +346,9 @@ class ConnectedDashboard(QObject):
         set_loading(self, self.window.message_stack, False)
         if not self.active:
             return
+        # The loader and the lock go together: a failed load must not leave the composer
+        # saying "Loading conversation…" with nothing loading. A retry locks it again.
+        self.hold_conversation(False)
         build = getattr(self.window, "build_dialog", None)
         if build and build.pending:
             build.invalidate()
@@ -554,6 +557,11 @@ class ConnectedDashboard(QObject):
                 return None
 
         def loaded(result):
+            if result is None and self.active and self.waiting_for_messages():
+                # Interrupted by a newer request (such as a channel switch) before anything
+                # arrived: keep the loader and the lock up together, and sync again now.
+                QTimer.singleShot(0, self.refresh)
+                return
             set_loading(self, w.message_stack, False)
             if not self.waiting_for_messages():
                 self.hold_conversation(False)

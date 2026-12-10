@@ -848,9 +848,7 @@ class AedrovaWindow(QMainWindow):
             0 if self.messages.model().rowCount() or self.messages.agent_visible else 1
         )
         self.sync_pinned_banner()
-        self.composer.editor.setPlaceholderText(
-            f"Message {' ' if channel.direct else '#'}{channel.name}…"
-        )
+        self.composer.set_placeholder(f"Message {' ' if channel.direct else '#'}{channel.name}…")
         draft = self.store.drafts.get((self.workspace_id, self.channel_id, ""), "")
         if self.composer.editor.toPlainText() != draft:
             self.composer.editor.setPlainText(draft)
