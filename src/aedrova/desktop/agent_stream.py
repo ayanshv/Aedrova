@@ -306,6 +306,7 @@ class AgentStream(QScrollArea):
         self.layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.setWidget(content)
         self.status_row = None
+        self.tail = None  # the working dots, always the last thing in the stream
         self.status_controls = None
         self.personal_steps = None  # (labels, flow) written for this request, once they arrive
         self.author_name = "Aedrova"
@@ -340,6 +341,7 @@ class AgentStream(QScrollArea):
             self.status_controls.hide()
             self.status_controls.setParent(self)
         self.status_row = None
+        self.hide_tail()
         for row in self.rows:
             self.layout.removeWidget(row)
             row.hide()
@@ -365,7 +367,10 @@ class AgentStream(QScrollArea):
         bar = self.verticalScrollBar()
         follow = bar.value() >= bar.maximum() - 8
         self.rows.append(row)
-        self.layout.addWidget(row)
+        if self.tail is not None:
+            self.layout.insertWidget(self.layout.indexOf(self.tail), row)
+        else:
+            self.layout.addWidget(row)
         if len(self.rows) > 100:
             old = self.rows.pop(1 if self.rows[0] is self.status_row else 0)
             self.running = {key: value for key, value in self.running.items() if value is not old}
@@ -578,9 +583,7 @@ class AgentStream(QScrollArea):
             if self.status_controls is not None:
                 self.status_row.column.addWidget(self.status_controls)
                 self.status_controls.show()
-            self.status_row.dots = FourDots()
-            header = self.status_row.header
-            header.insertWidget(header.count() - 1, self.status_row.dots)
+            self.status_row.dots = self.show_tail()
             self.status_row.checklist = StepChecklist()
             self.status_row.checklist.changed.connect(self.changed)
             row = self.status_row
@@ -595,6 +598,26 @@ class AgentStream(QScrollArea):
         else:
             self.status_row.summary = text
             self.status_row.checklist.observe(text)
+
+    def show_tail(self):
+        """Four dots under the latest thing the agent said, in line with its text."""
+        if self.tail is None:
+            self.tail = QWidget()
+            line = QHBoxLayout(self.tail)
+            line.setContentsMargins(76, 0, 0, 2)  # the text column: padding, avatar, gap
+            self.tail.dots = FourDots()
+            line.addWidget(self.tail.dots)
+            line.addStretch()
+            self.layout.addWidget(self.tail)
+        self.tail.show()
+        return self.tail.dots
+
+    def hide_tail(self):
+        if self.tail is not None:
+            self.layout.removeWidget(self.tail)
+            self.tail.hide()
+            self.tail.deleteLater()
+            self.tail = None
 
     def record_work(self, text):
         """The task list is the single record of progress; no repeated sentences."""
@@ -627,6 +650,7 @@ class AgentStream(QScrollArea):
         row.hide()
         row.deleteLater()
         self.status_row = None
+        self.hide_tail()
         return steps
 
     def attach_summary(self, steps):

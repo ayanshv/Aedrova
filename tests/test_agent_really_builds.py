@@ -164,3 +164,23 @@ def test_included_ai_thinks_harder_on_builds(tmp_path, monkeypatch, plan):
     )
     effort = "medium" if plan else "high"
     assert f'model_reasoning_effort="{effort}"' in seen["argv"]
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_a_finished_build_opens_its_changes_in_the_review_panel(qtbot, tmp_path, monkeypatch):
+    window, _, _ = configured(qtbot, tmp_path, monkeypatch)
+
+    def run(self, provider, project, prompt, *, plan):
+        if plan:
+            return "Implement hello.py. [message:requirement]"
+        (project / "hello.py").write_text("print('hello')\n")
+        return "Built it."
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    from aedrova.desktop.window_browser import set_browser_visible
+
+    set_browser_visible(window, True)  # a browser the agent left open and empty
+    assert start_background_build(window, "Build hello.py")
+
+    qtbot.waitUntil(lambda: window.review_panel.isVisible(), timeout=15000)
+    assert not window.browser_panel.isVisible()

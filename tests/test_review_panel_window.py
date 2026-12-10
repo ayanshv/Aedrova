@@ -218,6 +218,10 @@ def test_the_chat_review_link_opens_the_docked_panel(qtbot, tmp_path, monkeypatc
 @pytest.mark.usefixtures("agent_decides_to_build")
 def test_the_review_link_stays_closed_in_another_workspace(qtbot, tmp_path, monkeypatch):
     w, review_changes = built(qtbot, tmp_path, monkeypatch)
+    # A finished build opens its own changes on the next event-loop turn. Let that happen,
+    # then close it, so the link is the only thing under test.
+    qtbot.waitUntil(lambda: w.review_panel.isVisible(), timeout=5000)
+    w.close_review_panel()
     w.build_dialog.workspace = "someone-elses-workspace"
     review_changes()
     assert w.review_panel.isHidden()

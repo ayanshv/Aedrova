@@ -256,3 +256,20 @@ def test_the_finished_summary_stays_compact(qtbot):
     qtbot.addWidget(summary)
 
     assert summary.list.column.spacing() == 5
+
+
+def test_the_working_dots_sit_below_the_latest_update_not_in_the_header(qtbot):
+    stream = AgentStream()
+    qtbot.addWidget(stream)
+    stream.show()
+    stream.set_status("Aedrova", "Preparing an independent copy")
+    row = stream.status_row
+    stream.add_narration("Checking the repo")
+
+    assert row.dots.parent() is stream.tail and stream.tail.isVisible()
+    assert stream.layout.indexOf(stream.tail) == stream.layout.count() - 1
+    assert row.header.indexOf(row.dots) == -1
+
+    stream.retire_status()
+
+    assert stream.tail is None

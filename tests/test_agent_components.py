@@ -52,7 +52,7 @@ def test_four_dots_swap_positions_and_stop_when_hidden(qtbot):
     dots.show()
     assert dots.timer.isActive()
     before = list(dots.slots)
-    for _ in range(40):
+    for _ in range(2 * dots.STEP_MS // dots.TICK_MS + 2):  # two full steps
         dots.advance()
     assert sorted(dots.slots) == [0, 1, 2, 3] and dots.slots != before
     dots.hide()
