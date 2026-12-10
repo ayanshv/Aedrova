@@ -1,5 +1,6 @@
 """Native Dot shelf, provider picker and contextual connection profile."""
 
+import logging
 import re
 from copy import deepcopy
 from datetime import datetime
@@ -13,6 +14,7 @@ from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.dialogs import row_button
 from aedrova.desktop.first_time import bud_saved
 from aedrova.desktop.projects import Job
+from aedrova.desktop.review import confirm_action
 from aedrova.desktop.teammate_habitat import TeamSection
 from aedrova.dots.client import client
 from aedrova.dots.roles import NAMES, ROLES, purpose_from, role_for, stored_role
@@ -115,6 +117,8 @@ class DotDialog(AppDialog):
         self.window, self.workspace = window, window.workspace_id
         self.user = str(window.current_user().id)
         self.rows, self.providers, self.job = [], [], None
+        # The Bud this dialog just saved, until the list is read back; and whether that save landed.
+        self.created_row, self.save_confirmed = None, False
         self.pending = False
         self.capacity = None
         self.required = required
@@ -302,6 +306,7 @@ class DotDialog(AppDialog):
                 try:
                     completed(result["value"])
                 except Exception:
+                    logging.getLogger(__name__).exception("Bud configuration could not be shown")
                     recover("Could not display Bud configuration. Retry loading to refresh it.")
                     return
                 self.update_controls()
@@ -622,6 +627,7 @@ class DotDialog(AppDialog):
             self.status.setText(BUD_LIMIT)
             return
         self.wizard, self.editing = True, False
+        self.created_row = None
         self.programmatic += 1
         self.list.setCurrentRow(-1)
         self.programmatic -= 1
@@ -951,7 +957,9 @@ class DotDialog(AppDialog):
         )
 
     def save_dot(self, checked=False, *, on_saved=None, next_step=5, reload=True):
-        row = self.current()
+        # Until the list is read back, a Bud saved a moment ago is still this Bud: saving again
+        # updates it instead of clashing with its own name.
+        row = self.current() or self.created_row
         if not self.admin():
             self.status.setText("Only workspace owners or admins can configure Buds.")
             return
@@ -961,6 +969,9 @@ class DotDialog(AppDialog):
             )
             return
         provider_id, resource = self.provider.currentData(), self.resource.text().strip()
+        if row is not None and not self.current():
+            # Saved a moment ago and not listed yet: its tool is the one it was saved with.
+            provider_id, resource = row["provider"], row["resource"]
         if not row and not resource:
             # Tools are optional. A Bud saved without one can connect tools later. A workspace
             # allows one Bud per tool and resource, so each gets a placeholder of its own.
@@ -1033,7 +1044,10 @@ class DotDialog(AppDialog):
 
         was_first = row is None and not self.rows
 
+        self.save_confirmed = False
+
         def saved(value):
+            self.save_confirmed, self.created_row = True, value
             bud_saved(self.window, self, was_first=was_first)
             self.selected_id = value["id"]
             if not reload and on_saved and not self.required:
@@ -1116,14 +1130,44 @@ class DotDialog(AppDialog):
 
     def remove_dot(self):
         row = self.current()
-        if row:
-            self.run(
-                lambda service: client(service).request(
-                    "/api/dots/remove",
-                    {"workspace": self.workspace, "dot": row["id"], "version": row["version"]},
-                ),
-                lambda _value: self.refresh(),
-            )
+        if not row:
+            return
+        name = row["name"]
+        if not confirm_action(
+            self,
+            "Remove this Bud?",
+            f"Remove {name}?",
+            "Its tool connections are revoked and its history leaves this workspace. "
+            "This cannot be undone.",
+            "Remove Bud",
+        ):
+            return
+
+        def removed(_value):
+            self.selected_id = self.created_row = None
+            self.after_save = lambda _row: self.removal_done(name)
+            self.refresh()
+
+        self.run(
+            lambda service: client(service).request(
+                "/api/dots/remove",
+                {"workspace": self.workspace, "dot": row["id"], "version": row["version"]},
+            ),
+            removed,
+        )
+
+    def removal_done(self, name):
+        """The Bud is gone: leave nothing of its form behind."""
+        self.window.notify(f"Removed {name}.")
+        if self.rows:
+            self.programmatic += 1
+            self.list.setCurrentRow(0)
+            self.programmatic -= 1
+            self.select(0)
+        elif self.required:
+            self.new_dot()
+        else:
+            self.accept()
 
 
 def row_dirty(dialog):

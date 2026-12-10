@@ -56,6 +56,7 @@ def test_failed_close_still_drops_account_credentials(monkeypatch):
         raise RuntimeError("Offline")
 
     monkeypatch.setattr(client, "request", fail)
+    monkeypatch.setattr("aedrova.agents.managed.CLOSE_RETRY_SECONDS", 0)
     with pytest.raises(RuntimeError):
         client.close()
     assert client._run_id == client._access_token == ""

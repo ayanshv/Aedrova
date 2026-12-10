@@ -69,7 +69,9 @@ def progress_emitter(emit, bud):
 
     def report(event):
         nonlocal last
-        if not isinstance(event, str) or event.startswith(("Running:", "Files changed:", "$ ")):
+        if not isinstance(event, str) or event.startswith(
+            ("Running:", "Files changed:", "$ ", "Tool: ")
+        ):
             emit(event)
             return
         now = time.monotonic()

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from aedrova.agents import tool_calls
 from aedrova.desktop.agent_activity import activity_icon
 from aedrova.desktop.agent_components import (
     ApprovalCard,
@@ -38,9 +39,12 @@ from aedrova.desktop.brand import BrandMark
 from aedrova.desktop.conversation import human_time
 from aedrova.desktop.icons import assign
 from aedrova.desktop.materials import system_font
+from aedrova.desktop.response_view import ResponseView
+from aedrova.desktop.working_line import WorkingLine
 
 
 class ActivityRow(QFrame):
+    file_requested = Signal(str)
     reply_action = Signal(object, str)
 
     def __init__(
@@ -145,26 +149,30 @@ class ActivityRow(QFrame):
             header.addWidget(self.timestamp)
             header.addStretch()
             column.addLayout(header)
-            self.message = QLabel(summary)
-            self.message.setFont(system_font(14))
             if markdown:
-                self.message.setTextFormat(Qt.TextFormat.RichText)
+                from aedrova.desktop.response_view import ResponseView
+
+                self.message = ResponseView(system_font(14))
+                self.message.linkActivated.connect(self.open_source)
+                self.message.linkHovered.connect(self.show_action_tooltip)
                 self.set_message(summary)
             else:
+                self.message = QLabel(summary)
+                self.message.setFont(system_font(14))
                 self.message.setTextFormat(Qt.TextFormat.PlainText)
-            self.message.setTextInteractionFlags(
-                Qt.TextInteractionFlag.TextSelectableByMouse
-                | Qt.TextInteractionFlag.TextSelectableByKeyboard
-                | Qt.TextInteractionFlag.LinksAccessibleByMouse
-                | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
-            )
-            self.message.linkActivated.connect(self.open_source)
-            self.message.linkHovered.connect(self.show_action_tooltip)
-            self.message.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            self.message.setMargin(0)
-            self.message.setWordWrap(True)
+                self.message.setTextInteractionFlags(
+                    Qt.TextInteractionFlag.TextSelectableByMouse
+                    | Qt.TextInteractionFlag.TextSelectableByKeyboard
+                    | Qt.TextInteractionFlag.LinksAccessibleByMouse
+                    | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
+                )
+                self.message.linkActivated.connect(self.open_source)
+                self.message.linkHovered.connect(self.show_action_tooltip)
+                self.message.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                self.message.setMargin(0)
+                self.message.setWordWrap(True)
+                self.message.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             self.message.setAccessibleName("Agent update")
-            self.message.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             column.addWidget(self.message)
             body.addLayout(column, 1)
             layout.addLayout(body)
@@ -187,15 +195,26 @@ class ActivityRow(QFrame):
         self.message.setProperty("aedrovaFileSummary", self.file_summary)
         self.message.setProperty("aedrovaTranslatingStream", self.streaming or self.pending)
         self.message.setProperty("aedrovaPlainReply", self.choice_card is not None)
+        if not isinstance(self.message, ResponseView):
+            return
+        self.message.render(
+            body,
+            streaming=self.streaming,
+            options=options,
+            rating=self.rating,
+            file_summary=self.file_summary,
+            copied=self.copied,
+            documents=documents,
+            plain=self.choice_card is not None,
+        )
         if self.choice_card is not None:
-            # Choices are buttons below the answer, so the text carries no links.
-            self.message.setText(
-                markdown_html(body, base_font=self.message.font(), agent=True, documents=documents)
-            )
+            # Choices are buttons below the answer; ratings and actions sit under them.
+            from aedrova.desktop.conversation import markdown_html
+
             self.actions_label.setText(
                 markdown_html(
                     "",
-                    base_font=self.message.font(),
+                    base_font=self.message.base_font,
                     agent=True,
                     options=(),
                     rating=self.rating,
@@ -204,19 +223,6 @@ class ActivityRow(QFrame):
                     documents=documents,
                 )
             )
-            return
-        self.message.setText(
-            markdown_html(
-                body,
-                base_font=self.message.font(),
-                agent=True,
-                options=options,
-                rating=self.rating,
-                file_summary=self.file_summary,
-                copied=self.copied,
-                documents=documents,
-            )
-        )
 
     def install_choices(self, options):
         """Replace the choice links with buttons and a text box under the answer."""
@@ -248,8 +254,11 @@ class ActivityRow(QFrame):
             self.hover_tip.leave()
 
     def open_source(self, value):
-        from aedrova.desktop.response_actions import ACTION_PREFIX, SOURCE_PREFIX
+        from aedrova.desktop.response_actions import ACTION_PREFIX, FILE_PREFIX, SOURCE_PREFIX
 
+        if value.startswith(FILE_PREFIX):
+            self.file_requested.emit(value.removeprefix(FILE_PREFIX))
+            return
         if value.startswith((ACTION_PREFIX, SOURCE_PREFIX)):
             if self.response_id:
                 self.reply_action.emit(self, value)
@@ -274,6 +283,11 @@ class ActivityRow(QFrame):
         assign(self.toggle, activity_icon(self.summary))
         self.toggle.setText(f"{marker}  {self.summary}")
         self.toggle.setToolTip(self.summary)
+        card = self.toggle.parentWidget()
+        if card is not None:
+            card.setProperty("state", self.status)
+            card.style().unpolish(card)
+            card.style().polish(card)
         self.details.setVisible(expanded)
         self.toggle.setAccessibleDescription("Expanded" if expanded else "Collapsed")
 
@@ -287,6 +301,7 @@ class ActivityRow(QFrame):
 class AgentStream(QScrollArea):
     changed = Signal()
     reply_action = Signal(object, str)
+    file_requested = Signal(str)
     choice_requested = Signal(str, str, bool, str)
 
     def __init__(self):
@@ -398,7 +413,23 @@ class AgentStream(QScrollArea):
             row.expand(row.toggle.isChecked())
         self.running.clear()
 
+    def show_working(self, text):
+        """Name what the agent is doing now: a tool call, a command, or plain work."""
+        line = getattr(self.status_row, "working", None)
+        if line is None:
+            return
+        parsed = tool_calls.parse(text)
+        if parsed:
+            line.set_state(tool_calls.sentence(parsed), parsed[0])
+        elif text.startswith("Running:"):
+            line.set_state("Running a command")
+        elif text.startswith("$ "):
+            line.set_state("Working")
+
     def add_event(self, text):
+        self.show_working(text)
+        if tool_calls.parse(text):
+            return  # the line beside the name says it; the task list stays about steps
         checklist = getattr(self.status_row, "checklist", None)
         if checklist is not None:
             checklist.observe(text)  # steps and commands live in the task list, once
@@ -580,6 +611,8 @@ class AgentStream(QScrollArea):
                 text, author=author, character_config=self.character_config
             )
             self.status_row.message.hide()
+            self.status_row.working = WorkingLine("Working")
+            self.status_row.header.insertWidget(2, self.status_row.working)
             if self.status_controls is not None:
                 self.status_row.column.addWidget(self.status_controls)
                 self.status_controls.show()
@@ -719,6 +752,7 @@ class AgentStream(QScrollArea):
                 )
                 self.reply_row.is_reply = True
                 self.reply_row.reply_action.connect(self.reply_action)
+                self.reply_row.file_requested.connect(self.file_requested)
                 self.reply_row.message.setProperty("aedrovaTranslatingStream", True)
                 self.add_row(self.reply_row)
                 self.attach_summary(steps)

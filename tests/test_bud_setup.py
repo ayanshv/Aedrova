@@ -842,3 +842,46 @@ def test_capacity_note_only_shows_when_it_matters(editor):
     dialog.capacity = {"used": 15, "limit": 15, "remaining": 0, "plan": "team"}
     dialog.update_controls()
     assert dialog.capacity_note.isVisible()
+
+
+def removable_bud(editor, qtbot, monkeypatch):
+    from aedrova.desktop import dots
+
+    dialog, rows, saved, window = editor
+    rows[:] = [
+        dict(
+            id="bud-1", workspace_id="w", version=3, status="Connected", last_sync=0,
+            tools={"changes": "x"}, permissions="Read", name="Orbit", provider="search",
+            resource="General research for Orbit", shape="cloud", color="#334455",
+            role="Builder · x", instructions="", appearance="calm", connections=[],
+        )
+    ]  # fmt: skip
+    dialog.refresh()
+    dialog.pick(0)
+    calls, original = [], dots.client
+
+    class API:
+        def request(self, path, body=None, **kwargs):
+            if path == "/api/dots/remove":
+                calls.append(body)
+                rows[:] = []
+                return {"removed": True}
+            return original(None).request(path, body, **kwargs)
+
+    monkeypatch.setattr(dots, "client", lambda service: API())
+    return dialog, calls
+
+
+def test_removing_a_bud_asks_first_and_leaves_nothing_stale_behind(editor, qtbot, monkeypatch):
+    from aedrova.desktop import dots
+
+    dialog, calls = removable_bud(editor, qtbot, monkeypatch)
+    asked = []
+    monkeypatch.setattr(dots, "confirm_action", lambda *args: asked.append(args) or False)
+    dialog.remove.click()
+    assert asked and not calls, "declining must not remove anything"
+    monkeypatch.setattr(dots, "confirm_action", lambda *args: asked.append(args) or True)
+    dialog.remove.click()
+    assert calls == [{"workspace": "w", "dot": "bud-1", "version": 3}]
+    assert not dialog.rows
+    assert not dialog.isVisible(), "the form of the removed Bud was left on screen"

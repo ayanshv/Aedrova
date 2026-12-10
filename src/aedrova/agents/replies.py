@@ -121,6 +121,13 @@ def needs_sources(question):
     )
 
 
+RETRY_DELAYS = (1.0, 3.0)  # a passing server hiccup is retried quietly before anyone sees it
+
+
+class _Transient(Exception):
+    """The service failed for a moment (5xx, 429 or a dropped connection) before any reply."""
+
+
 class _TurnTaken(Exception):
     """The run's one model request is in use (by the step checklist); try again shortly."""
 
@@ -226,6 +233,8 @@ async def _reply(
     path, body = reply_request(access, prompt, web, effort)
     give_up = asyncio.get_running_loop().time() + turns.WAIT_SECONDS
 
+    emitted = []  # once words are on screen, a retry would repeat them
+
     async def consume():
         text, complete, size, stopped = "", False, 0, False
         next_update = 0.0
@@ -261,12 +270,14 @@ async def _reply(
                     raise _TurnTaken()
                 # The gateway's refusals are written for people; show the real reason.
                 if isinstance(message, str) and message.strip() and access.token not in message:
-                    raise RuntimeError(message[:350])
-                raise RuntimeError(
-                    refusal_without_reason(
+                    failure = message[:350]
+                else:
+                    failure = refusal_without_reason(
                         response.status_code, bytes(raw), response.headers.get("cf-ray", "")
                     )
-                )
+                if response.status_code >= 500 or response.status_code == 429:
+                    raise _Transient(failure)
+                raise RuntimeError(failure)
             async for line in response.aiter_lines():
                 size += len(line.encode())
                 if size > 2_000_000:
@@ -324,6 +335,7 @@ async def _reply(
                         "Ask for a shorter reply; this answer exceeded the chat limit."
                     )
                 if delta and clock() >= next_update:
+                    emitted.append(True)
                     emit(text)
                     last_update_length = len(text)
                     next_update = clock() + 0.05
@@ -334,11 +346,18 @@ async def _reply(
         return text
 
     async def take_turn():
+        delays = list(RETRY_DELAYS)
         while True:
             try:
                 return await consume()
             except _TurnTaken:
                 await asyncio.sleep(turns.POLL_SECONDS)
+            except (_Transient, httpx.ConnectError, httpx.RemoteProtocolError) as failure:
+                if not delays or emitted:
+                    if isinstance(failure, _Transient):
+                        raise RuntimeError(str(failure)) from None
+                    raise
+                await asyncio.sleep(delays.pop(0))
 
     task = asyncio.create_task(take_turn())
     try:

@@ -33,7 +33,7 @@ HOLD_LIMIT = 2500  # it waits at its spot this long at most for its message to a
 START_SIZE = 112
 # Where a message row draws its author (conversation.py): from the row's left and top.
 AVATAR_LEFT, AVATAR_ROW_TOP, AVATAR_SIZE = 28, 14, 34
-INTRO_ROW = 136  # an introduction message (128, it wraps to a fixed width) and the space below it
+INTRO_ROW = 149  # an introduction message (141, it wraps to a fixed width) and the space below it
 ARC = 0.16  # how far the path lifts, as a share of the distance travelled
 
 

@@ -65,7 +65,9 @@ def test_typing_and_activity_alert_choices_are_saved(qtbot, tmp_path, monkeypatc
     dialog.share_typing.setChecked(False)
     dialog.activity_alerts.setChecked(False)
     assert window.settings.value("shareTyping", True, type=bool) is False
-    assert window.settings.value("notifyActivity", True, type=bool) is False
+    from aedrova.notifications.settings import load
+
+    assert load(window.settings).enabled is False
 
 
 def team_dialog(qtbot, tmp_path, monkeypatch, role="owner"):

@@ -291,42 +291,89 @@ def markdown_document(text, *, base_font=None):
     return document
 
 
+HEADING_SCALE = {1: 1.3, 2: 1.18, 3: 1.06}
+HEADING_SPACE = {1: (20, 6), 2: (18, 5), 3: (14, 4)}  # above, below
+
+
+def response_mono():
+    """The code face for inline code, falling back through what each system ships."""
+    font = QFont()
+    font.setFamilies(["SF Mono", "Menlo", "Consolas", "Monaco", "Courier New"])
+    font.setStyleHint(QFont.StyleHint.Monospace)
+    return font
+
+
 def space_agent_response(document):
-    """Agent replies read as quiet, scannable text: headings become bold lead-ins."""
+    """Agent replies read as typeset text: a calm heading scale, room to breathe, quiet code."""
     base = document.defaultFont().pointSizeF()
+    mono = response_mono()
+    palette = QApplication.palette()
+    shade = QColor(palette.color(QPalette.ColorRole.Text))
+    shade.setAlpha(15)
     block = document.begin()
+    last = None
     while block.isValid():
         lists = block.textList()
         if lists is not None:
             shape = lists.format()
-            if shape.indent() > 1:
-                shape.setIndent(1)
+            if shape.indent() > 2:
+                shape.setIndent(2)
                 lists.setFormat(shape)
         layout = block.blockFormat()
+        if layout.hasProperty(0x100200) or QTextCursor(block).currentTable() is not None:
+            block = block.next()  # code and table cells are typeset by their own blocks
+            continue
         list_item = block.textList() is not None
-        heading = bool(layout.headingLevel())
-        top_margin = 10 if heading else 6
-        if block.blockNumber() == 0 or list_item:
-            top_margin = 0
-        if heading:
+        level = layout.headingLevel()
+        top_margin, bottom_margin = 4, 10
+        if level:
+            top_margin, bottom_margin = HEADING_SPACE.get(level, (14, 4))
             layout.setHeadingLevel(0)
+        elif list_item:
+            nested = block.textList().format().indent() > 1
+            top_margin, bottom_margin = 0, 2 if nested else 5
+            if nested:
+                layout.setLeftMargin(-16)  # a sub-list tucks in under its parent item
+        if block.blockNumber() == 0:
+            top_margin = 0
         layout.setTopMargin(top_margin)
-        layout.setBottomMargin(2 if heading else 4 if list_item else 8)
-        layout.setLineHeight(130, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+        layout.setBottomMargin(bottom_margin)
+        layout.setLineHeight(150, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
         layout.setNonBreakableLines(False)
         cursor = QTextCursor(block)
         cursor.setBlockFormat(layout)
-        if heading:
+        if level:
             cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
             cursor.movePosition(
                 QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor
             )
-            quiet = QTextCharFormat()
-            quiet.setFontWeight(QFont.Weight.DemiBold)
+            heading = QTextCharFormat()
+            heading.setFontWeight(QFont.Weight.DemiBold)
             if base > 0:
-                quiet.setFontPointSize(base)
-            cursor.mergeCharFormat(quiet)
+                heading.setFontPointSize(base * HEADING_SCALE.get(level, 1.0))
+            cursor.mergeCharFormat(heading)
+        iterator = block.begin()
+        while not iterator.atEnd():
+            fragment = iterator.fragment()
+            if fragment.isValid() and fragment.charFormat().fontFixedPitch():
+                cursor = QTextCursor(document)
+                cursor.setPosition(fragment.position())
+                cursor.setPosition(
+                    fragment.position() + fragment.length(), QTextCursor.MoveMode.KeepAnchor
+                )
+                code = QTextCharFormat()
+                code.setFontFamilies(mono.families())
+                if base > 0:
+                    code.setFontPointSize(base * 0.92)
+                code.setBackground(shade)
+                cursor.mergeCharFormat(code)
+            iterator += 1
+        last = block
         block = block.next()
+    if last is not None:
+        layout = last.blockFormat()
+        layout.setBottomMargin(0)
+        QTextCursor(last).setBlockFormat(layout)
 
 
 def markdown_html(
@@ -430,7 +477,14 @@ class MessageDelegate(QStyledItemDelegate):
                 hint = ""
             if hint:
                 text += "\n\n_" + hint + "_"
-            document.setMarkdown(autolink_urls(text), QTextDocument.MarkdownFeature.MarkdownNoHTML)
+            if message.agent:
+                from aedrova.desktop.response_document import compose_agent_document
+
+                compose_agent_document(document, autolink_urls(text), font(14))
+            else:
+                document.setMarkdown(
+                    autolink_urls(text), QTextDocument.MarkdownFeature.MarkdownNoHTML
+                )
             if message.agent:
                 append_response_actions(
                     document,
@@ -1736,11 +1790,28 @@ class MessageView(QListView):
         feed.make_inline()
         feed.changed.connect(self.refresh_agent)
         feed.reply_action.connect(self.activate_live_reply_action)
+        feed.file_requested.connect(self.open_reply_file)
 
     def agent_bud_avatar(self, message):
         if message.bud_avatar is not None:
             return message.bud_avatar
         return self.bud_avatars.get(message.author.casefold())
+
+    def open_reply_file(self, path):
+        """A file named in a reply: jump to its diff when it was changed, else copy its path."""
+        panel = getattr(self.window(), "review_panel", None)
+        changes = panel.review.changes if panel is not None and panel.review else ()
+        for number, change in enumerate(changes):
+            if change.path == path or change.path.endswith("/" + path):
+                panel.index = number
+                panel.render()
+                if panel.isHidden():
+                    panel.show()
+                return
+        QApplication.clipboard().setText(path)
+        notify = getattr(self.window(), "notify", None)
+        if notify:
+            notify("Copied " + path)
 
     def activate_live_reply_action(self, row, link):
         if self.agent_visible and row is self.agent_feed.reply_row:
@@ -2060,6 +2131,9 @@ class MessageView(QListView):
         top = max(0, available - used - 8) if used else 0
         if top != self.viewportMargins().top():
             self.setViewportMargins(0, top, 0, 0)
+
+
+LOADING_TEXT = "Loading conversation…"
 
 
 class MessageEditor(QPlainTextEdit):
@@ -2499,6 +2573,13 @@ class Composer(QFrame):
         self.editor.setFocus()
 
     locked = False
+    _placeholder = ""
+
+    def set_placeholder(self, text):
+        """The hint for the open conversation; a locked composer keeps saying it is loading."""
+        self._placeholder = text
+        if not self.locked:
+            self.editor.setPlaceholderText(text)
 
     def set_locked(self, locked):
         """Nothing can be typed or sent, while focus stays put.
@@ -2510,8 +2591,9 @@ class Composer(QFrame):
         self.locked = locked
         self.editor.setReadOnly(locked)
         if locked:
-            self._placeholder = self.editor.placeholderText()
-            self.editor.setPlaceholderText("Loading conversation…")
+            if self.editor.placeholderText() != LOADING_TEXT:
+                self._placeholder = self.editor.placeholderText()
+            self.editor.setPlaceholderText(LOADING_TEXT)
             self._held = [
                 control
                 for control in [*self.findChildren(QAbstractButton), self.permissions]
@@ -2522,7 +2604,7 @@ class Composer(QFrame):
             self.suggestion.hide()
             self.mention_list.hide()
         else:
-            if self.editor.placeholderText() == "Loading conversation…":
+            if self.editor.placeholderText() == LOADING_TEXT:
                 self.editor.setPlaceholderText(self._placeholder)
             for control in self._held:
                 control.setEnabled(True)

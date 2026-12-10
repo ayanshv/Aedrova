@@ -32,6 +32,7 @@ def _serve(monkeypatch, answer):
         return real(*args, **kwargs)
 
     monkeypatch.setattr(replies.httpx, "AsyncClient", client)
+    monkeypatch.setattr(replies, "RETRY_DELAYS", (0, 0))
     return seen
 
 

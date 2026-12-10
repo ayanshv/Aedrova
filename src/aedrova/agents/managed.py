@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
@@ -81,6 +82,12 @@ class BuildAccess:
     limits: dict = field(default_factory=dict)
 
 
+SLOT_WAIT_SECONDS = 90.0  # how long a request waits for the workspace's busy slot
+SLOT_POLL_SECONDS = 3.0
+CLOSE_RETRY_SECONDS = 1.5
+BUSY_SLOT = "Another AI request in this workspace is still finishing."
+
+
 class ServiceRefused(RuntimeError):
     """The service answered with a status other than 200; `status` says which."""
 
@@ -155,11 +162,23 @@ class ManagedClient:
 
         return self.request("/api/free/" + quote(workspace, safe=""), {})
 
-    def begin(self, workspace, provider, request_id):
-        result = self.request(
-            "/api/runs",
-            {"workspace": workspace, "provider": provider, "request_id": request_id},
-            timeout=90,
+    def request_run(self, body, cancelled=None):
+        """Start a run, waiting quietly while the workspace's slot or the service is busy."""
+        deadline = time.monotonic() + SLOT_WAIT_SECONDS
+        while True:
+            try:
+                return self.request("/api/runs", body, timeout=90)
+            except ServiceRefused as refused:
+                waiting = str(refused).startswith(BUSY_SLOT) or refused.status >= 500
+                if not waiting or time.monotonic() >= deadline:
+                    raise
+            if cancelled is not None and cancelled.is_set():
+                raise ServiceRefused("The request was stopped.", 499)
+            time.sleep(SLOT_POLL_SECONDS)
+
+    def begin(self, workspace, provider, request_id, cancelled=None):
+        result = self.request_run(
+            {"workspace": workspace, "provider": provider, "request_id": request_id}, cancelled
         )
         suffix = "/gateway/" + provider + ("/v1" if provider == "codex" else "")
         if (
@@ -183,9 +202,17 @@ class ManagedClient:
         )
 
     def close(self):
+        """Give the workspace's slot back; a slot left open blocks the next request."""
         try:
             if self._run_id:
-                self.request("/api/runs/" + self._run_id + "/close", {})
+                for attempt in range(3):
+                    try:
+                        self.request("/api/runs/" + self._run_id + "/close", {})
+                        break
+                    except RuntimeError:
+                        if attempt == 2:
+                            raise
+                        time.sleep(CLOSE_RETRY_SECONDS)
         finally:
             self._run_id = ""
             self._access_token = ""

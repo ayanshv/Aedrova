@@ -589,7 +589,7 @@ class BuildJob(QRunnable):
             if self.managed_client:
                 self.signals.progress.emit("Checking your workspace’s included AI access…")
                 self.runner.managed = self.managed_client.begin(
-                    self.context.workspace_id, self.provider, str(uuid4())
+                    self.context.workspace_id, self.provider, str(uuid4()), self.runner.cancelled
                 )
                 self.signals.access.emit(self.runner.managed)
             if self.dot_client:
@@ -1675,6 +1675,9 @@ class BuildDialog(AppDialog):
             deferred = True
             self.window.present_agent_card(self.workspace)
             self.window.request_attention()
+            from aedrova.desktop.notification_events import build_needs_approval
+
+            build_needs_approval(self, request)
 
             def remember_rule():
                 current = self.window.current_user()
@@ -1748,6 +1751,9 @@ class BuildDialog(AppDialog):
             and CHOICE_MARKER not in result["text"]
         )
         self.settle_activity(plan, result, idle, cancelled)
+        from aedrova.desktop.notification_events import build_outcome
+
+        build_outcome(self, plan, result, idle=idle, cancelled=cancelled)
         if plan and result["ok"] and result.get("question"):
             self.clarification = result["question"]
             self.approved_plan = ""
@@ -1764,6 +1770,9 @@ class BuildDialog(AppDialog):
             self.window.agent_activity(self.workspace, "Build paused · answer a question")
             self.prompt_card = self.window.agent_feed.add_prompt(self.clarification)
             self.window.request_attention()
+            from aedrova.desktop.notification_events import build_needs_answer
+
+            build_needs_answer(self, self.clarification)
             self.prompt_card.submitted.connect(self.answer_from_card)
             self.window.present_agent_card(self.workspace)
             if not self.background_run:

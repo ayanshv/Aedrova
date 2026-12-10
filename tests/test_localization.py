@@ -53,6 +53,12 @@ def test_two_readers_see_different_languages_without_rewriting_history(
     window, source = setup(qtbot, tmp_path)
     qtbot.wait(50)
     qtbot.waitUntil(lambda: not window.account_dialog.busy)
+    # Startup may already have dispatched a translation in the account's default language.
+    # Finish that work before recording requests for this reader's Hindi preference.
+    window.localizer.timer.stop()
+    window.localizer.scan_timer.stop()
+    qtbot.waitUntil(lambda: not window.localizer.pending, timeout=5000)
+    window.localizer.configure("hi", True)
     calls = []
 
     def request(items, language):
@@ -62,7 +68,6 @@ def test_two_readers_see_different_languages_without_rewriting_history(
     monkeypatch.setattr("aedrova.localization.offline.batch", request)
     original = Message("m", "Alex", "A", "12:00", "Hello")
     window.messages.show_messages([original])
-    window.localizer.configure("hi", True)
     qtbot.waitUntil(lambda: window.messages.display_body(original) == "नमस्ते", timeout=5000)
     assert original.body == "Hello"
     assert window.messages.source_messages[0] is original
