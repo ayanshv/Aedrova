@@ -651,3 +651,44 @@ def test_keeping_the_preselected_specialty_saves_its_own_color(intro):
     flow.primary.click()
     assert saved[0]["p_color"] == BASE_COLORS[LOOKS.index("builder")]
     assert saved[0]["p_appearance"] == "builder"
+
+
+def test_a_failed_reload_after_the_save_does_not_send_the_bud_back_to_naming(intro, monkeypatch):
+    """The Bud is already saved by then. Going back to naming made the next Continue fail with
+    "already used in this workspace", because the name now belonged to the Bud just saved."""
+    dialog, rows, saved, window, status, opened = intro
+
+    def reload_fails(self, *args, **kwargs):
+        self.status.setText("Could not display Bud configuration. Retry loading to refresh it.")
+        self.request_failed()
+
+    monkeypatch.setattr(DotDialog, "refresh", reload_fails)
+    flow = dialog.intro
+    to_name(dialog, "finance")
+    flow.name.setText("Ledger")
+    flow.primary.click()
+    assert len(saved) == 1
+    assert flow.step == CONNECT, (flow.step, flow.status.text())
+
+
+def test_continuing_again_from_naming_updates_the_bud_it_just_saved(intro, monkeypatch):
+    dialog, rows, saved, window, status, opened = intro
+    def reload_finishes_without_listing(self, *args, **kwargs):
+        callback, self.after_save = self.after_save, None
+        if callback:
+            callback(self.created_row)
+
+    monkeypatch.setattr(DotDialog, "refresh", reload_finishes_without_listing)
+    flow = dialog.intro
+    to_name(dialog, "finance")
+    flow.name.setText("Ledger")
+    flow.primary.click()
+    assert len(saved) == 1 and flow.step == CONNECT
+    window.account_dialog.snapshot.setdefault("dots", []).append(
+        {"id": "bud-1", "workspace_id": dialog.workspace, "name": "Ledger"}
+    )
+    flow.show_screen(NAME)
+    flow.name.setText("Ledger")
+    flow.primary.click()
+    assert flow.step == CONNECT, flow.status.text()
+    assert "already used" not in flow.status.text()

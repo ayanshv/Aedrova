@@ -802,6 +802,7 @@ class BudIntro(QWidget):
                 step(row)
             self.update_controls()
 
+        self.landed = landed
         self.save_then(landed)
         if answered or dialog.pending or dialog.job:
             return True
@@ -810,6 +811,13 @@ class BudIntro(QWidget):
 
     def save_failed(self):
         """The save behind the screens did not land: go back to where it was asked for."""
+        saved = self.dialog.created_row if self.dialog.save_confirmed else None
+        if saved is not None:
+            # The Bud is saved; only reading the list back failed. Going back to naming would
+            # make the next Continue clash with this Bud's own name, so carry on instead.
+            self.status.setText("Your Bud is saved. Its tools may take a moment to load.")
+            self.landed(saved)
+            return
         self.bud_saving, self.after_bud, self.finishing = False, [], False
         for row in self.rows.values():
             if row.state == "busy":
