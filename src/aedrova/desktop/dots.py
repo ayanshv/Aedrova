@@ -12,9 +12,9 @@ from PySide6.QtGui import QDesktopServices
 from aedrova.desktop.bud_art import original_color
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.dialogs import row_button
-from aedrova.desktop.review import confirm_action
 from aedrova.desktop.first_time import bud_saved
 from aedrova.desktop.projects import Job
+from aedrova.desktop.review import confirm_action
 from aedrova.desktop.teammate_habitat import TeamSection
 from aedrova.dots.client import client
 from aedrova.dots.roles import NAMES, ROLES, purpose_from, role_for, stored_role
