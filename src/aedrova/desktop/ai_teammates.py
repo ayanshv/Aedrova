@@ -3,7 +3,17 @@
 import copy
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QObject,
+    QRectF,
+    QRunnable,
+    Qt,
+    QThreadPool,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QFormLayout,
@@ -51,6 +61,11 @@ class Character(QWidget):
         self.reduced_motion = reduced_motion
         self.blink = False
         self.phase = 1.0
+        self.reveal_progress = 1.0
+        self.reveal_animation = QVariantAnimation(self)
+        self.reveal_animation.setDuration(260)
+        self.reveal_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.reveal_animation.valueChanged.connect(self.reveal_changed)
         self.timer = QTimer(self)
         self.timer.setInterval(33)
         self.timer.timeout.connect(self.animate)
@@ -62,6 +77,8 @@ class Character(QWidget):
         super().showEvent(event)
 
     def hideEvent(self, event):
+        self.reveal_animation.stop()
+        self.reveal_progress = 1.0
         self.timer.stop()
         super().hideEvent(event)
 
@@ -70,6 +87,8 @@ class Character(QWidget):
         if reduced:
             self.timer.stop()
             self.blink = False
+            self.reveal_animation.stop()
+            self.reveal_progress = 1.0
         elif self.isVisible():
             self.timer.start()
         self.update()
@@ -81,13 +100,25 @@ class Character(QWidget):
         self.blink = self.phase % 4.4 < 0.13
         self.update()
 
+    def reveal_changed(self, value):
+        self.reveal_progress = float(value)
+        self.update()
+
     def set_config(self, config):
+        changed = self.config.get("color") != config.get("color")
         self.config = config
+        if changed and not self.reduced_motion:
+            self.reveal_animation.stop()
+            self.reveal_animation.setStartValue(0.0)
+            self.reveal_animation.setEndValue(1.0)
+            self.reveal_animation.start()
         self.setAccessibleName("AI teammate character " + config["name"])
         self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
+        painter.setOpacity(self.reveal_progress)
+        painter.translate(0, (1 - self.reveal_progress) * 24)
         paint_character(
             painter,
             QRectF(self.rect()),

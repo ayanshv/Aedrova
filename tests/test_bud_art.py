@@ -143,3 +143,33 @@ def test_generated_palette_uses_the_selected_matrix_frame(qapp):
             expected = expected.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
             assert sprite(look, color).toImage() == expected
             assert blinking_sprite(look, color).toImage() != expected
+
+
+def test_blink_changes_only_the_eye_regions_for_every_generated_color(qapp):
+    from aedrova.desktop.bud_art import EYES, GENERATED_COLORS, blinking_sprite
+
+    for color in ("", *GENERATED_COLORS):
+        for look in LOOKS:
+            opened = sprite(look, color).toImage()
+            closed = blinking_sprite(look, color).toImage()
+            for image in (opened, closed):
+                painter = QPainter(image)
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+                for x, y, width, height in EYES[look]:
+                    painter.fillRect(
+                        QRectF(x - 5, y - 5, width + 10, height + 10), Qt.GlobalColor.transparent
+                    )
+                painter.end()
+            assert opened == closed, (look, color)
+
+
+def test_color_preview_rises_and_reduced_motion_finishes_it(qtbot):
+    from aedrova.desktop.ai_teammates import Character
+
+    character = Character({"name": "Orbit", "color": "#F06472"})
+    qtbot.addWidget(character)
+    character.set_config({"name": "Orbit", "color": "#55CCA3"})
+    assert character.reveal_animation.state() == character.reveal_animation.State.Running
+    character.set_reduced_motion(True)
+    assert character.reveal_progress == 1.0
+    assert character.reveal_animation.state() == character.reveal_animation.State.Stopped

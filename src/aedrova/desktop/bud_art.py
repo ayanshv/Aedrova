@@ -213,13 +213,48 @@ def paint_ground_shadow(p, side):
 
 
 EYES = {
-    "builder": ((260, 210, 20, 44), (320, 208, 20, 46)),
-    "designer": ((248, 204, 24, 50), (330, 204, 22, 50)),
-    "marketing": ((220, 208, 24, 46), (300, 202, 24, 52)),
-    "finance": ((252, 170, 20, 42), (324, 172, 18, 38)),
-    "research": ((232, 210, 22, 44), (298, 208, 22, 46)),
-    "product": ((212, 222, 20, 40), (274, 220, 18, 42)),
+    "builder": ((270, 178, 29, 60), (332, 178, 27, 59)),
+    "designer": ((216, 203, 30, 62), (292, 203, 29, 62)),
+    "marketing": ((179, 176, 31, 63), (261, 176, 30, 63)),
+    "finance": ((255, 117, 28, 54), (331, 117, 25, 54)),
+    "research": ((223, 183, 29, 56), (288, 183, 28, 56)),
+    "product": ((173, 163, 29, 58), (238, 163, 29, 58)),
 }
+
+
+def close_eyes(image, look):
+    """Replace each eye within its own lens, preserving the rest of the transparent art."""
+    closed = image.convertToFormat(QImage.Format.Format_ARGB32)
+    sx, sy = image.width() / 512, image.height() / 512
+    for x, y, width, height in EYES[look]:
+        left, top = round(x * sx), round(y * sy)
+        right, bottom = round((x + width) * sx), round((y + height) * sy)
+        for row in range(top, bottom):
+            first = image.pixelColor(max(0, left - 2), row)
+            last = image.pixelColor(min(image.width() - 1, right + 2), row)
+            for column in range(left, right):
+                fraction = (column - left + 1) / (right - left + 1)
+                color = QColor.fromRgbF(
+                    first.redF() + (last.redF() - first.redF()) * fraction,
+                    first.greenF() + (last.greenF() - first.greenF()) * fraction,
+                    first.blueF() + (last.blueF() - first.blueF()) * fraction,
+                    image.pixelColor(column, row).alphaF(),
+                )
+                closed.setPixelColor(column, row, color)
+    painter = QPainter(closed)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    for x, y, width, height in EYES[look]:
+        pen = QPen(QColor(24, 24, 30, 235), 4.2 * sx)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        lid = QPainterPath(QPointF((x + 3) * sx, (y + height / 2 - 2) * sy))
+        lid.quadTo(
+            QPointF((x + width / 2) * sx, (y + height / 2 + 9) * sy),
+            QPointF((x + width - 3) * sx, (y + height / 2 - 2) * sy),
+        )
+        painter.drawPath(lid)
+    painter.end()
+    return closed
 
 
 @lru_cache(maxsize=32)
@@ -229,25 +264,4 @@ def blinking_sprite(look, color=""):
     if exact is not None:
         return exact
     original = sprite(look, color)
-    closed = original.copy()
-    painter = QPainter(closed)
-    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-    sx, sy = closed.width() / 512, closed.height() / 512
-    for side, (x, y, width, height) in enumerate(EYES[look]):
-        target = QRectF(x * sx, y * sy, width * sx, height * sy)
-
-        # Take the satin from the outer side of each eye, clear of the Finance glasses' bridge.
-        source_x = x - 9 if side == 0 else x + width + 5
-        painter.drawPixmap(target, original, QRectF(source_x * sx, y * sy, 4 * sx, height * sy))
-        # A soft closed lid: a short downward curve in the eye's own black.
-        pen = QPen(QColor(24, 24, 30, 235), 4.2 * sx)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        left, right = target.left() + 3 * sx, target.right() - 3 * sx
-        middle, line = target.center().x(), target.center().y() - 2 * sy
-        lid = QPainterPath(QPointF(left, line))
-        lid.quadTo(QPointF(middle, line + 11 * sy), QPointF(right, line))
-        painter.drawPath(lid)
-    painter.end()
-    return closed
+    return QPixmap.fromImage(close_eyes(original.toImage(), look))
