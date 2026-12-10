@@ -75,6 +75,9 @@ class BudOAuth(QObject):
             "resource": "",
             "hours": CONNECTION_HOURS,
         }
+        if not bud_id:
+            # A workspace connection made outside any Bud; the dot only picks where to return.
+            del body["dot"]
 
         def started(value):
             if self.attempt is not attempt:

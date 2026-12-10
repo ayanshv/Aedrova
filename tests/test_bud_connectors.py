@@ -7,6 +7,7 @@ import pytest
 from layout_checks import no_horizontal_overflow
 from test_connected import setup
 
+from aedrova.agents.managed import ServiceRefused
 from aedrova.desktop.bud_connectors import ConnectorsDialog
 from aedrova.desktop.theme import DARK, LIGHT, palette, stylesheet
 
@@ -56,6 +57,8 @@ def gallery(qtbot, tmp_path, monkeypatch):
                 return {"providers": deepcopy(providers)}
             if path.startswith("/api/dots?"):
                 return {"items": deepcopy(rows)}
+            if path.startswith("/api/workspaces/") and body is None and not kwargs.get("method"):
+                raise ServiceRefused("Not Found", 404)  # a server from before workspace routes
             sent.append((path, deepcopy(body)))
             if path.endswith("disconnect"):
                 rows[0]["connections"] = []
@@ -454,3 +457,288 @@ def test_a_provider_without_local_help_still_opens(gallery):
     provider = {**providers[0], "id": "tiktok", "name": "TikTok"}
     dialog.open_provider(provider)
     assert dialog.detail_heading.text() == "TikTok"
+    assert dialog.resource_help.text() == ""
+    assert not dialog.detail_icon.pixmap().isNull()  # a plain lettermark, never a blank tile
+
+
+# Workspace connections: one connection per workspace, grouped by what each Bud does.
+
+GUEST = "Guests can't manage workspace tools."
+
+
+def entry(key, name, kind, roles, **extra):
+    return dict(
+        id=key,
+        name=name,
+        group="Tools",
+        description=name + " details",
+        resource_hint="",
+        available=True,
+        kind=kind,
+        roles=roles,
+        home="",
+        consent="Connect "
+        + name
+        + " to this workspace. Buds that work with "
+        + name
+        + " can use it.",
+        oauth_supported=kind != "browser",
+        oauth_available=True,
+        **extra,
+    )
+
+
+@pytest.fixture
+def workspace(qtbot, tmp_path, monkeypatch):
+    window, service = setup(qtbot, tmp_path)
+    providers = [
+        entry("github", "GitHub", "native", {"builder": True, "product": False}),
+        entry("linear", "Linear", "mcp", {"product": True, "builder": True}),
+        entry("figma", "Figma", "native", {"designer": True, "builder": False}),
+        entry("stripe", "Stripe", "native", {"finance": True}),
+        entry("sketch", "Sketch", "browser", {"designer": True}),
+        # A browser tool never offers sign-in, even if a server says it could.
+        entry("loom", "Loom", "browser", {"designer": True, "product": True}),
+        entry("gusto", "Gusto", "browser", {"finance": True}),
+    ]
+    rows = [
+        dict(
+            id=bud,
+            workspace_id=window.workspace_id,
+            version=1,
+            status="Connected",
+            last_sync=0,
+            shape="orb",
+            color="#7AAEF5",
+            name=name,
+            provider="github",
+            resource="team/project",
+            role=role,
+            connections=[],
+        )
+        for bud, name, role in (("bud-1", "Orbit", "Builder"), ("bud-2", "Pixel", "Designer"))
+    ]
+    items = [
+        dict(
+            id="connection-1",
+            provider="github",
+            resource="team/project",
+            status="Connected",
+            kind="oauth",
+            version="connection-1",
+            connected_by_me=False,
+            can_disconnect=False,
+        )
+    ]
+    state = {"error": None}
+    sent = []
+
+    class API:
+        def request(self, path, body=None, **kwargs):
+            method = kwargs.get("method") or ("GET" if body is None else "POST")
+            if path == "/api/buds/connectors":
+                return {"providers": deepcopy(providers)}
+            if path.startswith("/api/dots?"):
+                return {"items": deepcopy(rows)}
+            if method == "GET" and path.endswith("/connections"):
+                if state["error"]:
+                    raise state["error"]
+                return {"items": deepcopy(items)}
+            sent.append((method, path, deepcopy(body)))
+            if method == "DELETE":
+                items[:] = [i for i in items if not path.endswith("/" + i["id"])]
+                return {"disconnected": True}
+            if method == "PUT":
+                return {"provider": path.rsplit("/", 1)[1], "off": body["off"]}
+            items.append(
+                dict(
+                    id="connection-2",
+                    provider=body["provider"],
+                    resource=body["resource"],
+                    status="Connected",
+                    kind="browser",
+                    version="connection-2",
+                    connected_by_me=True,
+                    can_disconnect=True,
+                )
+            )
+            return {"connected": True, "id": "connection-2"}
+
+    monkeypatch.setattr("aedrova.desktop.bud_connectors.client", lambda service: API())
+    monkeypatch.setattr(
+        ConnectorsDialog,
+        "run",
+        lambda self, operation, completed, **kwargs: completed(operation(service)),
+    )
+    dialog = ConnectorsDialog(window, "bud-2")
+    qtbot.addWidget(dialog)
+    dialog.show()
+    return SimpleNamespace(
+        dialog=dialog, sent=sent, rows=rows, items=items, providers=providers, state=state
+    )
+
+
+def card_ids(dialog):
+    return [card.property("provider") for card in dialog.cards]
+
+
+def test_gallery_groups_by_what_the_bud_does(workspace):
+    dialog = workspace.dialog
+    assert dialog.filter.currentData() == "designer"
+    assert [(title, ids) for title, ids in dialog.sections] == [
+        ("Recommended for Designer", ["figma"]),
+        ("Uses your browser", ["sketch", "loom"]),
+    ]
+    dialog.bud.setCurrentIndex(dialog.bud.findData("bud-1"))
+    assert dialog.sections == [
+        ("Recommended for Navigator", ["github", "linear"]),
+        ("Also works with Navigator", ["figma"]),
+    ]
+    dialog.filter.setCurrentIndex(dialog.filter.findData("all"))
+    titles = [title for title, _ in dialog.sections]
+    assert titles[:2] == ["Recommended for Navigator", "Also works with Navigator"]
+    assert sorted(id for _, ids in dialog.sections for id in ids) == sorted(
+        p["id"] for p in workspace.providers
+    )
+
+
+def test_browser_card_adds_without_sign_in_or_secret(workspace):
+    dialog, sent = workspace.dialog, workspace.sent
+    loom = next(p for p in workspace.providers if p["id"] == "loom")
+    copy = "Your Bud uses Loom in your browser while Aedrova is open. You sign in yourself."
+    card = next(c for c in dialog.card_frames if c.property("provider") == "loom")
+    from PySide6.QtWidgets import QLabel
+
+    assert copy in [w.text() for w in card.findChildren(QLabel)]
+    dialog.open_provider(loom)
+    assert dialog.detail_copy.text() == copy
+    assert dialog.access_note.text().startswith(loom["consent"])
+    assert dialog.oauth.text() == "Add to workspace"
+    assert "Sign in" not in dialog.oauth_hint.text() or dialog.oauth_hint.isHidden()
+    assert not dialog.credential.isVisible() and not dialog.resource.isVisible()
+    dialog.connection_action()
+    assert sent[-1] == (
+        "POST",
+        "/api/workspaces/" + dialog.workspace + "/connections",
+        {"provider": "loom", "resource": "browser", "credential": "", "hours": 2160},
+    )
+
+
+def test_workspace_connection_shows_on_every_bud_it_fits(workspace):
+    dialog = workspace.dialog
+    dialog.filter.setCurrentIndex(dialog.filter.findData("all"))
+    for bud in ("bud-1", "bud-2"):
+        dialog.bud.setCurrentIndex(dialog.bud.findData(bud))
+        dialog.filter.setCurrentIndex(dialog.filter.findData("all"))
+        assert dialog.card_state("github") == "Connected for the workspace"
+        assert dialog.card_state("figma") != "Connected for the workspace"
+    dialog.bud.setCurrentIndex(dialog.bud.findData("bud-1"))
+    assert dialog.switches["github"].text() == "Use with this Bud"
+    assert dialog.switches["github"].isChecked()
+    dialog.bud.setCurrentIndex(dialog.bud.findData("bud-2"))
+    dialog.filter.setCurrentIndex(dialog.filter.findData("all"))
+    assert "github" not in dialog.switches  # GitHub is not a Designer tool
+
+
+def test_off_switch_calls_the_put_route(workspace):
+    dialog, sent = workspace.dialog, workspace.sent
+    dialog.bud.setCurrentIndex(dialog.bud.findData("bud-1"))
+    dialog.switches["github"].click()
+    assert sent[-1] == (
+        "PUT",
+        "/api/workspaces/" + dialog.workspace + "/buds/bud-1/tools/github",
+        {"off": True},
+    )
+    dialog.rebuild_gallery()
+    assert not dialog.switches["github"].isChecked()
+    dialog.switches["github"].click()
+    assert sent[-1][2] == {"off": False}
+    assert dialog.switches["github"].isChecked()
+
+
+def test_disconnect_only_for_who_may_disconnect(workspace):
+    from PySide6.QtWidgets import QPushButton
+
+    dialog, items = workspace.dialog, workspace.items
+    github = next(p for p in workspace.providers if p["id"] == "github")
+    dialog.bud.setCurrentIndex(dialog.bud.findData("bud-1"))
+    dialog.open_provider(github)
+    dialog.connection_action()
+    assert dialog.pages.currentIndex() == 4
+    texts = [b.text() for b in dialog.existing.findChildren(QPushButton)]
+    assert "Disconnect" not in texts
+    items[0]["can_disconnect"] = True
+    dialog.refresh()
+    dialog.refresh_existing()
+    buttons = [b for b in dialog.existing.findChildren(QPushButton) if b.text() == "Disconnect"]
+    assert len(buttons) == 1
+    buttons[0].click()
+    assert workspace.sent[-1][:2] == (
+        "DELETE",
+        "/api/workspaces/" + dialog.workspace + "/connections/connection-1",
+    )
+    assert dialog.card_state("github") != "Connected for the workspace"
+
+
+def test_guests_see_the_workspace_tools_copy(workspace):
+    dialog = workspace.dialog
+    workspace.state["error"] = ServiceRefused(GUEST, 403)
+    dialog.refresh()
+    assert dialog.status.text() == GUEST
+    assert not any(card.isEnabled() for card in dialog.cards)
+
+
+def test_old_servers_without_roles_fall_back_to_local_sets():
+    from aedrova.dots.roles import ROLES, role_groups
+
+    old = [{"id": key, "name": key} for key in ("github", "vercel", "figma", "stripe")]
+    recommended, also, browser = role_groups("builder", old)
+    _, core, additional = ROLES["builder"]
+    assert [p["id"] for p in recommended] == [k for k in ("github",) if k in core]
+    assert [p["id"] for p in also] == ["vercel"] and "vercel" in additional
+    assert browser == []
+    new = [{"id": "github", "name": "GitHub", "kind": "native", "roles": {"designer": False}}]
+    assert role_groups("builder", new) == ([], [], [])
+    assert [p["id"] for p in role_groups("designer", new)[1]] == ["github"]
+
+
+def test_every_gallery_provider_has_resource_help_or_needs_none():
+    from aedrova.desktop.bud_connectors import NO_RESOURCE_HELP, RESOURCE_HELP
+    from aedrova.desktop.connector_icons import COLORS
+
+    gallery = set(COLORS) - {"codex", "claude_code"}  # coding providers are not connectors
+    assert not NO_RESOURCE_HELP & RESOURCE_HELP.keys()
+    assert all(key in RESOURCE_HELP or key in NO_RESOURCE_HELP for key in gallery)
+
+
+BROWSER_TOOLS = (
+    "adobe_cc",
+    "sketch",
+    "loom",
+    "linkedin",
+    "hootsuite",
+    "gusto",
+    "jirav",
+    "google_scholar",
+    "pitchbook",
+    "statista",
+    "g2",
+    "similarweb",
+    "exploding_topics",
+    "usertesting",
+)
+
+
+@pytest.mark.parametrize("provider", ("linear", *BROWSER_TOOLS))
+def test_linear_and_browser_tools_have_local_icons(qtbot, provider):
+    from aedrova.desktop.connector_icons import ASSETS, connector_pixmap
+
+    assert (ASSETS / (provider + ".svg")).exists()
+    assert not connector_pixmap(provider).isNull()
+
+
+def test_unknown_provider_gets_a_lettermark(qtbot):
+    from aedrova.desktop.connector_icons import connector_pixmap
+
+    assert connector_pixmap("acme").isNull()
+    assert not connector_pixmap("acme", name="Acme").isNull()

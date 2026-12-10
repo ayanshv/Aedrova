@@ -41,6 +41,7 @@ NAMES = {
     "google_sheets": "Google Sheets",
     "llm": "AI model",
     "search": "Web search",
+    "linear": "Linear",
 }
 
 
@@ -67,6 +68,30 @@ def role_for(text):
 def recommendation_set(role):
     _, core, additional = ROLES[role if role in ROLES else "builder"]
     return tuple(dict.fromkeys((*core, *additional)))
+
+
+def role_groups(role, providers):
+    """Split catalog entries into (recommended, also works, uses your browser) for a role key.
+
+    The server catalog says which roles each tool serves (``roles``: role → recommended).
+    Entries from an older server without ``roles`` use the local sets above. Entries that do
+    not fit the role are left out."""
+    _, core, additional = ROLES[role if role in ROLES else "builder"]
+    recommended, also, browser = [], [], []
+    for provider in providers:
+        roles = provider.get("roles")
+        if isinstance(roles, dict):
+            if role not in roles:
+                continue
+            if provider.get("kind") == "browser":
+                browser.append(provider)
+            else:
+                (recommended if roles[role] else also).append(provider)
+        elif provider["id"] in core:
+            recommended.append(provider)
+        elif provider["id"] in additional:
+            also.append(provider)
+    return recommended, also, browser
 
 
 def stored_role(role, purpose):

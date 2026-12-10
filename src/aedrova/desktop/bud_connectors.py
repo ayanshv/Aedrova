@@ -13,19 +13,27 @@ from PySide6.QtWidgets import (
     QLayout,
     QLineEdit,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from aedrova.agents.managed import connector_origin
+from aedrova.connectors.service import (
+    GUEST,
+    connect_browser_tool,
+    disconnect_workspace_connection,
+    switch_bud_tool,
+    workspace_connections,
+)
 from aedrova.desktop.ai_teammates import Character
-from aedrova.desktop.connector_icons import connector_pixmap
+from aedrova.desktop.connector_icons import BROWSER_TOOLS, connector_pixmap
 from aedrova.desktop.controls import AppDialog, ChoiceBox
 from aedrova.desktop.dialogs import button, icon_button, label
 from aedrova.desktop.dots import DotDialog
 from aedrova.dots.client import client
-from aedrova.dots.roles import ROLES, recommendation_set, role_for
+from aedrova.dots.roles import ROLES, role_for, role_groups
 
 HELP = {
     "buffer": "Sign in to Buffer. Personal API keys are not accepted.",
@@ -84,6 +92,15 @@ RESOURCE_HELP = {
     ),
 }
 
+# Signing in to the vendor or opening the tool in the browser picks everything: no resource ID.
+NO_RESOURCE_HELP = frozenset({"linear", *BROWSER_TOOLS})
+BROWSER_COPY = "Your Bud uses {name} in your browser while Aedrova is open. You sign in yourself."
+CONNECTED = "Connected for the workspace"
+ACCESS_NOTE = (
+    "You choose what to share on the provider’s consent screen. "
+    "Access lasts up to 24 hours; provider limits may end it sooner."
+)
+
 GLYPHS = {
     "buffer": "▱",
     "github": "GH",
@@ -99,7 +116,13 @@ GLYPHS = {
 CONNECTION_HOURS = 24
 
 
+def is_browser(provider):
+    return bool(provider) and provider.get("kind") == "browser"
+
+
 def connector_description(provider):
+    if is_browser(provider):
+        return BROWSER_COPY.format(name=provider["name"])
     if provider["id"] == "search":
         return "Live web research with clickable sources · Uses your team's AI allowance"
     return provider["description"]
@@ -155,7 +178,10 @@ class ConnectorsDialog(AppDialog):
         self.rows, self.providers = [], []
         self.selected, self.selected_provider, self.on_change = selected, None, on_change
         self.role_target = None
-        self.cards, self.grid_layouts = [], []
+        self.cards, self.card_frames, self.grid_layouts = [], [], []
+        self.card_states, self.switches, self.sections = {}, {}, []
+        # None until the service lists workspace connections (older services never do).
+        self.workspace_items, self.guest, self.pending_switch = None, False, None
         self.oauth_state, self.oauth_deadline = "", 0
         self.oauth_attempt = None
         self.oauth_timer = QTimer(self)
@@ -181,7 +207,7 @@ class ConnectorsDialog(AppDialog):
         navigation.addWidget(label("Connectors", "subheading"))
         navigation.addWidget(label("Your tools.\nYour Buds.", "muted", wrap=True))
         navigation.addStretch()
-        navigation.addWidget(label("Your account’s access\nScoped connections", "muted", wrap=True))
+        navigation.addWidget(label("Shared tools\nPer-Bud switches", "muted", wrap=True))
         root.addWidget(rail)
         rail.setVisible(embedded_owner is None)
         main = QVBoxLayout()
@@ -253,13 +279,7 @@ class ConnectorsDialog(AppDialog):
         form.addSpacing(12)
         form.addLayout(detail_identity)
         form.addWidget(self.detail_copy)
-        self.access_note = label(
-            "You choose what to share on the provider’s consent screen. "
-            "Access lasts up to 24 hours; provider limits may end it sooner. "
-            "Disconnect anytime in your Bud’s settings.",
-            "muted",
-            wrap=True,
-        )
+        self.access_note = label(ACCESS_NOTE, "muted", wrap=True)
         form.addWidget(self.access_note)
 
         self.legacy_setup = QWidget(self)
@@ -345,7 +365,7 @@ class ConnectorsDialog(AppDialog):
         success_layout.addSpacing(24)
         success_layout.addWidget(back_connected, alignment=Qt.AlignmentFlag.AlignHCenter)
         success_layout.addWidget(
-            label("Disconnect anytime in your Bud’s settings.", "muted"),
+            label("Disconnect anytime in your workspace connections.", "muted"),
             alignment=Qt.AlignmentFlag.AlignHCenter,
         )
         success_layout.addStretch()
@@ -383,11 +403,12 @@ class ConnectorsDialog(AppDialog):
         back_manage = icon_button("back", "Back to connector")
         back_manage.clicked.connect(lambda: self.pages.setCurrentIndex(1))
         management_layout.addWidget(back_manage, alignment=Qt.AlignmentFlag.AlignLeft)
-        management_layout.addWidget(label("Your connected resources", "heading"))
+        management_layout.addWidget(label("Workspace connections", "heading"))
         management_layout.addWidget(
             label(
-                "Remove a resource to stop this Bud using its saved access. "
-                "You can also revoke Aedrova in the provider’s settings.",
+                "Buds that work with this tool share these connections. The person who "
+                "connected one, or a workspace admin, can disconnect it. You can also revoke "
+                "Aedrova in the provider’s settings.",
                 "muted",
                 wrap=True,
             )
@@ -415,8 +436,11 @@ class ConnectorsDialog(AppDialog):
         self.loading_overlay.set_active(busy)
         self.status.setVisible(not busy)
         self.bud.setEnabled(not busy)
-        can_connect = bool(self.bud.currentData()) or bool(
-            self.embedded_owner and self.embedded_owner.admin()
+        # Connections belong to the workspace, so Account → Connectors needs no Bud.
+        can_connect = not self.guest and (
+            not self.embedded_owner
+            or bool(self.bud.currentData())
+            or bool(self.embedded_owner.admin())
         )
         self.oauth.setEnabled(
             can_connect
@@ -424,7 +448,8 @@ class ConnectorsDialog(AppDialog):
             and bool(
                 self.selected_provider
                 and (
-                    self.selected_provider.get("oauth_available")
+                    is_browser(self.selected_provider)
+                    or self.selected_provider.get("oauth_available")
                     or self.selected_provider.get("managed_available")
                     or self.connected_resources()
                 )
@@ -438,6 +463,8 @@ class ConnectorsDialog(AppDialog):
         self.selection_link.setEnabled(not busy)
         for card in self.cards:
             card.setEnabled(not busy and bool(card.property("providerAvailable")) and can_connect)
+        for switch in self.switches.values():
+            switch.setEnabled(not busy and not self.guest)
         if self.embedded_owner:
             self.embedded_owner.update_controls()
 
@@ -456,13 +483,26 @@ class ConnectorsDialog(AppDialog):
             self.restart_oauth()
         elif self.connected_resources():
             self.pages.setCurrentIndex(4)
+        elif is_browser(self.selected_provider):
+            self.connect_browser()
         else:
             self.connect_oauth()
+
+    def connections(self):
+        """The workspace's connections when the service lists them, else the Bud's own rows."""
+        if self.workspace_items is not None:
+            return self.workspace_items
+        return self.row().get("connections", [])
+
+    def connected(self, provider_id):
+        return any(
+            c["provider"] == provider_id and c["status"] == "Connected" for c in self.connections()
+        )
 
     def connected_resources(self):
         return [
             c
-            for c in self.row().get("connections", [])
+            for c in self.connections()
             if self.selected_provider
             and c["provider"] == self.selected_provider["id"]
             and c["status"] == "Connected"
@@ -473,7 +513,7 @@ class ConnectorsDialog(AppDialog):
         provider = provider or self.selected_provider
         return bool(provider) and any(
             c["provider"] == provider["id"] and c.get("actions") == "reconnect"
-            for c in self.row().get("connections", [])
+            for c in self.connections()
         )
 
     def reconnect(self, provider):
@@ -491,10 +531,15 @@ class ConnectorsDialog(AppDialog):
             api = client(service)
             providers = api.request("/api/buds/connectors")["providers"]
             rows = api.request("/api/dots?workspace=" + self.workspace)["items"]
-            return providers, rows
+            try:
+                items, guest = workspace_connections(api, self.workspace), False
+            except RuntimeError as error:
+                # Older services have no workspace routes; their rows still list connections.
+                items, guest = None, str(error) == GUEST
+            return providers, rows, items, guest
 
         def loaded(value):
-            self.providers, self.rows = value
+            self.providers, self.rows, self.workspace_items, self.guest = value
             DotDialog.sync_connection_rows(self, self.rows)
             if self.selected_provider:
                 refreshed = next(
@@ -532,11 +577,13 @@ class ConnectorsDialog(AppDialog):
             if self.selected_provider:
                 self.auth_details(self.selected_provider)
             self.status.setText(
-                "Choose a tool to connect."
+                GUEST
+                if self.guest
+                else "Choose a tool to connect."
                 if self.rows
                 else "Tools are optional. Connect one now, or skip and add it later."
                 if self.embedded_owner
-                else "Create a Bud first, then connect its tools here."
+                else "Connect a tool for your workspace. Buds that work with it can use it."
             )
             if self.on_change:
                 self.on_change()
@@ -591,25 +638,31 @@ class ConnectorsDialog(AppDialog):
         row = self.row()
         if row.get("id") != bud_id:
             return
-        if not any(
-            c["provider"] == provider["id"] and c["status"] == "Connected"
-            for c in row.get("connections", [])
-        ):
+        if not self.connected(provider["id"]):
             self.pages.setCurrentIndex(1)
             self.status.setText(
                 "Account authorization finished, but verified access is not available yet. "
                 "Return to the gallery and refresh before trying again."
             )
             return
-        self.success_bud.set_config(row)
+        if row:
+            self.success_bud.set_config(row)
         self.success_heading.setText(provider["name"] + " is connected.")
         self.success_permissions.setText(
             "Post access · Each publication needs approval"
             if provider["id"] == "buffer"
+            else "Opens in your browser · No password stored"
+            if is_browser(provider)
             else "Verified access · Read-only"
         )
         self.success_copy.setText(
-            row["name"]
+            "Buds that work with " + provider["name"] + " can use it."
+            if not row
+            else "Buds that work with "
+            + provider["name"]
+            + " can use it in your browser while Aedrova is open."
+            if is_browser(provider)
+            else row["name"]
             + " can now access: "
             + connector_description(provider)
             + "\nMention @"
@@ -623,6 +676,23 @@ class ConnectorsDialog(AppDialog):
             )
         self.pages.setCurrentIndex(2)
         self.status.setText("Connected. Your Bud’s access has been verified.")
+
+    def column_count(self):
+        if self.width() >= (790 if self.embedded_owner else 1080):
+            return 3
+        return 2 if self.width() >= 560 else 1
+
+    def tools_off(self, bud=None):
+        """Tools this Bud switched off, as this app last set them.
+
+        The service does not list a Bud's switched-off tools yet, so this lasts one app session."""
+        store = getattr(self.window, "bud_tools_off", None)
+        if store is None:
+            store = self.window.bud_tools_off = {}
+        return store.setdefault((self.workspace, bud or self.bud.currentData()), set())
+
+    def card_state(self, provider_id):
+        return self.card_states.get(provider_id)
 
     def rebuild_gallery(self):
         body = QWidget(self.gallery)
@@ -638,130 +708,174 @@ class ConnectorsDialog(AppDialog):
         featured.addWidget(label("Put your tools in the conversation.", "subheading", wrap=True))
         featured.addWidget(
             label(
-                "Give your Bud connected context. You choose the resource and keep control of "
-                "access.",
+                "Connect a tool once for the workspace. Every Bud whose work fits it can use it, "
+                "and each Bud can switch it off for itself.",
                 "muted",
                 wrap=True,
             )
         )
         layout.addWidget(banner)
-        self.cards, self.grid_layouts = [], []
-        role = self.filter.currentData()
-        allowed = None if role == "all" else recommendation_set(role)
+        self.cards, self.card_frames, self.grid_layouts = [], [], []
+        self.card_states, self.switches, self.sections = {}, {}, []
+        choice = self.filter.currentData()
+        bud_role = role_for(self.row().get("role", ""))
+        focus = bud_role if choice in (None, "all") else choice
         query = self.search.text().casefold()
-        groups = {}
-        for provider in self.providers:
-            if allowed is not None and provider["id"] not in allowed:
+        visible = [
+            p
+            for p in self.providers
+            if not query or query in (p["name"] + " " + connector_description(p)).casefold()
+        ]
+        recommended, also, browser = role_groups(focus, visible)
+        if choice == "all":
+            # Every browser tool keeps its own group; only those that fit get the switch.
+            browser = [p for p in visible if is_browser(p)]
+        name = ROLES[focus][0]
+        groups = [
+            ("Recommended for " + name, recommended),
+            ("Also works with " + name, also),
+            ("Uses your browser", browser),
+        ]
+        if choice == "all":
+            shown = {p["id"] for _, providers in groups for p in providers}
+            groups.append(("More workspace tools", [p for p in visible if p["id"] not in shown]))
+        # The switch appears only where this Bud could use the tool at all.
+        bud_fits = {p["id"] for group in role_groups(bud_role, self.providers) for p in group}
+        columns = self.column_count()
+        for title, providers in groups:
+            if not providers:
                 continue
-            if (
-                query
-                and query
-                not in (provider["name"] + " " + connector_description(provider)).casefold()
-            ):
-                continue
-            groups.setdefault(provider["group"], []).append(provider)
-        recommended = recommendation_set(role_for(self.row().get("role", "")))
-        for group, providers in groups.items():
-            layout.addWidget(label(group, "muted"))
+            self.sections.append((title, [p["id"] for p in providers]))
+            heading = label(title, "section")
+            heading.setAccessibleName(title)
+            layout.addWidget(heading)
             grid = QGridLayout()
             grid.setSpacing(14)
             self.grid_layouts.append(grid)
-            columns = (
-                3
-                if self.width() >= (790 if self.embedded_owner else 1080)
-                else 2
-                if self.width() >= 560
-                else 1
-            )
             for column_index in range(columns):
                 grid.setColumnStretch(column_index, 1)
             for index, provider in enumerate(providers):
-                card = QFrame(body)
-                card.setObjectName("ConnectorCard")
-                column = QVBoxLayout(card)
-                column.setContentsMargins(16, 14, 16, 14)
-                column.setSpacing(8)
-                heading = QHBoxLayout()
-                glyph = label(GLYPHS.get(provider["id"], "↗"), "subheading")
-                glyph.setObjectName("ConnectorGlyph")
-                glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                glyph.setFixedSize(36, 36)
-                mark = connector_pixmap(provider["id"])
-                if not mark.isNull():
-                    glyph.setPixmap(mark)
-                glyph.setAccessibleName(provider["name"] + " app icon")
-                heading.addWidget(glyph)
-                heading.addWidget(label(provider["name"], "subheading", wrap=True), 1)
-                column.addLayout(heading)
-                copy = label(connector_description(provider), "muted", wrap=True)
-                copy.setMinimumHeight(42)
-                column.addWidget(copy)
-                connected = any(
-                    c["provider"] == provider["id"] and c["status"] == "Connected"
-                    for c in self.row().get("connections", [])
-                )
-                login_ready = bool(
-                    provider.get("oauth_available") or provider.get("managed_available")
-                )
-                reconnect = connected and login_ready and self.needs_reconnect(provider)
-                column.addWidget(
-                    label(
-                        "Reconnect to allow actions"
-                        if reconnect
-                        else "Unavailable right now"
-                        if not login_ready and not connected
-                        else "Connected to this Bud"
-                        if connected
-                        else "Suggested for this Bud"
-                        if provider["id"] in recommended
-                        else "Available",
-                        "muted",
-                        wrap=True,
-                    )
-                )
-                action_text = (
-                    "Reconnect"
-                    if reconnect
-                    else "Manage"
-                    if connected
-                    else "Connect"
-                    if login_ready
-                    else "View setup"
-                )
-                action = button(action_text)
-
-                action.setProperty(
-                    "providerAvailable", provider.get("available", False) or connected
-                )
-                action.setAccessibleName(action_text + " " + provider["name"])
-                action.clicked.connect(
-                    lambda checked=False, p=provider, again=reconnect: (
-                        self.reconnect(p) if again else self.open_provider(p)
-                    )
-                )
-                column.addWidget(action, alignment=Qt.AlignmentFlag.AlignLeft)
-                self.cards.append(action)
+                card = self.make_card(body, provider, provider["id"] in bud_fits)
                 grid.addWidget(card, index // columns, index % columns)
+            for index in range(len(providers), -(-len(providers) // columns) * columns):
+                # An empty cell keeps the gutter, so cards line up across sections.
+                filler = QWidget(body)
+                filler.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+                grid.addWidget(filler, index // columns, index % columns)
             layout.addLayout(grid)
-        if not groups:
+        if not self.sections:
             layout.addWidget(label("No matching connectors.", "muted"))
-        layout.addStretch()
+        layout.addStretch(1)  # spare height stays below the cards instead of inside them
         old = self.gallery.takeWidget()
         self.gallery.setWidget(body)
         if old:
             old.deleteLater()
         self.update_controls()
 
+    def make_card(self, parent, provider, fits_bud):
+        from aedrova.desktop.bud_monitor_dialog import Switch
+
+        key = provider["id"]
+        card = QFrame(parent)
+        card.setObjectName("ConnectorCard")
+        card.setProperty("provider", key)
+        # Equal columns in every section, whatever each tool's name and copy.
+        card.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        column = QVBoxLayout(card)
+        column.setContentsMargins(16, 14, 16, 14)
+        column.setSpacing(8)
+        heading = QHBoxLayout()
+        heading.setSpacing(10)
+        glyph = label(GLYPHS.get(key, ""), "subheading")
+        glyph.setObjectName("ConnectorGlyph")
+        glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        glyph.setFixedSize(36, 36)
+        mark = connector_pixmap(key, name=provider["name"])
+        if not mark.isNull():
+            glyph.setPixmap(mark)
+        glyph.setAccessibleName(provider["name"] + " app icon")
+        heading.addWidget(glyph)
+        heading.addWidget(label(provider["name"], "subheading", wrap=True), 1)
+        column.addLayout(heading)
+        copy = label(connector_description(provider), "muted", wrap=True)
+        copy.setMinimumHeight(42)
+        column.addWidget(copy)
+        connected = self.connected(key)
+        browser = is_browser(provider)
+        login_ready = browser or bool(
+            provider.get("oauth_available") or provider.get("managed_available")
+        )
+        reconnect = connected and login_ready and self.needs_reconnect(provider)
+        state = (
+            "Reconnect to allow actions"
+            if reconnect
+            else CONNECTED
+            if connected
+            else "Unavailable right now"
+            if not login_ready
+            else "Available"
+        )
+        self.card_states[key] = state
+        column.addWidget(label(state, "badge" if connected else "muted", wrap=True))
+        bud = self.bud.currentData()
+        if connected and fits_bud and bud:
+            switch = Switch("Use with this Bud", card)
+            switch.setAccessibleName("Use " + provider["name"] + " with this Bud")
+            switch.setChecked(key not in self.tools_off(bud))
+            switch.clicked.connect(lambda checked, k=key: self.set_tool_off(k, not checked))
+            column.addWidget(switch)
+            self.switches[key] = switch
+        action_text = (
+            "Reconnect"
+            if reconnect
+            else "Manage"
+            if connected
+            else "Add"
+            if browser
+            else "Connect"
+            if login_ready
+            else "View setup"
+        )
+        action = button(action_text)
+        action.setProperty("provider", key)
+        action.setProperty("providerAvailable", provider.get("available", False) or connected)
+        action.setAccessibleName(action_text + " " + provider["name"])
+        action.clicked.connect(
+            lambda checked=False, p=provider, again=reconnect: (
+                self.reconnect(p) if again else self.open_provider(p)
+            )
+        )
+        column.addStretch()
+        column.addWidget(action, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.cards.append(action)
+        self.card_frames.append(card)
+        return card
+
+    def set_tool_off(self, provider_id, off):
+        """The per-Bud off switch: the workspace connection stays for every other Bud."""
+        bud = self.bud.currentData()
+        if not bud:
+            return
+        self.pending_switch = provider_id
+
+        def switched(_value):
+            self.pending_switch = None
+            (self.tools_off(bud).add if off else self.tools_off(bud).discard)(provider_id)
+            self.status.setText(
+                "Switched off for this Bud. Other Buds still use it."
+                if off
+                else "Switched back on for this Bud."
+            )
+
+        self.run(
+            lambda service: switch_bud_tool(client(service), self.workspace, bud, provider_id, off),
+            switched,
+        )
+
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
         if hasattr(self, "providers") and hasattr(self, "gallery"):
-            columns = (
-                3
-                if self.width() >= (790 if self.embedded_owner else 1080)
-                else 2
-                if self.width() >= 560
-                else 1
-            )
+            columns = self.column_count()
             if getattr(self, "columns", None) != columns:
                 self.columns = columns
                 self.rebuild_gallery()
@@ -771,7 +885,7 @@ class ConnectorsDialog(AppDialog):
         self.status.clear()
         self.selected_provider = provider
         self.detail_heading.setText(provider["name"])
-        self.detail_icon.setPixmap(connector_pixmap(provider["id"], 40))
+        self.detail_icon.setPixmap(connector_pixmap(provider["id"], 40, name=provider["name"]))
         self.detail_icon.setAccessibleName(provider["name"] + " app icon")
         self.auth_details(provider)
         self.resource.setText(
@@ -798,6 +912,20 @@ class ConnectorsDialog(AppDialog):
     def auth_details(self, provider):
         managed = bool(provider.get("managed_available"))
         connected = bool(self.connected_resources())
+        consent = provider.get("consent", "")
+        if is_browser(provider):
+            # No sign-in and no credential: the person signs in to the tool in their browser.
+            self.access_note.setText(consent)
+            self.access_note.setVisible(bool(consent))
+            self.oauth.setText("Manage access" if connected else "Add to workspace")
+            self.detail_copy.setText(connector_description(provider))
+            self.oauth.setVisible(True)
+            self.oauth_hint.clear()
+            self.oauth_hint.setVisible(False)
+            self.update_controls()
+            return
+        self.access_note.setText((consent + " " if consent else "") + ACCESS_NOTE)
+        self.access_note.setVisible(True)
         self.oauth.setText(
             "Check connection"
             if self.oauth_state
@@ -829,7 +957,7 @@ class ConnectorsDialog(AppDialog):
             if managed
             else "Sign in and approve read-only access. Finish here without copying codes or IDs."
             if provider.get("oauth_available")
-            else "Your account is connected. Manage the resources shared with this Bud."
+            else "Connected for the workspace. Manage the resources your Buds share."
             if connected
             else "Account sign-in is not available yet. Aedrova must finish this provider’s setup."
         )
@@ -837,12 +965,14 @@ class ConnectorsDialog(AppDialog):
 
     def refresh_existing(self):
         while self.existing_layout.count():
-            item = self.existing_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = self.existing_layout.takeAt(0).widget()
+            if widget:
+                widget.hide()
+                widget.setParent(None)  # so a lookup right after this never finds it
+                widget.deleteLater()
         if not self.selected_provider:
             return
-        for connection in self.row().get("connections", []):
+        for connection in self.connections():
             if connection["provider"] != self.selected_provider["id"]:
                 continue
             row = QHBoxLayout()
@@ -851,12 +981,19 @@ class ConnectorsDialog(AppDialog):
                 if connection.get("actions") == "reconnect"
                 else connection["status"]
             )
+            if not connection.get("can_disconnect", True):
+                state += " · Added by a teammate. They or an admin can disconnect it."
             copy = label(connection["resource"] + " · " + state, "muted", wrap=True)
             copy.setTextFormat(Qt.TextFormat.PlainText)
             row.addWidget(copy, 1)
-            disconnect = button("Disconnect")
-            disconnect.clicked.connect(lambda checked=False, c=connection: self.disconnect_tool(c))
-            row.addWidget(disconnect)
+            # Only the person who connected it or a workspace admin may disconnect it.
+            if connection.get("can_disconnect", True):
+                disconnect = button("Disconnect")
+                disconnect.setAccessibleName("Disconnect " + connection["resource"])
+                disconnect.clicked.connect(
+                    lambda checked=False, c=connection: self.disconnect_tool(c)
+                )
+                row.addWidget(disconnect)
             wrapper = QWidget(self.existing)
             wrapper.setLayout(row)
             self.existing_layout.addWidget(wrapper)
@@ -901,7 +1038,9 @@ class ConnectorsDialog(AppDialog):
 
             owner.save_dot(on_saved=saved)
             return
-        if not self.bud.currentData():
+        if not self.bud.currentData() and (
+            self.embedded_owner or provider.get("managed_available")
+        ):
             self.status.setText("Choose a Bud first.")
             return
         if provider.get("managed_available"):
@@ -929,6 +1068,8 @@ class ConnectorsDialog(AppDialog):
             "resource": resource,
             "hours": CONNECTION_HOURS,
         }
+        if not body["dot"]:
+            del body["dot"]  # a workspace connection made from Account → Connectors
 
         def started(value):
             if (
@@ -956,8 +1097,26 @@ class ConnectorsDialog(AppDialog):
 
         self.run(lambda service: client(service).request("/api/buds/oauth/start", body), started)
 
-    def request_failed(self):
+    def connect_browser(self):
+        """Add a browser tool for the workspace: no sign-in, no password, no token."""
+        provider = self.selected_provider
+        if self.pending or self.job or not is_browser(provider):
+            return
+        bud_id = self.bud.currentData()
 
+        def added(_value):
+            self.refresh(on_loaded=lambda: self.show_confirmation(dict(provider), bud_id))
+
+        self.run(
+            lambda service: connect_browser_tool(client(service), self.workspace, provider["id"]),
+            added,
+        )
+
+    def request_failed(self):
+        if self.pending_switch:
+            # The service kept the old setting; show it again.
+            self.pending_switch = None
+            self.rebuild_gallery()
         if self.oauth_state:
             self.stop_oauth()
             if self.selected_provider:
@@ -1130,6 +1289,7 @@ class ConnectorsDialog(AppDialog):
             "dot": self.bud.currentData(),
             "connection": connection["id"],
         }
+        workspace = self.workspace_items is not None
 
         def removed(_value):
             def refreshed():
@@ -1142,7 +1302,11 @@ class ConnectorsDialog(AppDialog):
             self.refresh(on_loaded=refreshed)
 
         self.run(
-            lambda service: client(service).request("/api/buds/connections/disconnect", body),
+            lambda service: (
+                disconnect_workspace_connection(client(service), self.workspace, connection["id"])
+                if workspace
+                else client(service).request("/api/buds/connections/disconnect", body)
+            ),
             removed,
         )
 
