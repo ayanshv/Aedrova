@@ -108,6 +108,12 @@ class Character(QWidget):
         changed = self.config.get("color") != config.get("color")
         self.config = config
         if changed and not self.reduced_motion:
+            # Tinting a color with no generated art takes about 200 ms the first time. Do it
+            # now, so the rise starts on a ready picture instead of being used up by it.
+            from aedrova.desktop import bud_art
+
+            look = bud_art.appearance(config)
+            bud_art.sprite(look, str(config.get("color", "")))
             self.reveal_animation.stop()
             self.reveal_animation.setStartValue(0.0)
             self.reveal_animation.setEndValue(1.0)

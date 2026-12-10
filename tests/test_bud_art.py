@@ -173,3 +173,20 @@ def test_color_preview_rises_and_reduced_motion_finishes_it(qtbot):
     character.set_reduced_motion(True)
     assert character.reveal_progress == 1.0
     assert character.reveal_animation.state() == character.reveal_animation.State.Stopped
+
+
+def test_a_color_without_generated_art_is_ready_before_its_rise_starts(qtbot):
+    """Tinting a new color takes about 200 ms the first time. If that happens during the first
+    paint, it uses up the 260 ms rise, so the rise only plays on the second pick."""
+    from aedrova.desktop import bud_art
+    from aedrova.desktop.ai_teammates import Character
+
+    character = Character({"name": "Orbit", "color": "#F06472"})
+    qtbot.addWidget(character)
+    bud_art.sprite.cache_clear()
+    character.set_config({"name": "Orbit", "color": "#7C6FE0"})
+    look = bud_art.appearance(character.config)
+    before = bud_art.sprite.cache_info().hits
+    bud_art.sprite(look, "#7C6FE0")
+    assert bud_art.sprite.cache_info().hits == before + 1, "tinting was left for the first paint"
+    assert character.reveal_animation.state() == character.reveal_animation.State.Running
