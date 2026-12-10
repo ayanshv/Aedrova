@@ -589,7 +589,7 @@ class BuildJob(QRunnable):
             if self.managed_client:
                 self.signals.progress.emit("Checking your workspace’s included AI access…")
                 self.runner.managed = self.managed_client.begin(
-                    self.context.workspace_id, self.provider, str(uuid4())
+                    self.context.workspace_id, self.provider, str(uuid4()), self.runner.cancelled
                 )
                 self.signals.access.emit(self.runner.managed)
             if self.dot_client:

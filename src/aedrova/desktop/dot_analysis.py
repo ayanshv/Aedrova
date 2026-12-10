@@ -186,7 +186,9 @@ class QueryJob(QRunnable):
             if origin:
                 _, _, token, _ = self.service.realtime_credentials()
                 managed = ManagedClient(origin, token)
-                self.runner.managed = managed.begin(self.workspace, self.provider, str(uuid4()))
+                self.runner.managed = managed.begin(
+                    self.workspace, self.provider, str(uuid4()), self.runner.cancelled
+                )
                 self.signals.access.emit(self.runner.managed)
             with TemporaryDirectory(prefix="aedrova-dot-analysis-") as directory:
                 project = Path(directory)
