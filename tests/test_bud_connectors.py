@@ -530,7 +530,7 @@ def workspace(qtbot, tmp_path, monkeypatch):
             can_disconnect=False,
         )
     ]
-    state = {"error": None}
+    state = {"error": None, "off": {}}
     sent = []
 
     class API:
@@ -544,12 +544,21 @@ def workspace(qtbot, tmp_path, monkeypatch):
                 if state["error"]:
                     raise state["error"]
                 return {"items": deepcopy(items)}
+            if method == "GET" and path.endswith("/tools"):
+                bud = path.split("/buds/", 1)[1].split("/", 1)[0]
+                return {"off": sorted(state["off"].get(bud, ()))}
             sent.append((method, path, deepcopy(body)))
             if method == "DELETE":
                 items[:] = [i for i in items if not path.endswith("/" + i["id"])]
                 return {"disconnected": True}
             if method == "PUT":
-                return {"provider": path.rsplit("/", 1)[1], "off": body["off"]}
+                bud, provider = path.split("/buds/", 1)[1].split("/tools/")
+                (
+                    state["off"].setdefault(bud, set()).add
+                    if body["off"]
+                    else state["off"].setdefault(bud, set()).discard
+                )(provider)
+                return {"provider": provider, "off": body["off"]}
             items.append(
                 dict(
                     id="connection-2",
@@ -564,17 +573,30 @@ def workspace(qtbot, tmp_path, monkeypatch):
             )
             return {"connected": True, "id": "connection-2"}
 
+    def run(self, operation, completed, **kwargs):
+        # Errors take the dialog's recovery path, as DotDialog.run does.
+        try:
+            value = operation(service)
+        except RuntimeError as error:
+            self.status.setText(str(error))
+            self.request_failed()
+            return
+        completed(value)
+
     monkeypatch.setattr("aedrova.desktop.bud_connectors.client", lambda service: API())
-    monkeypatch.setattr(
-        ConnectorsDialog,
-        "run",
-        lambda self, operation, completed, **kwargs: completed(operation(service)),
-    )
+    monkeypatch.setattr(ConnectorsDialog, "run", run)
     dialog = ConnectorsDialog(window, "bud-2")
     qtbot.addWidget(dialog)
     dialog.show()
     return SimpleNamespace(
-        dialog=dialog, sent=sent, rows=rows, items=items, providers=providers, state=state
+        dialog=dialog,
+        sent=sent,
+        rows=rows,
+        items=items,
+        providers=providers,
+        state=state,
+        window=window,
+        qtbot=qtbot,
     )
 
 
@@ -742,3 +764,78 @@ def test_unknown_provider_gets_a_lettermark(qtbot):
 
     assert connector_pixmap("acme").isNull()
     assert not connector_pixmap("acme", name="Acme").isNull()
+
+
+def disconnect_buttons(dialog):
+    from PySide6.QtWidgets import QPushButton
+
+    return [b for b in dialog.existing.findChildren(QPushButton) if b.text() == "Disconnect"]
+
+
+def test_a_failing_listing_is_reported_not_taken_for_an_old_server(workspace):
+    dialog = workspace.dialog
+    dialog.bud.setCurrentIndex(dialog.bud.findData("bud-1"))
+    workspace.state["error"] = ServiceRefused("The connector service is down.", 503)
+    dialog.refresh()
+    assert dialog.status.text() == "The connector service is down."
+    assert dialog.workspace_items is not None  # still the last list the service gave
+    dialog.open_provider(next(p for p in workspace.providers if p["id"] == "github"))
+    assert not disconnect_buttons(dialog)
+    # A fresh dialog whose listing fails shows the error and offers no Disconnect either.
+    workspace.rows[0]["connections"] = [dict(workspace.items[0])]
+    fresh = ConnectorsDialog(workspace.window, "bud-1")
+    workspace.qtbot.addWidget(fresh)
+    assert fresh.status.text() == "The connector service is down."
+    fresh.open_provider(next(p for p in workspace.providers if p["id"] == "github"))
+    assert not disconnect_buttons(fresh)
+
+
+def test_disconnect_needs_can_disconnect_from_a_new_server(workspace):
+    dialog = workspace.dialog
+    del workspace.items[0]["can_disconnect"]
+    dialog.refresh()
+    dialog.open_provider(next(p for p in workspace.providers if p["id"] == "github"))
+    assert not disconnect_buttons(dialog)
+
+
+def test_switch_reads_the_servers_off_list_in_a_fresh_dialog(workspace):
+    workspace.state["off"]["bud-1"] = {"github"}
+    workspace.items.append(dict(workspace.items[0], id="connection-3", provider="figma"))
+    workspace.window.bud_tools_off = {}  # a fresh app session
+    fresh = ConnectorsDialog(workspace.window, "bud-1")
+    workspace.qtbot.addWidget(fresh)
+    assert not fresh.switches["github"].isChecked()
+    # Moving to another Bud reads that Bud's list.
+    workspace.state["off"]["bud-2"] = {"figma"}
+    fresh.bud.setCurrentIndex(fresh.bud.findData("bud-2"))
+    assert not fresh.switches["figma"].isChecked()
+
+
+def test_old_servers_show_no_bud_switch(gallery):
+    dialog, _, rows, _ = gallery
+    rows[0]["connections"] = [
+        dict(id="c1", provider="figma", resource="file", status="Connected", version="c1")
+    ]
+    dialog.refresh()
+    assert dialog.workspace_items is None
+    assert dialog.card_state("figma") == "Connected for the workspace"
+    assert dialog.switches == {}
+
+
+def test_a_declined_switch_request_shows_the_old_state(workspace, monkeypatch):
+    dialog = workspace.dialog
+    dialog.bud.setCurrentIndex(dialog.bud.findData("bud-1"))
+    monkeypatch.setattr(dialog, "run", lambda operation, completed, **kwargs: None)
+    dialog.switches["github"].click()
+    assert dialog.pending_switch is None
+    assert dialog.switches["github"].isChecked()
+
+
+def test_adding_a_browser_tool_does_not_claim_verified_access(workspace):
+    dialog = workspace.dialog
+    dialog.open_provider(next(p for p in workspace.providers if p["id"] == "sketch"))
+    dialog.connection_action()
+    assert dialog.pages.currentIndex() == 2
+    assert dialog.status.text() == (
+        "Added. Your Bud will use it in your browser while Aedrova is open."
+    )

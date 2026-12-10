@@ -290,3 +290,14 @@ def switch_bud_tool(api, workspace, dot, provider, off):
     return api.request(
         workspace_path(workspace, "buds", dot, "tools", provider), {"off": bool(off)}, method="PUT"
     )
+
+
+def bud_tools_off(api, workspace, dot):
+    """The workspace tools one Bud has switched off for itself, as the service has them.
+
+    None when the answer is not a list of provider ids."""
+    value = api.request(workspace_path(workspace, "buds", dot, "tools"))
+    off = value.get("off") if isinstance(value, dict) else None
+    if not isinstance(off, list) or not all(isinstance(p, str) for p in off):
+        return None
+    return off

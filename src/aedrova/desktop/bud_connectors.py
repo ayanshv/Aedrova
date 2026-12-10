@@ -19,9 +19,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from aedrova.agents.managed import connector_origin
+from aedrova.agents.managed import ServiceRefused, connector_origin
 from aedrova.connectors.service import (
     GUEST,
+    bud_tools_off,
     connect_browser_tool,
     disconnect_workspace_connection,
     switch_bud_tool,
@@ -526,6 +527,8 @@ class ConnectorsDialog(AppDialog):
 
     def refresh(self, *, on_loaded=None):
         selected = self.bud.currentData() or self.selected
+        current = self.embedded_owner.current() if self.embedded_owner else None
+        target = (current or {}).get("id") if self.embedded_owner else selected
 
         def fetch(service):
             api = client(service)
@@ -533,13 +536,24 @@ class ConnectorsDialog(AppDialog):
             rows = api.request("/api/dots?workspace=" + self.workspace)["items"]
             try:
                 items, guest = workspace_connections(api, self.workspace), False
-            except RuntimeError as error:
-                # Older services have no workspace routes; their rows still list connections.
-                items, guest = None, str(error) == GUEST
-            return providers, rows, items, guest
+            except ServiceRefused as error:
+                if error.status == 404:
+                    # Older services have no workspace routes; their rows still list connections.
+                    items, guest = None, False
+                elif str(error) == GUEST:
+                    items, guest = None, True
+                else:
+                    raise  # a real failure: the dialog reports it and offers Retry
+            bud = target
+            if not self.embedded_owner and bud not in {r["id"] for r in rows}:
+                bud = rows[0]["id"] if rows else None
+            off = self.fetch_off(api, bud) if items is not None else None
+            return providers, rows, items, guest, (bud, off)
 
         def loaded(value):
-            self.providers, self.rows, self.workspace_items, self.guest = value
+            self.providers, self.rows, self.workspace_items, self.guest, (bud, off) = value
+            if off is not None:
+                self.remember_off(bud, off)
             DotDialog.sync_connection_rows(self, self.rows)
             if self.selected_provider:
                 refreshed = next(
@@ -598,6 +612,32 @@ class ConnectorsDialog(AppDialog):
         self.pages.setCurrentIndex(0)
         self.apply_role_filter()
         self.rebuild_gallery()
+        bud = self.bud.currentData()
+        if bud and self.workspace_items is not None:
+
+            def loaded(off):
+                if off is not None:
+                    self.remember_off(bud, off)
+                if self.bud.currentData() == bud:
+                    self.rebuild_gallery()
+
+            self.run(lambda service: self.fetch_off(client(service), bud), loaded)
+
+    def fetch_off(self, api, bud):
+        """The Bud's switched-off tools from the service; None from a service without the route."""
+        if not bud:
+            return None
+        try:
+            return bud_tools_off(api, self.workspace, bud)
+        except ServiceRefused as error:
+            if error.status == 404:
+                return None
+            raise
+
+    def remember_off(self, bud, off):
+        store = self.tools_off(bud)
+        store.clear()
+        store.update(off)
 
     def sync_target(self):
         self.stop_oauth()
@@ -675,7 +715,11 @@ class ConnectorsDialog(AppDialog):
                 "Marketing Bud to choose channels and review drafts."
             )
         self.pages.setCurrentIndex(2)
-        self.status.setText("Connected. Your Bud’s access has been verified.")
+        self.status.setText(
+            "Added. Your Bud will use it in your browser while Aedrova is open."
+            if is_browser(provider)
+            else "Connected. Your Bud’s access has been verified."
+        )
 
     def column_count(self):
         if self.width() >= (790 if self.embedded_owner else 1080):
@@ -683,9 +727,8 @@ class ConnectorsDialog(AppDialog):
         return 2 if self.width() >= 560 else 1
 
     def tools_off(self, bud=None):
-        """Tools this Bud switched off, as this app last set them.
-
-        The service does not list a Bud's switched-off tools yet, so this lasts one app session."""
+        """Tools this Bud switched off: the service's list when it has one, else what this app
+        last set (older services cannot list them, so that lasts one app session)."""
         store = getattr(self.window, "bud_tools_off", None)
         if store is None:
             store = self.window.bud_tools_off = {}
@@ -818,7 +861,8 @@ class ConnectorsDialog(AppDialog):
         self.card_states[key] = state
         column.addWidget(label(state, "badge" if connected else "muted", wrap=True))
         bud = self.bud.currentData()
-        if connected and fits_bud and bud:
+        # Older services can't say which tools a Bud switched off, so they get no switch.
+        if connected and fits_bud and bud and self.workspace_items is not None:
             switch = Switch("Use with this Bud", card)
             switch.setAccessibleName("Use " + provider["name"] + " with this Bud")
             switch.setChecked(key not in self.tools_off(bud))
@@ -857,8 +901,10 @@ class ConnectorsDialog(AppDialog):
         if not bud:
             return
         self.pending_switch = provider_id
+        finished = []
 
         def switched(_value):
+            finished.append(True)
             self.pending_switch = None
             (self.tools_off(bud).add if off else self.tools_off(bud).discard)(provider_id)
             self.status.setText(
@@ -871,6 +917,10 @@ class ConnectorsDialog(AppDialog):
             lambda service: switch_bud_tool(client(service), self.workspace, bud, provider_id, off),
             switched,
         )
+        if not finished and not (self.pending or self.job):
+            # The dialog declined the request (busy, or the account or workspace changed).
+            self.pending_switch = None
+            self.rebuild_gallery()
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
@@ -987,7 +1037,7 @@ class ConnectorsDialog(AppDialog):
             copy.setTextFormat(Qt.TextFormat.PlainText)
             row.addWidget(copy, 1)
             # Only the person who connected it or a workspace admin may disconnect it.
-            if connection.get("can_disconnect", True):
+            if connection.get("can_disconnect", self.workspace_items is None and not self.guest):
                 disconnect = button("Disconnect")
                 disconnect.setAccessibleName("Disconnect " + connection["resource"])
                 disconnect.clicked.connect(
