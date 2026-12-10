@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QRectF
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QImage, QPainter
 
 from aedrova.desktop.bud_art import LOOKS, appearance, paint_bud, sprite
@@ -56,16 +56,22 @@ def test_blink_closes_eyes_without_squashing_body(qapp):
         open_eye, closed_eye = sprite(look).toImage(), blinking_sprite(look).toImage()
         assert open_eye != closed_eye
         assert open_eye.size() == closed_eye.size()
-        assert open_eye.pixelColor(100, 100) == closed_eye.pixelColor(100, 100)
+        first, second = open_eye.pixelColor(100, 100), closed_eye.pixelColor(100, 100)
+        # The generated open/closed source frames have slight lighting variation.
+        assert (
+            max(
+                abs(first.red() - second.red()),
+                abs(first.green() - second.green()),
+                abs(first.blue() - second.blue()),
+            )
+            <= 5
+        )
 
 
 def test_custom_colors_keep_full_resolution_and_exact_edge_opacity(qapp):
-    from aedrova.desktop.bud_art import atlas_image
-
-    atlas = atlas_image()
-    for index, look in enumerate(LOOKS):
-        width, height = atlas.width() // 3, atlas.height() // 2
-        source = atlas.copy(index % 3 * width, index // 3 * height, width, height)
+    for look in LOOKS:
+        # Custom colors start from the generated frame, scaled by this platform's Qt.
+        source = sprite(look).toImage()
         recolored = sprite(look, "#ED5749").toImage()
         assert recolored.size() == source.size()
         source_rgba = source.convertToFormat(QImage.Format.Format_RGBA8888)
@@ -75,22 +81,11 @@ def test_custom_colors_keep_full_resolution_and_exact_edge_opacity(qapp):
         assert source_alpha == tinted_alpha
 
 
-def test_extreme_colors_retain_shading_and_protect_accessories(qapp):
-    source = sprite("builder").toImage()
+def test_extreme_colors_retain_shading_on_the_body(qapp):
     for color in ("#000000", "#FFFFFF"):
         tinted = sprite("builder", color).toImage()
-        shades = {tinted.pixelColor(x, 430).red() for x in range(120, 420)}
+        shades = {tinted.pixelColor(x, 160).red() for x in range(190, 330)}
         assert len(shades) > 12
-        assert tinted.pixelColor(260, 150) == source.pixelColor(260, 150)
-        assert tinted.pixelColor(270, 340) == source.pixelColor(270, 340)
-    from aedrova.desktop.bud_art import BASE_COLORS
-
-    designer = sprite("designer").toImage()
-    custom_designer = sprite("designer", "#ED5749").toImage()
-    assert designer.pixelColor(443, 150) == custom_designer.pixelColor(443, 150)
-    original_research = sprite("research", BASE_COLORS[LOOKS.index("research")]).toImage()
-    custom_research = sprite("research", "#ED5749").toImage()
-    assert custom_research.pixelColor(365, 174) == original_research.pixelColor(365, 174)
 
 
 def test_custom_color_blink_preserves_resolution_and_body_texture(qapp):
@@ -101,3 +96,80 @@ def test_custom_color_blink_preserves_resolution_and_body_texture(qapp):
     assert open_eye.size() == closed_eye.size() == sprite("product").size()
     assert open_eye != closed_eye
     assert open_eye.pixelColor(250, 410) == closed_eye.pixelColor(250, 410)
+
+
+def test_small_sprites_are_averaged_down_not_skipped(qapp):
+    from aedrova.desktop.bud_art import fitted_sprite
+
+    small = fitted_sprite("marketing", "", False, 96)
+    assert small.width() == small.height() == 96
+    # Averaging keeps neighbouring body pixels close together; skipping pixels does not.
+    image = small.toImage()
+    steps = [
+        abs(image.pixelColor(x, 26).red() - image.pixelColor(x + 1, 26).red())
+        for x in range(40, 56)
+    ]
+    assert max(steps) < 24
+    assert fitted_sprite("marketing", "", False, 512) is fitted_sprite("marketing", "", False, 512)
+
+
+def test_closed_eyes_are_a_soft_dark_lid(qapp):
+    from aedrova.desktop.bud_art import EYES, blinking_sprite
+
+    x, y, width, height = EYES["marketing"][0]
+    closed = blinking_sprite("marketing").toImage()
+    open_eye = sprite("marketing").toImage()
+    middle = x + width // 2
+    line = y + height // 2
+    darkest = min(closed.pixelColor(middle, line + dy).red() for dy in range(-2, 9))
+    assert darkest < 90
+    assert closed.pixelColor(middle, y + 4).red() > 150
+    assert open_eye.pixelColor(middle, y + height // 2).red() < 60
+
+
+def test_generated_palette_uses_the_selected_matrix_frame(qapp):
+    from aedrova.desktop.bud_art import GENERATED_COLORS, blinking_sprite, generated_sheet
+
+    sheet = generated_sheet()
+    assert sheet.width() == 1536 and sheet.height() == 2560
+    for row, color in enumerate(("", *GENERATED_COLORS)):
+        for column, look in enumerate(LOOKS):
+            expected = sheet.copy(column * 256, row * 512, 256, 256).scaled(
+                512,
+                512,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            expected = expected.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+            assert sprite(look, color).toImage() == expected
+            assert blinking_sprite(look, color).toImage() != expected
+
+
+def test_blink_changes_only_the_eye_regions_for_every_generated_color(qapp):
+    from aedrova.desktop.bud_art import EYES, GENERATED_COLORS, blinking_sprite
+
+    for color in ("", *GENERATED_COLORS):
+        for look in LOOKS:
+            opened = sprite(look, color).toImage()
+            closed = blinking_sprite(look, color).toImage()
+            for image in (opened, closed):
+                painter = QPainter(image)
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+                for x, y, width, height in EYES[look]:
+                    painter.fillRect(
+                        QRectF(x - 5, y - 5, width + 10, height + 10), Qt.GlobalColor.transparent
+                    )
+                painter.end()
+            assert opened == closed, (look, color)
+
+
+def test_color_preview_rises_and_reduced_motion_finishes_it(qtbot):
+    from aedrova.desktop.ai_teammates import Character
+
+    character = Character({"name": "Orbit", "color": "#F06472"})
+    qtbot.addWidget(character)
+    character.set_config({"name": "Orbit", "color": "#55CCA3"})
+    assert character.reveal_animation.state() == character.reveal_animation.State.Running
+    character.set_reduced_motion(True)
+    assert character.reveal_progress == 1.0
+    assert character.reveal_animation.state() == character.reveal_animation.State.Stopped

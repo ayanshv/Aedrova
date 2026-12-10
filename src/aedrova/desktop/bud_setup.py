@@ -28,6 +28,10 @@ from aedrova.dots.roles import ROLES
 
 COLORS = [
     ("Original", "#4388F5"),
+    ("Coral", "#F06472"),
+    ("Mint", "#55CCA3"),
+    ("Purple", "#AD76E3"),
+    ("Charcoal", "#35383D"),
     ("Iris", "#8275E6"),
     ("Midnight", "#303035"),
     ("Moonstone", "#A4ABB6"),
