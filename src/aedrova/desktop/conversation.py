@@ -2062,6 +2062,9 @@ class MessageView(QListView):
             self.setViewportMargins(0, top, 0, 0)
 
 
+LOADING_TEXT = "Loading conversation…"
+
+
 class MessageEditor(QPlainTextEdit):
     send_requires_modifier = False
 
@@ -2499,6 +2502,13 @@ class Composer(QFrame):
         self.editor.setFocus()
 
     locked = False
+    _placeholder = ""
+
+    def set_placeholder(self, text):
+        """The hint for the open conversation; a locked composer keeps saying it is loading."""
+        self._placeholder = text
+        if not self.locked:
+            self.editor.setPlaceholderText(text)
 
     def set_locked(self, locked):
         """Nothing can be typed or sent, while focus stays put.
@@ -2510,8 +2520,9 @@ class Composer(QFrame):
         self.locked = locked
         self.editor.setReadOnly(locked)
         if locked:
-            self._placeholder = self.editor.placeholderText()
-            self.editor.setPlaceholderText("Loading conversation…")
+            if self.editor.placeholderText() != LOADING_TEXT:
+                self._placeholder = self.editor.placeholderText()
+            self.editor.setPlaceholderText(LOADING_TEXT)
             self._held = [
                 control
                 for control in [*self.findChildren(QAbstractButton), self.permissions]
@@ -2522,7 +2533,7 @@ class Composer(QFrame):
             self.suggestion.hide()
             self.mention_list.hide()
         else:
-            if self.editor.placeholderText() == "Loading conversation…":
+            if self.editor.placeholderText() == LOADING_TEXT:
                 self.editor.setPlaceholderText(self._placeholder)
             for control in self._held:
                 control.setEnabled(True)
