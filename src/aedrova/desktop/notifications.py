@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtWidgets import QApplication
+from shiboken6 import isValid
 
 from aedrova.notifications import settings as settings_module
 from aedrova.notifications import sounds as sound_library
@@ -140,7 +141,7 @@ class NotificationController(QObject):
         self.server_available = True
         if user:
             self.poll_timer.start()
-            QTimer.singleShot(0, self.sync)
+            QTimer.singleShot(0, self, self.sync)
         else:
             self.poll_timer.stop()
         self.changed.emit()
@@ -389,8 +390,15 @@ class NotificationController(QObject):
         """Fetch soon after the realtime channel says something changed for this person."""
         connected = getattr(self.window, "connected", None)
         source = getattr(connected, "realtime", None)
-        if source is not None and source is not self.watched_wakeups:
-            self.watched_wakeups = source
+        if source is not None and not isValid(source):
+            source = None
+        if source is self.watched_wakeups:
+            return
+        previous = self.watched_wakeups
+        if previous is not None and isValid(previous):
+            previous.changed.disconnect(self.wake_timer.start)
+        self.watched_wakeups = source
+        if source is not None:
             source.changed.connect(self.wake_timer.start)
 
     def sync(self):
@@ -437,7 +445,7 @@ class NotificationController(QObject):
 
     def push_outbox(self):
         if self.store.outbox and self.can_sync() and not self.syncing:
-            QTimer.singleShot(0, self.sync)
+            QTimer.singleShot(0, self, self.sync)
 
     def receive(self, payload):
         """Apply a page of server notifications: new ones are offered to the rules once."""

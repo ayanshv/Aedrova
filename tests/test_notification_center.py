@@ -437,7 +437,8 @@ def test_bell_opens_the_center_and_settings_link(ready, qtbot):
 
 def test_notification_settings_rows_wrap_not_scroll_sideways(qtbot, tmp_path, monkeypatch):
     # Windows fonts run wider than macOS ones; every row of controls has to wrap.
-    import tests.test_settings_structure as structure
+    import test_settings_structure as structure
+
     from aedrova.desktop.preferences import SettingsDialog
 
     monkeypatch.setattr("aedrova.desktop.preferences.application_origin", lambda: "")
@@ -451,3 +452,42 @@ def test_notification_settings_rows_wrap_not_scroll_sideways(qtbot, tmp_path, mo
     page = dialog.view.sections.currentWidget()
     assert page.horizontalScrollBar().maximum() == 0
     assert page.widget().minimumSizeHint().width() <= page.viewport().width() * 0.75
+
+
+def test_wakeups_follow_realtime_replacement_and_ignore_deleted_sources(ready):
+    from shiboken6 import delete
+
+    from aedrova.identity.realtime import RealtimeWakeups
+
+    window, _, target, _, _ = ready
+    original = RealtimeWakeups(window)
+    replacement = RealtimeWakeups(window)
+    window.connected.realtime = original
+    target.watch_wakeups()
+    original.changed.emit()
+    assert target.wake_timer.isActive()
+    target.wake_timer.stop()
+
+    window.connected.realtime = replacement
+    target.watch_wakeups()
+    original.changed.emit()
+    assert not target.wake_timer.isActive()
+    replacement.changed.emit()
+    assert target.wake_timer.isActive()
+    target.wake_timer.stop()
+
+    delete(replacement)
+    target.watch_wakeups()
+    assert target.watched_wakeups is None
+    window.connected.realtime = None
+
+
+def test_queued_notification_sync_is_cancelled_when_controller_is_deleted(ready, qtbot):
+    from shiboken6 import delete
+
+    _, _, target, _, _ = ready
+    target.store.queue("read", {"keys": ["queued"]})
+    target.can_sync = lambda: True
+    target.push_outbox()
+    delete(target)
+    qtbot.wait(20)
