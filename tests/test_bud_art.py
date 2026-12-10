@@ -69,12 +69,9 @@ def test_blink_closes_eyes_without_squashing_body(qapp):
 
 
 def test_custom_colors_keep_full_resolution_and_exact_edge_opacity(qapp):
-    from aedrova.desktop.bud_art import atlas_image
-
-    atlas = atlas_image()
-    for index, look in enumerate(LOOKS):
-        width, height = atlas.width() // 3, atlas.height() // 2
-        source = atlas.copy(index % 3 * width, index // 3 * height, width, height)
+    for look in LOOKS:
+        # Custom colors start from the generated frame, scaled by this platform's Qt.
+        source = sprite(look).toImage()
         recolored = sprite(look, "#ED5749").toImage()
         assert recolored.size() == source.size()
         source_rgba = source.convertToFormat(QImage.Format.Format_RGBA8888)
