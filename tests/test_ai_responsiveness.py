@@ -231,11 +231,16 @@ def test_managed_answer_streams_once_without_runtime_or_tools(monkeypatch, tmp_p
     ],
 )
 def test_failed_or_incomplete_reply_never_counts_as_success(monkeypatch, events, status):
+    from aedrova.agents import replies
+
+    monkeypatch.setattr(replies, "RETRY_DELAYS", (0, 0))
     requests = install_transport(monkeypatch, events, status)
     with pytest.raises(RuntimeError) as error:
         reply(access(), "Hello", threading.Event())
     assert "private-provider-detail" not in str(error.value)
-    assert len(requests) == 1
+    # A passing server error (429, 5xx) is retried quietly; anything else is asked once.
+    transient = status == 429 or status >= 500
+    assert len(requests) == (1 + len(replies.RETRY_DELAYS) if transient else 1)
 
 
 class WaitingStream(httpx.AsyncByteStream):
