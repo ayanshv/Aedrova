@@ -584,8 +584,10 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QFrame#AgentMessage {{ background: transparent; border: none; }}
     QLabel#AgentWorkNotes {{ color: {t.secondary}; padding: 3px 0 8px 0;
         background: transparent; }}
-    QFrame#AgentTool {{ background: {t.surface}; border: 1px solid {t.border};
-        border-radius: 8px; }}
+    QFrame#AgentTool {{ background: transparent; border: 1px solid {t.border};
+        border-radius: 12px; }}
+    QFrame#AgentTool[state="running"] {{ border-color: {t.accent}; }}
+    QFrame#AgentTool[state="failed"] {{ border-color: {"#D6455D" if white else "#FF8A92"}; }}
     QPushButton#AgentDisclosure {{ background: transparent; border: none;
         color: {t.muted}; text-align: left; padding: 0; font-size: 12px; }}
     QPushButton#AgentDisclosure:hover {{ color: {t.text}; }}
@@ -597,8 +599,9 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QLabel#AgentCardCode {{ background: {t.canvas}; border: 1px solid {t.border};
         border-radius: 8px; padding: 8px 10px; font-size: 12px; }}
     QPushButton[chip="true"]:checked {{ border: 1px solid {t.accent}; color: {t.link}; }}
-    QPlainTextEdit#AgentCommandOutput {{ background: transparent; border: none;
-        padding: 4px; font-size: 12px; }}
+    QPlainTextEdit#AgentCommandOutput {{ background: #14161B; color: #D7DAE0; border: none;
+        border-radius: 8px; padding: 8px 10px; font-size: 12px;
+        font-family: "SF Mono", Menlo, Consolas, Monaco, "Courier New", monospace; }}
     QAbstractButton {{ outline: none; }}
     QToolTip {{ background: {t.surface}; color: {t.text}; border: 1px solid {t.border};
         border-radius: 8px; padding: 5px 9px; font-size: 12px; }}

@@ -53,7 +53,7 @@ def test_build_reply_keeps_section_spacing_when_archived_in_chat(qtbot, tmp_path
     reply = "Updated the dashboard.\n\n## Verification\n\n- `pytest` passed."
     window.finish_agent_response(window.workspace_id, reply)
     live = window.agent_feed.reply_row.message.text()
-    assert "<h2" not in live and "margin-top:10px" in live and "<li" in live
+    assert "<h2" not in live and "margin-top:18px" in live and "<li" in live
 
     window.archive_finished_agent()
     message = next(message for message in window.messages.source_messages if message.agent)
@@ -61,7 +61,7 @@ def test_build_reply_keeps_section_spacing_when_archived_in_chat(qtbot, tmp_path
     heading = document.findBlockByNumber(1)
     assert heading.text() == "Verification"
     assert heading.blockFormat().headingLevel() == 0  # quiet bold lead-in, not a title
-    assert heading.blockFormat().topMargin() == 10
+    assert heading.blockFormat().topMargin() == 18
     assert heading.next().textList() is not None
 
 

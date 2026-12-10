@@ -14,6 +14,7 @@ from aedrova.desktop.icons import icon
 
 ACTION_PREFIX = "aedrova-reply:"
 SOURCE_PREFIX = "aedrova-source:"
+FILE_PREFIX = "aedrova-file:"
 _DASHES = str.maketrans("‐‑‒–—−", "------")
 _SOURCE = re.compile(
     r"(?<![\w:/])(?:message|attachment|meeting|memory|agent[-‐‑‒–—−]work|"

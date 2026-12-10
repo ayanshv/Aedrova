@@ -23,7 +23,7 @@ COLORS = {
 ASSETS = Path(__file__).parent / "assets" / "connectors"
 
 
-def connector_pixmap(provider, size=36):
+def connector_pixmap(provider, size=36, inset=7, radius=8):
     """Keep brand marks readable on both themes without network requests."""
     color = COLORS.get(provider)
     if color is None:
@@ -43,7 +43,7 @@ def connector_pixmap(provider, size=36):
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QColor("#FFFFFF"))
-    painter.drawRoundedRect(QRectF(0, 0, size, size), 8, 8)
-    renderer.render(painter, QRectF(7, 7, size - 14, size - 14))
+    painter.drawRoundedRect(QRectF(0, 0, size, size), radius, radius)
+    renderer.render(painter, QRectF(inset, inset, size - 2 * inset, size - 2 * inset))
     painter.end()
     return pixmap
