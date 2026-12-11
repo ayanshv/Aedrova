@@ -176,9 +176,15 @@ class ManagedClient:
                 raise ServiceRefused("The request was stopped.", 499)
             time.sleep(SLOT_POLL_SECONDS)
 
-    def begin(self, workspace, provider, request_id, cancelled=None):
+    def begin(self, workspace, provider, request_id, cancelled=None, *, workflow="reply"):
         result = self.request_run(
-            {"workspace": workspace, "provider": provider, "request_id": request_id}, cancelled
+            {
+                "workspace": workspace,
+                "provider": provider,
+                "request_id": request_id,
+                **({"workflow": workflow} if workflow != "reply" else {}),
+            },
+            cancelled,
         )
         suffix = "/gateway/" + provider + ("/v1" if provider == "codex" else "")
         if (

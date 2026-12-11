@@ -1,9 +1,23 @@
 """Read the project folder a request names, so Aedrova can create it itself.
 
-Whether a request is a build at all is the agent's decision: see agents/decision.py.
+Ambiguous requests use the model's decision in agents/decision.py.
 """
 
 import re
+
+
+def asks_for_standalone_build(text):
+    """Recognize short imperative requests that name a new software artifact."""
+    return bool(
+        re.fullmatch(
+            r"(?:please )?(?:build|make|create) (?:me )?an? (?:new |simple |premium )?"
+            r"(?:calculator|app|website|web app|desktop app|mobile app|game|"
+            r"landing page|dashboard|script)[.!]?",
+            " ".join(text.split()),
+            re.IGNORECASE,
+        )
+    )
+
 
 FOLDER_REQUEST = re.compile(
     r"\b(?:create|make|set\s+up|start|open)\s+(?:a\s+|the\s+)?(?:new\s+)?"
