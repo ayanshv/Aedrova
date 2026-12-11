@@ -486,21 +486,37 @@ class AgentStream(QScrollArea):
         measured = getattr(self, "measured", None)
         if measured is not None and measured[0] == state:
             return measured[1]
-        self.widget().setFixedWidth(max(100, width))
+        width = max(100, width)
+        self.widget().setFixedWidth(width)
         self.layout.invalidate()
         self.layout.activate()
+        margins = self.layout.contentsMargins()
+        inner_width = width - margins.left() - margins.right()
         heights = []
-        for row in self.rows:
-            row_layout = row.layout()
-            row_layout.invalidate()
-            row_height = row_layout.totalHeightForWidth(max(100, width))
-            heights.append(row_height if row_height >= 0 else row_layout.sizeHint().height())
-        if self.tail is not None and not self.tail.isHidden():
-            heights.append(self.tail.sizeHint().height())
-        height = max(1, sum(heights) + self.layout.spacing() * max(0, len(heights) - 1))
+        for index in range(self.layout.count()):
+            child = self.layout.itemAt(index).widget()
+            if child.isHidden():
+                continue
+            layout = child.layout()
+            layout.invalidate()
+            measured_height = layout.totalHeightForWidth(inner_width)
+            if measured_height < 0:
+                measured_height = layout.totalSizeHint().height()
+            if self.inline and isinstance(child, UpdateRow):
+                # Qt may give a wrapped rich-text update less than its measured height.
+                child.setMinimumHeight(measured_height)
+            heights.append(measured_height)
+        height = max(
+            1,
+            margins.top()
+            + margins.bottom()
+            + sum(heights)
+            + self.layout.spacing() * max(0, len(heights) - 1),
+        )
         if self.inline:
             self.widget().setFixedHeight(height)
             self.setFixedHeight(height)
+        self.layout.activate()
         self.measured = (self.measured_state(width), height)  # as it is after laying out
         return height
 

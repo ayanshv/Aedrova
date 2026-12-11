@@ -81,6 +81,23 @@ def test_an_answer_from_the_agent_stays_an_answer(qtbot, tmp_path, monkeypatch):
     assert shown and shown[-1] == text
 
 
+def test_standalone_calculator_request_enters_build_without_a_chat_reply(
+    qtbot, tmp_path, monkeypatch
+):
+    window, _ = setup(qtbot, tmp_path)
+    window.made = tmp_path / "made"
+    prompts, started, shown = decided(window, qtbot, monkeypatch, "")
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    save_binding(window, {"folder": str(existing)})
+
+    assert window.start_agent_request("@Aedrova build me a calculator")
+
+    assert started == ["build me a calculator"]
+    assert not prompts and not shown
+    assert binding(window)["folder"] != str(existing)
+
+
 def test_project_names_come_from_the_request():
     assert project_slug("Can you build a python only calculator locally?") == "python-calculator"
     assert project_slug("!!!") == "new-project"

@@ -25,7 +25,11 @@ def search_dirs():
     candidates = [Path(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
     candidates += [Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")]
     candidates += [home / ".volta" / "bin", home / ".cargo" / "bin", home / ".asdf" / "shims"]
-    candidates += [home / ".local" / "share" / "mise" / "shims", home / ".local" / "bin"]
+    candidates += [
+        home / ".local" / "share" / "mise" / "shims",
+        home / ".local" / "bin",
+        home / ".bun" / "bin",
+    ]
     managed = home / ".nvm" / "versions" / "node"
     if managed.is_dir():
         candidates += [folder / "bin" for folder in sorted(managed.iterdir(), reverse=True)]
