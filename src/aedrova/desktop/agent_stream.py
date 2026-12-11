@@ -495,6 +495,8 @@ class AgentStream(QScrollArea):
             row_layout.invalidate()
             row_height = row_layout.totalHeightForWidth(max(100, width))
             heights.append(row_height if row_height >= 0 else row_layout.sizeHint().height())
+        if self.tail is not None and not self.tail.isHidden():
+            heights.append(self.tail.sizeHint().height())
         height = max(1, sum(heights) + self.layout.spacing() * max(0, len(heights) - 1))
         if self.inline:
             self.widget().setFixedHeight(height)
@@ -616,13 +618,9 @@ class AgentStream(QScrollArea):
             if self.status_controls is not None:
                 self.status_row.column.addWidget(self.status_controls)
                 self.status_controls.show()
-            self.status_row.dots = self.show_tail()
+            self.show_tail()
             self.status_row.checklist = StepChecklist()
             self.status_row.checklist.changed.connect(self.changed)
-            row = self.status_row
-            row.checklist.changed.connect(
-                lambda: row.dots.set_resting(row.checklist.current() is not None)
-            )
             self.status_row.column.addWidget(self.status_row.checklist)
             self.status_row.checklist.observe(text)
             if self.personal_steps:
@@ -683,7 +681,6 @@ class AgentStream(QScrollArea):
         row.hide()
         row.deleteLater()
         self.status_row = None
-        self.hide_tail()
         return steps
 
     def attach_summary(self, steps):
@@ -711,6 +708,7 @@ class AgentStream(QScrollArea):
                 transient.hide()
                 transient.deleteLater()
             steps = self.retire_status()
+            self.hide_tail()
             self.set_reply(text)
             reply = self.reply_row
             if reply:

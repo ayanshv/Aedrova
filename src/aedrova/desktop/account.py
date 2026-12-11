@@ -48,6 +48,7 @@ from aedrova.desktop.dialogs import (
     inset_group,
     label,
 )
+from aedrova.desktop.login_preview import LoginPreview
 from aedrova.desktop.onboarding_motion import OnboardingStack
 from aedrova.desktop.welcome_surface import WelcomeSurface
 from aedrova.identity.names import name_problem
@@ -245,6 +246,7 @@ class AccountDialog(AppDialog):
         column.setContentsMargins(24, 28, 24, 28)
         column.setSpacing(16)
         column.addWidget(BrandLockup(52, 26), alignment=Qt.AlignmentFlag.AlignHCenter)
+        column.addWidget(LoginPreview(), alignment=Qt.AlignmentFlag.AlignHCenter)
         heading = label("Get started", "title")
         heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column.addWidget(heading)
