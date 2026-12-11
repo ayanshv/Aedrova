@@ -131,7 +131,7 @@ def test_steps_already_done_when_first_shown_do_not_redraw(qtbot):
     assert steps.rows[0].state == "done" and steps.rows[0].drawn == 1.0
 
 
-def test_the_four_dots_rest_while_a_step_is_pulsing(qtbot):
+def test_the_four_dots_keep_moving_while_a_step_is_pulsing(qtbot):
     stream = AgentStream()
     qtbot.addWidget(stream)
     stream.show()
@@ -139,7 +139,7 @@ def test_the_four_dots_rest_while_a_step_is_pulsing(qtbot):
     row = stream.status_row
 
     qtbot.waitUntil(lambda: row.checklist.isVisible())
-    assert row.checklist.current() is not None and not row.dots.timer.isActive()
+    assert row.checklist.current() is not None and stream.tail.dots.timer.isActive()
 
 
 def test_the_four_dots_still_move_when_no_step_is_running(qtbot):
