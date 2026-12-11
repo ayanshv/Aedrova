@@ -98,7 +98,7 @@ class FourDots(QWidget):
 
     Each dot starts a beat after the one before it, lifts on its own arc, grows a little
     in flight and settles with a slight overshoot. The accent dot carries a soft glow.
-    They rest while a step is pulsing below.
+    The working pill can put the dots at rest while waiting for input.
     """
 
     PATTERNS = ((1, 0, 3, 2), (0, 2, 1, 3), (3, 1, 2, 0), (1, 0, 3, 2), (2, 3, 0, 1))
@@ -114,9 +114,9 @@ class FourDots(QWidget):
         self.setFixedSize(round(spacing * 3 + radius * 2 + 4), 20)
         self.setAccessibleName("Agent is working")
         self.slots = [0, 1, 2, 3]  # slot of each dot at rest
-        self.target = list(self.slots)
+        self.target = list(self.PATTERNS[0])
         self.elapsed = 0
-        self.cycle = 0
+        self.cycle = 1
         self.resting = False
         self.timer = QTimer(self)
         self.timer.setInterval(self.TICK_MS)

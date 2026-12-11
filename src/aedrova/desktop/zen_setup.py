@@ -148,6 +148,8 @@ class SetupPages(QFrame):
             self.sync_profile_controls()
             return
         self.render_sign_in()
+        # The sign-in card itself is this step; setup steps aside while it is open.
+        QTimer.singleShot(0, self, self.host_sign_in)
 
     def render_sign_in(self):
         """The signed-out screen: one centred column in the left half, beside its picture."""
@@ -680,6 +682,54 @@ class SetupPages(QFrame):
         else:
             account.start_google()
 
+    def host_sign_in(self):
+        """Open the sign-in card as setup's Account step, with setup's dots and a Back."""
+        if (
+            self.flow.closed
+            or self.page != ACCOUNT
+            or self.login_dialog is not None  # a sign-in from this screen is already waiting
+            or self.window.current_user()
+            or not self.flow.isVisible()
+        ):
+            return
+        account = self.window.ensure_account_dialog()
+        account.quiet = True
+        self.login_dialog = account
+        account.sign_in_ready.connect(self.signed_in)
+        account.finished.connect(self.login_closed)
+        account.operation_failed.connect(self.signin_failed)
+        account.show_as_setup_step((self.flow.dots.current, self.flow.dots.count))
+        account.pages.setCurrentIndex(0)
+        if getattr(self.flow, "covering", False) or self.flow.isFullScreen():
+            # Stay in the same native window and Space when the account step opens.
+            self.login_window_flags = account.windowFlags()
+            account.setParent(self.flow, Qt.WindowType.Widget)
+            self.flow.layout().addWidget(account, 1)
+            self.flow.surface.hide()
+            self.flow.art.hide()
+            if not motion.reduced():
+                motion.fade_in(account, motion.BASE)
+            account.show()
+            account.email_input.setFocus()
+            return
+        area = self.flow.screen().availableGeometry() if self.flow.screen() else None
+        width, height = 1100, 800
+        if area is not None:
+            width, height = min(width, area.width()), min(height, area.height())
+        account.resize(width, height)
+        frame = account.frameGeometry()
+        frame.moveCenter(self.flow.frameGeometry().center())
+        if area is not None:
+            frame.moveTop(max(area.top(), min(frame.top(), area.bottom() - frame.height())))
+            frame.moveLeft(max(area.left(), min(frame.left(), area.right() - frame.width())))
+        account.move(frame.topLeft())
+        if not motion.reduced():
+            motion.fade_in_window(account, motion.BASE)
+        account.show()
+        account.raise_()
+        account.activateWindow()
+        self.flow.hide()
+
     def signin_failed(self):
         account = self.login_dialog
         if account is None or account.job_kind != "sign_in" or account.queued_provider:
@@ -705,6 +755,13 @@ class SetupPages(QFrame):
         if self.login_dialog is not None:
             account, self.login_dialog = self.login_dialog, None
             account.quiet = False
+            if account.parentWidget() is self.flow:
+                self.flow.layout().removeWidget(account)
+                account.setGraphicsEffect(None)
+                account.setParent(self.window, self.login_window_flags)
+                self.flow.surface.show()
+            if account.setup_step is not None:
+                account.show_as_setup_step(None)
             account.sign_in_ready.disconnect(self.signed_in)
             account.finished.disconnect(self.login_closed)
             account.operation_failed.disconnect(self.signin_failed)
@@ -728,13 +785,18 @@ class SetupPages(QFrame):
             account.accept()
 
     def login_closed(self, *_):
+        hosted = self.login_dialog is not None and self.login_dialog.setup_step is not None
         self.disconnect_login()
         if self.flow.closed:
             return
-        self.flow.show_stage(
-            self.flow.following(ACCOUNT) if self.flow.profile_complete() else ACCOUNT
-        )
-        self.flow.show()
+        if hosted and not self.window.current_user():
+            self.flow.show_stage(getattr(self.flow, "account_entry_stage", WELCOME))
+        else:
+            self.flow.show_stage(
+                self.flow.following(ACCOUNT) if self.flow.profile_complete() else ACCOUNT
+            )
+        if not self.flow.isVisible():
+            self.flow.show()
         self.flow.raise_()
         self.flow.activateWindow()
 

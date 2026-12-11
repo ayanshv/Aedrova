@@ -52,11 +52,37 @@ def test_four_dots_swap_positions_and_stop_when_hidden(qtbot):
     dots.show()
     assert dots.timer.isActive()
     before = list(dots.slots)
-    for _ in range(2 * dots.STEP_MS // dots.TICK_MS + 2):  # two full steps
+    for _ in range(dots.STEP_MS // dots.TICK_MS + 1):
         dots.advance()
     assert sorted(dots.slots) == [0, 1, 2, 3] and dots.slots != before
     dots.hide()
     assert not dots.timer.isActive()
+
+
+def test_stream_dots_keep_moving_during_checklist_and_partial_reply(qtbot):
+    from aedrova.desktop.agent_stream import AgentStream
+
+    feed = AgentStream()
+    qtbot.addWidget(feed)
+    feed.make_inline()
+    feed.resize(600, 400)
+    feed.set_status("Aedrova", "Writing a response…")
+    dots = feed.tail.dots
+    assert feed.status_row.checklist.current() is not None
+    assert dots.timer.isActive()
+    qtbot.waitUntil(lambda: dots.elapsed > 0)
+
+    feed.set_reply("Partial answer")
+    assert feed.tail.dots is dots and dots.timer.isActive()
+    feed.content_height(600)
+    qtbot.waitUntil(
+        lambda: (
+            feed.viewport().rect().contains(dots.mapTo(feed.viewport(), dots.rect().bottomRight()))
+        )
+    )
+
+    feed.finish_with_result("Complete answer")
+    assert feed.tail is None and not dots.timer.isActive()
 
 
 def test_approval_card_waits_then_reports_one_decision(qtbot):
