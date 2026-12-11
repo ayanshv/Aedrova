@@ -227,6 +227,7 @@ class ZenOnboarding(AppDialog):
         # is where someone chooses otherwise. Reviewing setup later keeps their own choice.
         self.theme_mode = "light" if self.shows_theme() else window.theme_mode
         self.theme = resolve_theme(self.theme_mode)
+        self.pending_workspace_theme = None
         self.setPalette(palette(self.theme))
 
         outer = QHBoxLayout(self)
@@ -439,9 +440,12 @@ class ZenOnboarding(AppDialog):
 
     def apply_appearance(self, mode):
         self.theme_mode = mode
-        self.theme = resolve_theme(mode)
-        self.setPalette(palette(self.theme))
-        self.setStyleSheet(onboarding_styles(self.theme))
+        theme = resolve_theme(mode)
+        if theme is self.theme and self.styleSheet():
+            return
+        self.theme = theme
+        self.setPalette(palette(theme))
+        self.setStyleSheet(onboarding_styles(theme))
         if hasattr(self, "art"):
             self.art.update()
             self.surface.update()
@@ -511,6 +515,8 @@ class ZenOnboarding(AppDialog):
         )
         if previous is not None and previous != stage:
             self.slide_out(forward)
+        if stage == ACCOUNT and previous in (OPENING, WELCOME):
+            self.account_entry_stage = previous
         self.stage = stage
         opening = stage == OPENING
         self.top.setVisible(not opening)
@@ -632,7 +638,8 @@ class ZenOnboarding(AppDialog):
         return stages[min(stages.index(stage) + 1, len(stages) - 1)]
 
     def choose_theme(self, mode):
-        self.window.set_theme(mode)
+        # Preview locally so a tile click does not repolish the whole workspace.
+        self.pending_workspace_theme = mode
         self.apply_appearance(mode)
         self.art.set_preview(mode)
 
@@ -667,7 +674,7 @@ class ZenOnboarding(AppDialog):
         if account_key(self.window) != self.prefix:
             self.reject()
         elif self.stage == OPENING:
-            self.show_stage(WELCOME)
+            self.show_stage(WELCOME if self.window.current_user() else ACCOUNT)
         elif self.stage == WELCOME:
             self.show_stage(self.following(ACCOUNT) if self.profile_complete() else ACCOUNT)
         elif self.stage == ACCOUNT:
@@ -732,6 +739,8 @@ class ZenOnboarding(AppDialog):
     def done(self, result):
         if not self.closed:
             self.closed = True
+            if self.pending_workspace_theme is not None:
+                self.window.set_theme(self.pending_workspace_theme)
             if result == 0 and not self.window.isVisible():
                 self.window.show()  # setup was cancelled: do not leave the app with no window
             self.style_hints.colorSchemeChanged.disconnect(self.system_appearance_changed)
