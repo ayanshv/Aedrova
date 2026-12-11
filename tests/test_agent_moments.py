@@ -266,10 +266,11 @@ def test_the_working_dots_sit_below_the_latest_update_not_in_the_header(qtbot):
     row = stream.status_row
     stream.add_narration("Checking the repo")
 
-    assert row.dots.parent() is stream.tail and stream.tail.isVisible()
+    dots = stream.tail.dots
+    assert dots.parent() is stream.tail and stream.tail.isVisible()
     assert stream.layout.indexOf(stream.tail) == stream.layout.count() - 1
-    assert row.header.indexOf(row.dots) == -1
+    assert row.header.indexOf(dots) == -1
 
-    stream.retire_status()
+    stream.finish_with_result("Done")
 
     assert stream.tail is None

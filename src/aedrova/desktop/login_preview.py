@@ -318,49 +318,84 @@ class LoginPreview(QWidget):
         painter.drawPath(path)
         return path
 
-    def _paint_crop(self, painter, rect, source, radius=12, lift=1.0):
-        path = self._float_card(painter, rect, radius, lift)
-        image = conversation()
-        if image.isNull():
-            return
+    def _paint_decision(self, painter):
+        """One pinned decision on its own card, with the earlier ones resting behind it."""
+        w, h = self.width(), self.height()
+        width = min(w * 0.76, 420)
+        card = QRectF((w - width) / 2, h * 0.42, width, width * 0.52)
+        # Earlier pins, stacked behind: shape only, so the eye stays on the front card.
+        for step, alpha in ((2, 46), (1, 92)):
+            behind = card.adjusted(step * 22, -step * 18, -step * 22, -step * 18)
+            path = QPainterPath()
+            path.addRoundedRect(behind, 16, 16)
+            painter.fillPath(path, QColor(255, 255, 255, alpha))
+        path = self._float_card(painter, card, radius=16, lift=1.3)
+        pad = card.width() * 0.08
+        x, right = card.left() + pad, card.right() - pad
+        y = card.top() + pad
         painter.save()
         painter.setClipPath(path)
-        painter.drawImage(rect, image, source)
-        painter.restore()
 
-    def _paint_decision(self, painter):
-        """The pinned decision and the message it came from, lifted out of the conversation."""
-        w, h = self.width(), self.height()
-        # Large enough to read, so the cards run off the panel's right edge like the window does.
-        scale = max(0.7, min(1.0, w / 700))
-        header = QRectF(w * 0.12, h * 0.33, 1100 * scale, 176 * scale)
-        self._paint_crop(painter, header, QRectF(300, 76, 1100, 176), radius=16, lift=0.8)
-        # The decision itself, nearer, so it reads as the thing worth keeping.
-        crop = QRectF(306, 545, 930, 104)
-        message = QRectF(w * 0.06, header.top() + 146 * scale, crop.width() * scale, 0)
-        message.setHeight(crop.height() * scale)
-        self._paint_crop(painter, message, crop, radius=12, lift=1.4)
-        badge = QRectF(message.left() - 10, message.top() - 12, 24, 24)
+        # Pinned in #product
+        badge = QRectF(x, y, 22, 22)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#FFFFFF"))
-        painter.drawEllipse(badge.adjusted(-3, -3, 3, 3))
-        painter.setBrush(ACCENT)
-        painter.drawEllipse(badge)
-        pin = QPen(QColor("#FFFFFF"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        painter.setBrush(QColor("#EDF3FF"))
+        painter.drawRoundedRect(badge, 8, 8)
+        pin = QPen(ACCENT, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        pin.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pin)
-        centre = badge.center()
-        painter.drawLine(centre + QPointF(-3.5, 4), centre + QPointF(3.5, -3))
+        c = badge.center()
+        painter.drawLine(c + QPointF(-3.5, 3.5), c + QPointF(3.5, -3.5))
         painter.drawPolyline(
-            QPolygonF(
-                [centre + QPointF(-1, -3), centre + QPointF(3.5, -3), centre + QPointF(3.5, 1.5)]
-            )
+            QPolygonF([c + QPointF(-1, -3.5), c + QPointF(3.5, -3.5), c + QPointF(3.5, 1)])
         )
-        # Further down the channel, the conversation carries on.
-        crop = QRectF(306, 670, 930, 50)
-        later = QRectF(w * 0.16, message.bottom() + 24, crop.width() * scale, crop.height() * scale)
-        painter.save()
-        painter.setOpacity(painter.opacity() * 0.92)
-        self._paint_crop(painter, later, crop, radius=12, lift=0.7)
+        painter.setPen(QColor("#5B6573"))
+        painter.setFont(system_font(12, QFont.Weight.Medium))
+        painter.drawText(
+            QRectF(x + 32, y, right - x - 32, 22),
+            Qt.AlignmentFlag.AlignVCenter,
+            self.tr("Pinned decision · #product"),
+        )
+
+        # The decision, said once and large.
+        painter.setPen(QColor("#20242C"))
+        painter.setFont(system_font(22, QFont.Weight.DemiBold, -0.3))
+        painter.drawText(
+            QRectF(x, y + 38, right - x, 32),
+            Qt.AlignmentFlag.AlignLeft,
+            self.tr("Three steps. Less friction."),
+        )
+
+        painter.setPen(QColor("#5B6573"))
+        painter.setFont(system_font(13))
+        painter.drawText(
+            QRectF(x, y + 76, right - x, 40),
+            Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap,
+            self.tr("Optional invites and a clear path into the workspace."),
+        )
+
+        # Who decided it.
+        rule_y = card.bottom() - pad - 40
+        painter.setPen(QPen(QColor("#E4E7EC"), 1))
+        painter.drawLine(QPointF(x, rule_y), QPointF(right, rule_y))
+        avatar = QRectF(x, card.bottom() - pad - 26, 26, 26)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#EBEBEE"))
+        painter.drawEllipse(avatar)
+        painter.setPen(QColor("#414955"))
+        painter.setFont(system_font(10, QFont.Weight.DemiBold))
+        painter.drawText(avatar, Qt.AlignmentFlag.AlignCenter, "AM")
+        painter.setPen(QColor("#20242C"))
+        painter.setFont(system_font(13, QFont.Weight.DemiBold))
+        name = QRectF(avatar.right() + 10, avatar.top(), right - avatar.right() - 10, 26)
+        painter.drawText(name, Qt.AlignmentFlag.AlignVCenter, self.tr("Alex Morgan"))
+        painter.setPen(QColor("#5B6573"))
+        painter.setFont(system_font(12))
+        painter.drawText(
+            name,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+            self.tr("2 replies"),
+        )
         painter.restore()
 
     def _paint_bud(self, painter):
@@ -429,12 +464,6 @@ class LoginPreview(QWidget):
             painter.drawEllipse(shadow)
             painter.drawPixmap(target, art, QRectF(art.rect()))
             painter.restore()
-
-
-@lru_cache(maxsize=1)
-def conversation():
-    """The light workspace capture the decision scene borrows its cards from."""
-    return QImage(str(ASSETS / "onboarding/light.png"))
 
 
 def _glyph(draw, color, size=16):
