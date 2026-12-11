@@ -29,9 +29,10 @@ from PySide6.QtWidgets import (
 
 from aedrova.agents import branch, toolchain
 from aedrova.agents.checkout import changes, git, prepare
-from aedrova.agents.context import authorize, gather
+from aedrova.agents.context import WorkspaceContext, authorize, gather
 from aedrova.agents.craft import POLISH_ROUNDS, fingerprint, polish_prompt
 from aedrova.agents.file_lock import open_private_file
+from aedrova.agents.intent import asks_for_standalone_build
 from aedrova.agents.managed import ManagedClient, ai_access_mode, application_ai_origin
 from aedrova.agents.retrieval import cited_plan, retrieval_record
 from aedrova.agents.runtime import (
@@ -82,6 +83,7 @@ class ContextJob(QRunnable):
         query="",
         preferred_channel="",
         teammate=None,
+        standalone=False,
     ):
         super().__init__()
         self.signals = Signals()
@@ -91,19 +93,36 @@ class ContextJob(QRunnable):
         self.query = query
         self.preferred_channel = preferred_channel
         self.teammate = teammate
+        self.standalone = standalone
 
     def run(self):
         try:
             batch = getattr(self.service, "background_read", None)
             with batch(self.cancelled.is_set) if batch else nullcontext():
-                context = gather(
-                    self.service,
-                    self.workspace,
-                    self.cancelled.is_set,
-                    self.signals.progress.emit,
-                    query=self.query,
-                    preferred_channel=self.preferred_channel,
-                )
+                if self.standalone:
+                    self.signals.progress.emit("Checking workspace access…")
+                    user = str(self.service.user.id)
+                    if hasattr(self.service, "context_snapshot"):
+                        snapshot = self.service.context_snapshot(
+                            self.workspace, self.cancelled.is_set
+                        )
+                    else:
+                        snapshot = self.service.snapshot()
+                    allowed = authorize(snapshot, self.workspace, user)
+                    if self.preferred_channel and self.preferred_channel not in allowed:
+                        raise PermissionError("The original conversation is unavailable.")
+                    context = WorkspaceContext(
+                        self.workspace, user, frozenset(), "", 0, "Aedrova", "codex"
+                    )
+                else:
+                    context = gather(
+                        self.service,
+                        self.workspace,
+                        self.cancelled.is_set,
+                        self.signals.progress.emit,
+                        query=self.query,
+                        preferred_channel=self.preferred_channel,
+                    )
             result = {"context": context}
             if self.teammate:
                 live = next(
@@ -141,7 +160,11 @@ class ContextJob(QRunnable):
                 result["context"] = replace(context, text=context.text + "\n" + external)
             from aedrova.agents.managed import application_origin
 
-            if application_origin() and self.service.dots(self.workspace)["items"]:
+            if (
+                not self.standalone
+                and application_origin()
+                and self.service.dots(self.workspace)["items"]
+            ):
                 from aedrova.dots.client import client
 
                 result["dot_client"] = client(self.service)
@@ -321,6 +344,7 @@ class BuildJob(QRunnable):
         self.shots_dir = None  # set by the dialog: where this run's pictures are kept
         self.run_ports = None  # shared with the browser panel: ports of the app being run
         self.resume = None  # a saved session to carry on instead of starting fresh
+        self.standalone = False
         self.runner = LocalRunner(self.signals.progress.emit, self.permission)
 
     def start_run_tools(self):
@@ -548,7 +572,11 @@ class BuildJob(QRunnable):
                 encoding="utf-8",
             )
             prompt = instructions(
-                self.task, context_file, plan=self.plan, approved_plan=self.approved
+                self.task,
+                context_file,
+                plan=self.plan,
+                approved_plan=self.approved,
+                standalone=self.standalone,
             )
             prompt += toolchain.this_computer()  # build with what can run here
             prompt += "\n" + self.project_map_text()
@@ -589,7 +617,11 @@ class BuildJob(QRunnable):
             if self.managed_client:
                 self.signals.progress.emit("Checking your workspace’s included AI access…")
                 self.runner.managed = self.managed_client.begin(
-                    self.context.workspace_id, self.provider, str(uuid4()), self.runner.cancelled
+                    self.context.workspace_id,
+                    self.provider,
+                    str(uuid4()),
+                    self.runner.cancelled,
+                    workflow="reply" if self.plan and self.standalone else "build",
                 )
                 self.signals.access.emit(self.runner.managed)
             if self.dot_client:
@@ -638,14 +670,18 @@ class BuildJob(QRunnable):
                     + CONTINUE_TURN
                     + f" The workspace evidence for this run is now at {context_file}."
                 )
-            workspace_tools = self.start_workspace_tools(branch_run if not self.plan else None)
+            if not self.standalone:
+                workspace_tools = self.start_workspace_tools(branch_run if not self.plan else None)
             if workspace_tools:
                 prompt += WORKSPACE_TOOLS_BRIEF + (CHECKPOINT_BRIEF if not self.plan else "")
             polishing = bool(run_tools and branch_run and not self.bud and not self.teammate)
             untouched = fingerprint(self.project) if polishing else None
-            result = CodingAdapter(self.provider, self.runner).execute(
-                self.project, prompt, plan=self.plan
-            )
+            if self.standalone and self.plan and self.runner.managed:
+                result = self.runner.answer(self.provider, self.project, prompt)
+            else:
+                result = CodingAdapter(self.provider, self.runner).execute(
+                    self.project, prompt, plan=self.plan
+                )
             if self.dot_client:
                 from aedrova.dots.client import recheck
 
@@ -673,7 +709,7 @@ class BuildJob(QRunnable):
                         "The agent kept asking instead of planning. Send the request again "
                         "with a little more detail."
                     )
-            if self.plan and not question:
+            if self.plan and not question and not self.standalone:
 
                 def ask_again(note):
                     self.signals.progress.emit("Asking the agent to check its sources…")
@@ -1367,6 +1403,19 @@ class BuildDialog(AppDialog):
             except Exception:
                 return {"error": "Could not connect to your workspace. Sign in again and retry."}
 
+        standalone = (
+            self.background_run
+            and not getattr(self, "bud", None)
+            and not getattr(self, "teammate", None)
+            and not getattr(self, "resume_session", None)
+            and asks_for_standalone_build(request)
+        )
+        if standalone:
+            try:
+                standalone = not any(Path(self.repository.text()).iterdir())
+            except OSError:
+                standalone = False
+
         def connected(result):
             if generation != self.generation or not self.pending or self.invalidated:
                 close = getattr(result.get("service"), "close_context", None)
@@ -1385,6 +1434,7 @@ class BuildDialog(AppDialog):
                 query=request,
                 preferred_channel=self.origin_channel,
                 teammate=getattr(self, "teammate", None),
+                standalone=standalone,
             )
             self.context_jobs[generation] = job
             self.context_callbacks[generation] = collected
@@ -1468,7 +1518,11 @@ class BuildDialog(AppDialog):
             self.job.permission_mode = self.job.runner.permission_mode
             from aedrova.desktop.window_browser import browser_launch_config
 
-            self.job.runner.browser = browser_launch_config(self.window)
+            self.job.standalone = standalone
+            self.job.runner.standalone = standalone
+            self.job.runner.web_search = not standalone
+            if not standalone:
+                self.job.runner.browser = browser_launch_config(self.window)
             controller = getattr(self.window, "browser_controller", None)
             if not plan:
                 from aedrova.runner.shots import new_folder
@@ -1626,17 +1680,26 @@ class BuildDialog(AppDialog):
                 or self.window.workspace_id != self.workspace
             ):
                 return
-            from aedrova.agents.permissions import automatic
+            from aedrova.agents.permissions import automatic, routine_in_copy
             from aedrova.desktop.agent_permissions import mode
 
             selected = mode(self.window, self.workspace)
             if self.background_run and not self.background_authorized():
                 return
             project = getattr(job, "project", None) or self.project
-            if selected == "full" or (
-                selected == "auto"
-                and project
-                and automatic(request["tool"], request["data"], project)
+            if (
+                selected == "full"
+                or (
+                    selected == "ask"
+                    and project
+                    and (Path(project).parent / "snapshot-info.json").is_file()
+                    and routine_in_copy(request["tool"], request["data"], project)
+                )
+                or (
+                    selected == "auto"
+                    and project
+                    and automatic(request["tool"], request["data"], project)
+                )
             ):
                 request["allow"] = True
                 return

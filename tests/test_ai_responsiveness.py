@@ -243,6 +243,35 @@ def test_failed_or_incomplete_reply_never_counts_as_success(monkeypatch, events,
     assert len(requests) == (1 + len(replies.RETRY_DELAYS) if transient else 1)
 
 
+@pytest.mark.parametrize(
+    "event,message",
+    [
+        (
+            {
+                "type": "response.incomplete",
+                "response": {"incomplete_details": {"reason": "max_output_tokens"}},
+            },
+            "reached its reply limit",
+        ),
+        (
+            {
+                "error": {
+                    "message": (
+                        "Managed model connection interrupted. Review partial work before retrying."
+                    )
+                }
+            },
+            "provider connection was interrupted",
+        ),
+    ],
+)
+def test_known_stream_failures_explain_what_happened(monkeypatch, event, message):
+    requests = install_transport(monkeypatch, [event])
+    with pytest.raises(RuntimeError, match=message):
+        reply(access(), "Hello", threading.Event())
+    assert len(requests) == 1
+
+
 class WaitingStream(httpx.AsyncByteStream):
     def __init__(self):
         self.closed = False

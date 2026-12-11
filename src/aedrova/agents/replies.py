@@ -301,6 +301,26 @@ async def _reply(
                             "The selected AI provider rejected this reply. Your workspace owner "
                             "should check its credit balance and model access."
                         )
+                    if kind == "response.incomplete":
+                        response = event.get("response") or {}
+                        reason = (response.get("incomplete_details") or {}).get("reason")
+                        if reason == "max_output_tokens":
+                            raise RuntimeError(
+                                "AI reached its reply limit. Ask for a shorter answer."
+                            )
+                        if reason == "content_filter":
+                            raise RuntimeError(
+                                "The AI provider stopped this reply. Rephrase your request."
+                            )
+                    if event.get("error") == {
+                        "message": (
+                            "Managed model connection interrupted. "
+                            "Review partial work before retrying."
+                        )
+                    }:
+                        raise RuntimeError(
+                            "The AI provider connection was interrupted. Try again in a moment."
+                        )
                     raise RuntimeError(
                         "AI could not finish this reply. Check provider availability and retry."
                     )

@@ -6,7 +6,7 @@ front of the words. With reduced motion the text stays still.
 
 import math
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QRectF, QTimer
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -17,7 +17,6 @@ LOGO = 18
 GAP = 7
 SWAY_MS = 2400
 TICK_MS = 33
-ALIGN = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
 
 
 class WorkingLine(QWidget):
@@ -42,11 +41,18 @@ class WorkingLine(QWidget):
         self.setAccessibleName(text)
         self.setToolTip(text)
         metrics = QFontMetricsF(self.font())
-        width = metrics.horizontalAdvance(text) + 2
+        ink = metrics.boundingRect(text)
+        self.text_inset = 1 - min(0, ink.left())
+        width = self.text_inset + max(metrics.horizontalAdvance(text), ink.right()) + 2
         if self.logo is not None:
             width += LOGO + GAP
-        self.setFixedSize(round(width), max(LOGO, round(metrics.height())) + 2)
+        self.setFixedSize(math.ceil(width), max(LOGO, math.ceil(metrics.height())) + 2)
         self.update()
+
+    def changeEvent(self, event):  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange and hasattr(self, "text"):
+            self.set_state(self.text, self.provider)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -78,8 +84,13 @@ class WorkingLine(QWidget):
             left = LOGO + GAP
         area = QRectF(left, 0, self.width() - left, self.height())
         painter.setFont(self.font())
+        metrics = painter.fontMetrics()
+        baseline = QPointF(
+            left + self.text_inset,
+            (self.height() - metrics.height()) / 2 + metrics.ascent(),
+        )
         painter.setPen(base)
-        painter.drawText(area, ALIGN, self.text)
+        painter.drawText(baseline, self.text)
         if self.still:
             return
         center = area.left() + (area.width() + 80) * self.sway() - 40
@@ -90,4 +101,4 @@ class WorkingLine(QWidget):
         band.setColorAt(0.5, light)
         band.setColorAt(1.0, clear)
         painter.setPen(QPen(band, 0))
-        painter.drawText(area, ALIGN, self.text)
+        painter.drawText(baseline, self.text)
