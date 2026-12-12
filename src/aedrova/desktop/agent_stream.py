@@ -486,19 +486,37 @@ class AgentStream(QScrollArea):
         measured = getattr(self, "measured", None)
         if measured is not None and measured[0] == state:
             return measured[1]
-        self.widget().setFixedWidth(max(100, width))
+        width = max(100, width)
+        self.widget().setFixedWidth(width)
         self.layout.invalidate()
         self.layout.activate()
+        margins = self.layout.contentsMargins()
+        inner_width = width - margins.left() - margins.right()
         heights = []
-        for row in self.rows:
-            row_layout = row.layout()
-            row_layout.invalidate()
-            row_height = row_layout.totalHeightForWidth(max(100, width))
-            heights.append(row_height if row_height >= 0 else row_layout.sizeHint().height())
-        height = max(1, sum(heights) + self.layout.spacing() * max(0, len(heights) - 1))
+        for index in range(self.layout.count()):
+            child = self.layout.itemAt(index).widget()
+            if child.isHidden():
+                continue
+            layout = child.layout()
+            layout.invalidate()
+            measured_height = layout.totalHeightForWidth(inner_width)
+            if measured_height < 0:
+                measured_height = layout.totalSizeHint().height()
+            if self.inline and isinstance(child, UpdateRow):
+                # Qt may give a wrapped rich-text update less than its measured height.
+                child.setMinimumHeight(measured_height)
+            heights.append(measured_height)
+        height = max(
+            1,
+            margins.top()
+            + margins.bottom()
+            + sum(heights)
+            + self.layout.spacing() * max(0, len(heights) - 1),
+        )
         if self.inline:
             self.widget().setFixedHeight(height)
             self.setFixedHeight(height)
+        self.layout.activate()
         self.measured = (self.measured_state(width), height)  # as it is after laying out
         return height
 
@@ -616,13 +634,9 @@ class AgentStream(QScrollArea):
             if self.status_controls is not None:
                 self.status_row.column.addWidget(self.status_controls)
                 self.status_controls.show()
-            self.status_row.dots = self.show_tail()
+            self.show_tail()
             self.status_row.checklist = StepChecklist()
             self.status_row.checklist.changed.connect(self.changed)
-            row = self.status_row
-            row.checklist.changed.connect(
-                lambda: row.dots.set_resting(row.checklist.current() is not None)
-            )
             self.status_row.column.addWidget(self.status_row.checklist)
             self.status_row.checklist.observe(text)
             if self.personal_steps:
@@ -683,7 +697,6 @@ class AgentStream(QScrollArea):
         row.hide()
         row.deleteLater()
         self.status_row = None
-        self.hide_tail()
         return steps
 
     def attach_summary(self, steps):
@@ -711,6 +724,7 @@ class AgentStream(QScrollArea):
                 transient.hide()
                 transient.deleteLater()
             steps = self.retire_status()
+            self.hide_tail()
             self.set_reply(text)
             reply = self.reply_row
             if reply:

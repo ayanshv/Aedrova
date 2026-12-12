@@ -6,8 +6,9 @@ display, and goes still when Reduce Motion is on.
 
 import math
 import random
+from functools import lru_cache
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import (
     QColor,
     QImage,
@@ -32,6 +33,32 @@ GLOW_DARK = (
 )
 PERMISSION_ORDER = ("microphone", "camera", "screen")
 PERMISSION_GLYPHS = {"microphone": "microphone", "camera": "camera", "screen": "screen"}
+
+
+def paint_onboarding_grid(painter, width, height, *, dark, offset=0):
+    """Draw the same faint lattice across the sign-in and Zen backgrounds."""
+    path = onboarding_grid_path(width, height, offset)
+    painter.strokePath(path, QPen(QColor(255, 255, 255, 6) if dark else QColor(32, 36, 44, 7), 1))
+
+
+@lru_cache(maxsize=16)
+def onboarding_grid_path(width, height, offset):
+    step = 132
+    path = QPainterPath()
+    for column in range(offset // step - 1, (offset + width) // step + 1):
+        for row in range(-1, height // step + 2):
+            x, y = column * step + 18 - offset, row * step - 40
+            path.moveTo(x, y)
+            path.lineTo(x + step, y)
+            path.moveTo(x, y)
+            path.lineTo(x, y + step)
+            if (column + row) % 2 == 0:
+                path.moveTo(x, y)
+                path.lineTo(x + step, y + step)
+            elif (column * 3 + row) % 4 == 1:
+                path.moveTo(x + step, y)
+                path.lineTo(x, y + step)
+    return path
 
 
 class AuroraSurface(QWidget):
@@ -91,6 +118,7 @@ class AuroraSurface(QWidget):
         painter = QPainter(self)
         if self.level <= 0.01:
             painter.fillRect(self.rect(), base)
+            paint_onboarding_grid(painter, self.width(), self.height(), dark=base.lightness() < 128)
             return
         # The wash is soft, so it is drawn small and stretched: about a thirtieth of the
         # pixels, which keeps every other animation on screen smooth.
@@ -108,6 +136,7 @@ class AuroraSurface(QWidget):
             self.cache_key, self.cache = key, self.render_wash(size, base)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawImage(self.rect(), self.cache)
+        paint_onboarding_grid(painter, self.width(), self.height(), dark=base.lightness() < 128)
 
     def render_wash(self, size, base):
         image = QImage(size, QImage.Format.Format_ARGB32_Premultiplied)
@@ -173,6 +202,7 @@ class StageArt(QWidget):
         self.direction = 1
         self.enter = 1.0
         self.tick = 0.0
+        self.clock = QElapsedTimer()
         self.preview = None  # the appearance the theme scene shows
         self.granted = set()
         self.levels = {kind: 0.0 for kind in PERMISSION_ORDER}
@@ -182,7 +212,7 @@ class StageArt(QWidget):
         self.arrival.valueChanged.connect(self.set_enter)
         self.arrival.finished.connect(self.settled)
         self.timer = QTimer(self)
-        self.timer.setInterval(40)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.timeout.connect(self.advance)
         self.setAccessibleName("Setup illustration")
 
@@ -199,6 +229,7 @@ class StageArt(QWidget):
             return
         self.previous = self.scene if self.enter >= 1.0 else self.previous
         self.scene = scene
+        self.sync_timer()
         self.direction = 1 if forward else -1
         self.arrival.stop()
         if motion.reduced() or not self.isVisible():
@@ -234,16 +265,21 @@ class StageArt(QWidget):
         self.update()
 
     def advance(self):
-        self.tick += 0.04
+        elapsed = self.clock.restart() / 1000
+        self.tick += elapsed
         for kind, level in self.levels.items():
             goal = 1.0 if kind in self.granted else 0.0
             self.levels[kind] = level + max(-0.12, min(0.12, goal - level))
         self.update()
 
+    def sync_timer(self):
+        if self.isVisible() and not motion.reduced():
+            self.clock.start()
+            self.timer.start(16 if self.scene == "project" else 40)
+
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
-        if not motion.reduced():
-            self.timer.start()
+        self.sync_timer()
 
     def hideEvent(self, event):  # noqa: N802
         self.timer.stop()
@@ -303,6 +339,7 @@ class StageArt(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), self.paper())
+        paint_onboarding_grid(p, self.width(), self.height(), dark=self.dark(), offset=self.x())
         edge = QLinearGradient(0, 0, 26, 0)
         edge.setColorAt(0.0, QColor(0, 0, 0, 22 if not self.dark() else 60))
         edge.setColorAt(1.0, QColor(0, 0, 0, 0))
@@ -494,11 +531,14 @@ class StageArt(QWidget):
         p.drawPath(tab.united(folder))
         terminal = QRectF(-130, 20, 260, 96)
         self.card(p, terminal, 14, QColor("#17181C"))
-        steps = int(self.tick * 8) % 40 if not motion.reduced() else 40
+        phase = self.tick % 6.0
+        still = motion.reduced()
+        # Fade the finished lines before the next pass so the loop does not snap.
+        opacity = 1.0 if still else min(1.0, (6.0 - phase) / 0.45)
         for i, width in enumerate((120, 170, 90)):
-            shown = min(width, max(0, steps * 8 - i * 70))
+            shown = width if still else min(width, max(0.0, phase * 64 - i * 70))
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(255, 255, 255, 80 if i else 140))
+            p.setBrush(QColor(255, 255, 255, round((80 if i else 140) * opacity)))
             p.drawRoundedRect(
                 QRectF(terminal.left() + 18, terminal.top() + 20 + i * 22, shown, 7), 3.5, 3.5
             )

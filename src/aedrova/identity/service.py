@@ -239,6 +239,8 @@ class IdentityService:
     def sign_up(self, email, password):
         result = self.client.auth.sign_up({"email": email.strip(), "password": password})
         self.user = result.user if result.session else None
+        if self.user:
+            self.require_beta_access()
         return self.user
 
     def verify_email(self, email, code):
@@ -248,6 +250,21 @@ class IdentityService:
         self.user = result.user
         self.require_beta_access()
         return self.user
+
+    def send_password_reset(self, email):
+        self.client.auth.reset_password_for_email(email.strip())
+
+    def reset_password(self, email, code, password):
+        result = self.client.auth.verify_otp(
+            {"email": email.strip(), "token": code.strip(), "type": "recovery"}
+        )
+        self.user = result.user
+        try:
+            self.require_beta_access()
+            self.client.auth.update_user({"password": password})
+        finally:
+            if self.user:
+                self.sign_out()
 
     def update_profile(self, name):
         self._authenticated()

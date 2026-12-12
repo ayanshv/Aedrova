@@ -1412,7 +1412,11 @@ class AedrovaWindow(QMainWindow):
         candidate = without_mention(text, recipient) if recipient else text.strip()
         request = candidate if bud else task
         explicit_build = text.split(maxsplit=1)[0].casefold() == "/build"
-        from aedrova.agents.intent import only_makes_a_folder, requested_project
+        from aedrova.agents.intent import (
+            asks_for_standalone_build,
+            only_makes_a_folder,
+            requested_project,
+        )
         from aedrova.desktop.open_result import open_result
 
         if not bud and not explicit_build:
@@ -1426,6 +1430,11 @@ class AedrovaWindow(QMainWindow):
         if explicit_build:
             self._start_chat_agent(
                 text, composer, lambda: self._begin_build(candidate, request, bud, studio=True)
+            )
+            return True
+        if not bud and asks_for_standalone_build(candidate):
+            self._start_chat_agent(
+                text, composer, lambda: self._begin_build(candidate, candidate, bud, new=True)
             )
             return True
         from aedrova.desktop.dot_analysis import start_analysis
@@ -1473,6 +1482,14 @@ class AedrovaWindow(QMainWindow):
         from aedrova.agents.intent import requested_project, without_folder_request
         from aedrova.desktop.builds import open_build, start_background_build
         from aedrova.desktop.projects import binding, ensure_project, use_named_project
+
+        existing = getattr(self, "build_dialog", None)
+        if new and (
+            getattr(self, "dot_query", None)
+            or (existing and (existing.pending or existing.background_transition))
+        ):
+            self.notify("The agent is already working. Wait or stop the current task.")
+            return False
 
         options = {"bud": bud} if bud else {}
         named = requested_project(candidate)

@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from PySide6.QtCore import (
+    QEvent,
     QLockFile,
     QObject,
     QRunnable,
@@ -20,7 +21,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -33,6 +34,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpacerItem,
     QVBoxLayout,
     QWidget,
 )
@@ -48,6 +50,13 @@ from aedrova.desktop.dialogs import (
     inset_group,
     label,
 )
+from aedrova.desktop.login_preview import (
+    LoginPreview,
+    LoginStage,
+    TrailingArrow,
+    apple_mark,
+    login_chevron,
+)
 from aedrova.desktop.onboarding_motion import OnboardingStack
 from aedrova.desktop.welcome_surface import WelcomeSurface
 from aedrova.identity.names import name_problem
@@ -55,6 +64,18 @@ from aedrova.identity.oauth import apple_sign_in, google_sign_in
 from aedrova.identity.service import Connection, IdentityService
 from aedrova.identity.session_vault import SessionVault, SessionVaultUnavailable
 from aedrova.localization import choice_source
+
+AUTH_PROBLEMS = {
+    "invalid_credentials": "That email and password don’t match. Try again or reset your password.",
+    "email_not_confirmed": "Check your inbox for the link to confirm your email.",
+    "email_address_not_authorized": "Email delivery isn’t available for this address yet.",
+    "over_email_send_rate_limit": "Too many emails were requested. Wait a minute and try again.",
+    "over_request_rate_limit": "Too many attempts. Wait a minute and try again.",
+    "otp_expired": "That code expired or was already used. Request a new one.",
+    "weak_password": "Choose a stronger password and try again.",
+    "signup_disabled": "Email sign-up isn’t available right now. Try Google or Apple.",
+    "email_provider_disabled": "Email sign-in isn’t available right now. Try Google or Apple.",
+}
 
 
 class ResultSignals(QObject):
@@ -92,7 +113,8 @@ class AccountJob(QRunnable):
                 reason = "denied"
             result, success = {"retryable": retryable(error), "reason": reason}, False
             # Only these exact types carry sentences written by Aedrova for people.
-            result["error_name"] = type(error).__name__
+            if code in AUTH_PROBLEMS:
+                result["auth_code"] = code
             if type(error) in (PermissionError, RuntimeError, TimeoutError):
                 if getattr(error, "errno", None) is None:
                     result["detail"] = str(error)
@@ -124,7 +146,7 @@ def sign_in_problem(result):
         return detail  # our own words: not on the beta list, or declined in the browser
     if result.get("reason") in ("offline", "timeout"):
         return "Couldn’t reach the sign-in service. Check your connection and try again."
-    return f"Sign-in didn’t finish ({result.get('error_name', 'unknown error')}). Try again."
+    return AUTH_PROBLEMS.get(result.get("auth_code"), "Sign-in didn’t finish. Try again.")
 
 
 class AccountDialog(AppDialog):
@@ -138,6 +160,7 @@ class AccountDialog(AppDialog):
 
     def __init__(self, parent=None, *, settings=None, factory=IdentityService):
         super().__init__(parent)
+        self.workspace_window = parent
         self.settings = settings if settings is not None else QSettings("Aedrova", "Desktop")
         self.factory = factory
         self.service = None
@@ -150,6 +173,7 @@ class AccountDialog(AppDialog):
         self.pending_team_invite_workspace = None
         self.oauth_cancel = None
         self.queued_provider = None  # a sign-in asked for while something else was running
+        self.setup_step = None  # (position, count) while first-run setup shows this screen
         self.last_sign_in_problem = ""
         self.awaiting_sign_in_snapshot = False
         self.session_vault = None
@@ -166,7 +190,7 @@ class AccountDialog(AppDialog):
         }
         self.setObjectName("AccountDialog")
         self.setWindowTitle("Aedrova · Account & workspaces")
-        self.resize(720, 780)
+        self.resize(1120, 820)
         self.setMinimumSize(600, 540)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -175,11 +199,8 @@ class AccountDialog(AppDialog):
         top.addWidget(brand)
         top.addStretch()
         layout.addLayout(top)
-        self.status = label(
-            "Your team. Your ideas. One place to build.",
-            "muted",
-            wrap=True,
-        )
+        self.status = label("", "muted", wrap=True)
+        self.status.hide()
         layout.addWidget(self.status)
         original_set_text = self.status.setText
 
@@ -209,6 +230,9 @@ class AccountDialog(AppDialog):
         close = self.workspace_icon("close", "Close")
         close.clicked.connect(self.accept)
         layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
+        self.close_button = close
+        self.pages.currentChanged.connect(self.place_status)
+        self.place_status(self.pages.currentIndex())
         for page in (self.pages.widget(0), self.pages.widget(2), self.pages.widget(3)):
             for control in page.findChildren(QPushButton):
                 control.setProperty("onboardingAction", True)
@@ -233,45 +257,347 @@ class AccountDialog(AppDialog):
         return result
 
     def _login_page(self):
-        page = WelcomeSurface()
-        outer = QVBoxLayout(page)
-        outer.addStretch()
-        row = QHBoxLayout()
-        row.addStretch()
+        page = LoginStage()
+        page.setObjectName("LoginStage")
+        outer = QHBoxLayout(page)
+        outer.setContentsMargins(0, 6, 6, 6)
+        outer.setSpacing(0)
+
+        sign_in = QWidget()
+        sign_in.setMinimumWidth(340)
+        left = QVBoxLayout(sign_in)
+        left.setContentsMargins(40, 32, 40, 24)
+        left.setSpacing(0)
+        from aedrova.desktop.zen_onboarding import StepDots
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.addWidget(BrandLockup(26, 16), alignment=Qt.AlignmentFlag.AlignLeft)
+        top.addStretch()
+        # During first-run setup this screen is setup's Account step, so it shows the same dots.
+        self.login_steps = StepDots(8)
+        self.login_steps.hide()
+        top.addWidget(self.login_steps, alignment=Qt.AlignmentFlag.AlignVCenter)
+        left.addLayout(top)
+        left.addSpacing(16)
+        left.addStretch(3)
+
         card = QWidget()
         card.setObjectName("AccountLoginCard")
-        card.setFixedWidth(340)
+        card.setMaximumWidth(380)
+        form_row = QHBoxLayout()
+        form_row.addStretch()
+        form_row.addWidget(card, 100)
+        form_row.addStretch()
+        left.addLayout(form_row)
         column = QVBoxLayout(card)
-        column.setContentsMargins(24, 28, 24, 28)
-        column.setSpacing(16)
-        column.addWidget(BrandLockup(52, 26), alignment=Qt.AlignmentFlag.AlignHCenter)
-        heading = label("Get started", "title")
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        heading = label("Sign in to your account", "title")
+        heading.setObjectName("LoginTitle")
+        self.email_heading = heading
         heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column.addWidget(heading)
-        subtitle = label("Your team’s context. Put to work.", "muted", wrap=True)
+        column.addSpacing(12)
+        subtitle = label("Use your email or connect an account.", "muted", wrap=True)
+        subtitle.setObjectName("LoginSubtitle")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column.addWidget(subtitle)
-        self.google_button = button("Continue with Google", role="primary")
+        column.addSpacing(36)
+        self.email_input = self.field("Email")
+        self.password_input = self.field("Password", password=True)
+        self.code_input = self.field("Verification code")
+        self.email_input.setPlaceholderText("name@company.com")
+        self.password_input.setPlaceholderText("Your password")
+        self.code_input.setPlaceholderText("6-digit code")
+        self.code_input.hide()
+        self.login_field_labels = {}
+        for field in (self.email_input, self.password_input, self.code_input):
+            field.setObjectName("LoginField")
+            field.setMinimumHeight(44)
+            field_caption = label(field.accessibleName())
+            field_caption.setObjectName("LoginFieldCaption")
+            field_caption.setBuddy(field)
+            field_caption.setVisible(field is not self.code_input)
+            self.login_field_labels[field] = field_caption
+            field_layout = QVBoxLayout()
+            field_layout.setContentsMargins(0, 0, 0, 16)
+            field_layout.setSpacing(7)
+            field_layout.addWidget(field_caption)
+            field_layout.addWidget(field)
+            column.addLayout(field_layout)
+            field.returnPressed.connect(self.submit_email)
+        self.email_mode = "login"
+        self.email_target = ""
+        options = QHBoxLayout()
+        options.setContentsMargins(0, 0, 0, 0)
+        self.remember_email = QCheckBox("Remember me")
+        self.remember_email.setObjectName("LoginRemember")
+        self.remember_email.setChecked(True)
+        options.addWidget(self.remember_email)
+        options.setSpacing(4)
+        options.addStretch()
+        self.forgot_password = button("Forgot password?")
+        self.forgot_password.setObjectName("LoginInlineAction")
+        self.forgot_password.clicked.connect(lambda: self.set_email_mode("recovery"))
+        options.addWidget(self.forgot_password)
+        column.addLayout(options)
+        column.addSpacing(24)
+        self.email_submit = button("Sign in", role="primary")
+        self.email_submit.setObjectName("LoginSubmit")
+        self.email_submit.setMinimumHeight(46)
+        self.submit_arrow = TrailingArrow(self.email_submit)
+        self.email_submit.clicked.connect(self.submit_email)
+        column.addWidget(self.email_submit)
+        # Sign-in messages appear under the button that caused them.
+        self.login_status_slot = QVBoxLayout()
+        self.login_status_slot.setContentsMargins(0, 8, 0, 0)
+        column.addLayout(self.login_status_slot)
+        column.addSpacing(22)
+        divider = label("or continue with", "muted")
+        divider_row = QHBoxLayout()
+        divider_row.setSpacing(14)
+        for index in range(2):
+            rule = QFrame()
+            rule.setObjectName("LoginDivider")
+            rule.setFixedHeight(1)
+            divider_row.addWidget(rule, 1)
+            if index == 0:
+                divider_row.addWidget(divider)
+        column.addLayout(divider_row)
+        column.addSpacing(24)
+        self.google_button = button("Continue with Google", role="outline")
+        self.google_button.setObjectName("LoginProviderButton")
         self.google_button.setIcon(QIcon(str(Path(__file__).parent / "assets/google-g.png")))
         self.google_button.setIconSize(QSize(18, 18))
-        self.google_button.setMinimumHeight(44)
+        self.google_button.setMinimumHeight(46)
         self.google_button.clicked.connect(self.start_google)
         column.addWidget(self.google_button)
+        column.addSpacing(12)
         self.apple_button = apple_sign_in_button()
+        self.apple_button.setObjectName("LoginProviderButton")
+        self.apple_button.setStyleSheet("")  # the stage styles it, in Apple's white or black
+        self.apple_button.setMinimumHeight(46)
         self.apple_button.clicked.connect(self.start_apple)
         column.addWidget(self.apple_button)
-        note = label(
-            "Sign in securely in your browser.\nWe’ll bring you straight back to setup.",
-            "muted",
-            wrap=True,
+        column.addSpacing(14)
+        legal = label("")
+        legal.setObjectName("LoginLegal")
+        legal.setTextFormat(Qt.TextFormat.RichText)
+        legal.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        legal.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
         )
-        note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        column.addWidget(note)
-        row.addWidget(card)
-        row.addStretch()
-        outer.addLayout(row)
-        outer.addStretch()
+        legal.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        legal.setOpenExternalLinks(True)
+        self.login_legal = legal
+        column.addWidget(legal)
+        left.addStretch(4)
+        left.addSpacing(16)
+        footer = QHBoxLayout()
+        self.login_back = button("Back", role="outline")
+        self.login_back.setObjectName("LoginBack")
+        self.login_back.hide()
+        self.login_back.clicked.connect(self.reject)
+        footer.addWidget(self.login_back)
+        # Setup puts Back on the left and the sign-up prompt beside its action on the right.
+        self.footer_lead = QSpacerItem(0, 0, QSizePolicy.Policy.Fixed)
+        footer.addItem(self.footer_lead)
+        self.email_prompt = label("Don’t have an account?", "muted")
+        footer.addWidget(self.email_prompt)
+        self.footer_gap = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding)
+        footer.addItem(self.footer_gap)
+        self.login_footer = footer
+        self.email_toggle = button("Sign up")
+        self.email_toggle.setObjectName("LoginFooterAction")
+        self.email_toggle.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.email_toggle.setIconSize(QSize(14, 14))
+        self.email_toggle.clicked.connect(
+            lambda: self.set_email_mode("signup" if self.email_mode == "login" else "login")
+        )
+        footer.addWidget(self.email_toggle)
+        left.addLayout(footer)
+        self.login_preview = LoginPreview()
+        outer.addWidget(sign_in, 5)
+        outer.addWidget(self.login_preview, 6)
+        self.login_stage = page
+        page.preview = self.login_preview
         self.add_page(page)
+        self.style_login_icons()
+
+    def style_login_icons(self):
+        dark = self.palette().color(QPalette.ColorRole.Window).lightness() < 128
+        ink = "#16181D" if dark else "#FFFFFF"
+        self.submit_arrow.color = QColor(ink)
+        self.submit_arrow.update()
+        self.email_toggle.setIcon(
+            login_chevron(self.palette().color(QPalette.ColorRole.WindowText))
+        )
+        self.apple_button.setIcon(apple_mark("#FFFFFF" if dark else "#000000"))
+        ink = "#B0B0B0" if dark else "#5B6573"
+        link = f'<a style="color:{ink};text-decoration:none" href="https://aedrova.com/'
+        self.login_legal.setText(
+            f'{link}terms">Terms of service</a>&nbsp;&nbsp;·&nbsp;&nbsp;'
+            f'{link}privacy">Privacy policy</a>'
+        )
+
+    def changeEvent(self, event):  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "email_submit"):
+            self.style_login_icons()
+
+    def place_status(self, index):
+        """On the sign-in card the status sits under the button; elsewhere it heads the page."""
+        on_login = index == 0
+        self.setProperty("loginStage", on_login)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.close_button.setVisible(not on_login)
+        # The card nearly fills the window; other pages keep their roomier margins.
+        self.layout().setContentsMargins(*((16, 16, 16, 16) if on_login else (28, 24, 28, 24)))
+        self.status.setAlignment(
+            Qt.AlignmentFlag.AlignHCenter if on_login else Qt.AlignmentFlag.AlignLeft
+        )
+        for widget, index in ((self.status, 1), (self.cancel_login, None)):
+            placed = self.login_status_slot.indexOf(widget) >= 0
+            if on_login and not placed:
+                self.layout().removeWidget(widget)
+                self.login_status_slot.addWidget(
+                    widget,
+                    alignment=Qt.AlignmentFlag(0)
+                    if widget is self.status
+                    else Qt.AlignmentFlag.AlignHCenter,
+                )
+            elif not on_login and placed:
+                self.login_status_slot.removeWidget(widget)
+                if index is None:
+                    self.layout().insertWidget(self.layout().indexOf(self.close_button), widget)
+                else:
+                    self.layout().insertWidget(index, widget)
+
+    def show_as_setup_step(self, step):
+        """Setup's Account step: the same card, with setup's dots and a way back to Welcome."""
+        self.setup_step = step
+        hosted = step is not None
+        if hosted:
+            position, count = step
+            self.login_steps.set_count(count)
+            self.login_steps.set_current(position)
+        self.login_steps.setVisible(hosted)
+        self.login_back.setVisible(hosted)
+        self.footer_lead.changeSize(
+            0, 0, QSizePolicy.Policy.Expanding if hosted else QSizePolicy.Policy.Fixed
+        )
+        self.footer_gap.changeSize(
+            4 if hosted else 0,
+            0,
+            QSizePolicy.Policy.Fixed if hosted else QSizePolicy.Policy.Expanding,
+        )
+        self.login_footer.invalidate()
+        if not hasattr(self, "standalone_title"):
+            self.standalone_title = self.windowTitle()
+        self.setWindowTitle("Aedrova · Welcome" if hosted else self.standalone_title)
+        if not hosted and self.service and self.service.user:
+            self.pages.setCurrentIndex(1)  # signed in: the account window opens on workspaces
+
+    def set_email_mode(self, mode):
+        self.email_mode = mode
+        title, submit = {
+            "login": ("Sign in to your account", "Sign in"),
+            "signup": ("Create your account", "Sign up"),
+            "verify": ("Verify your email", "Verify email"),
+            "recovery": ("Reset your password", "Send reset code"),
+            "reset": ("Choose a new password", "Reset password"),
+        }[mode]
+        self.email_heading.setText(title)
+        self.email_submit.setText(submit)
+        self.email_toggle.setText("Sign up" if mode == "login" else "Back to sign in")
+        self.email_prompt.setVisible(mode == "login")
+        self.forgot_password.setVisible(mode == "login")
+        self.remember_email.setVisible(mode in ("login", "signup"))
+        self.code_input.setVisible(mode in ("verify", "reset"))
+        self.password_input.setVisible(mode in ("login", "signup", "reset"))
+        self.login_field_labels[self.code_input].setVisible(mode in ("verify", "reset"))
+        self.login_field_labels[self.password_input].setVisible(
+            mode in ("login", "signup", "reset")
+        )
+        self.email_input.setReadOnly(mode in ("verify", "reset"))
+        self.password_input.clear()
+        self.code_input.clear()
+
+    def submit_email(self):
+        if self.busy:
+            return
+        mode = self.email_mode
+        email = self.email_input.text().strip()
+        password = self.password_input.text()
+        code = self.code_input.text().strip()
+        if (
+            not email
+            or (mode in ("login", "signup", "reset") and not password)
+            or (mode in ("verify", "reset") and (not code or email != self.email_target))
+        ):
+            self.status.setText("Complete the fields to continue.")
+            self.status.show()
+            return
+        try:
+            connection = Connection.for_application()
+        except (ValueError, KeyError, OSError):
+            connection = None
+        if connection is None:
+            self.status.setText("Sign-in isn’t available in this build.")
+            self.status.show()
+            return
+        vault = self.session_vault if connection == self.session_connection else None
+        previous = self.saved_session_slot() if vault else None
+        slot = uuid4().hex if vault and self.remember_email.isChecked() else None
+
+        def operation():
+            self.service = self.factory(connection)
+            if mode == "recovery":
+                self.service.send_password_reset(email)
+                return None, False
+            if mode == "reset":
+                self.service.reset_password(email, code, password)
+                return None, False
+            if mode == "verify":
+                user = self.service.verify_email(email, code)
+            elif mode == "signup":
+                user = self.service.sign_up(email, password)
+            else:
+                user = self.service.sign_in(email, password)
+            saved = bool(user and slot and self.service.remember_session(vault, slot))
+            if user and previous:
+                vault.discard(previous)
+            return user, saved
+
+        def completed(result):
+            user, saved = result
+            self.password_input.clear()
+            self.code_input.clear()
+            if user:
+                if vault:
+                    self.set_session_slot(slot if saved else None)
+                self.set_email_mode("login")
+                self.authenticated(user)
+                return
+            self.email_target = email
+            if mode == "signup":
+                self.set_email_mode("verify")
+                message = "Enter the verification code sent to your email."
+            elif mode == "recovery":
+                self.set_email_mode("reset")
+                message = "If the account exists, a reset code was sent to your email."
+            elif mode == "reset":
+                self.set_email_mode("login")
+                message = "Password updated. Sign in with your new password."
+            else:
+                message = "Sign-in didn’t finish. Check your details and try again."
+            self.status.setText(message)
+            self.status.show()
+
+        self.run(operation, completed, kind="sign_in")
 
     def start_google(self):
         self.start_provider("google")
@@ -678,21 +1004,21 @@ class AccountDialog(AppDialog):
                 "Buds",
                 "Configure specialized teammates, personality and authorized tools.",
                 "smile",
-                lambda: open_dots(self.parentWidget()),
+                lambda: open_dots(self.workspace_window),
             ),
             (
                 "integrations",
                 "Integrations",
                 "Manage each Bud's connection and granted access.",
                 "link",
-                lambda: open_connectors(self.parentWidget()),
+                lambda: open_connectors(self.workspace_window),
             ),
             (
                 "knowledge",
                 "Knowledge & context",
                 "Review shared product memory and project decisions.",
                 "meeting_notes",
-                lambda: open_memory(self.parentWidget()),
+                lambda: open_memory(self.workspace_window),
             ),
             (
                 "billing",
@@ -714,7 +1040,7 @@ class AccountDialog(AppDialog):
         self.add_page(page)
 
     def open_workspace_tool(self, callback):
-        window = self.parentWidget()
+        window = self.workspace_window
         selected = self.workspace_id()
         if not window or not window.connected or not window.connected.active:
             self.status.setText("Open your signed-in workspace before using team tools.")
@@ -729,7 +1055,7 @@ class AccountDialog(AppDialog):
     def open_resources(self):
         from aedrova.desktop.preferences import SettingsDialog
 
-        self.resources_dialog = SettingsDialog(self.parentWidget(), scope="workspace")
+        self.resources_dialog = SettingsDialog(self.workspace_window, scope="workspace")
         self.resources_dialog.show()
 
     def provider_choice(self):
@@ -1169,7 +1495,7 @@ class AccountDialog(AppDialog):
                 self.status.setText("This workspace exists. Finish its AI setup to continue.")
                 return
         profile = self.snapshot.get("user_profile")
-        window = self.parentWidget()
+        window = self.workspace_window
         if (
             require_profile
             and window is not None
@@ -1430,6 +1756,11 @@ class AccountDialog(AppDialog):
             return
         self.awaiting_sign_in_snapshot = True
         self.settings.setValue("onboarding/everSignedIn", True)
+        if self.setup_step is not None:
+            # Setup takes over from here; the sign-in card stays put until it closes this window.
+            self.account_label.setText(user.email or "Signed in")
+            self.refresh()
+            return
         if not self.quiet:  # setup draws its own screens and keeps this window out of the way
             self.show()
             self.raise_()
@@ -1490,7 +1821,7 @@ class AccountDialog(AppDialog):
         if self.awaiting_sign_in_snapshot and self.service and self.service.user:
             self.awaiting_sign_in_snapshot = False
             self.sign_in_ready.emit()
-            window = self.parentWidget()
+            window = self.workspace_window
             profile = snapshot.get("user_profile") or {}
             flow = getattr(window, "setup_dialog", None)
             if (
@@ -1633,7 +1964,7 @@ class AccountDialog(AppDialog):
                 )
                 rows["integrations"].set_detail("Connections each Bud can use")
                 rows["knowledge"].set_detail("Decisions and product memory your team approved")
-                window = self.parentWidget()
+                window = self.workspace_window
                 meter = getattr(window, "workspace_usage", None)
                 rows["billing"].set_detail(
                     (meter.caption.text() + " · " + meter.remaining.text())
@@ -1734,7 +2065,7 @@ class AccountDialog(AppDialog):
             if getattr(self, "queued_settings_save", False):
                 return
             self.queued_settings_save = True
-            dashboard = getattr(self.parentWidget(), "connected", None)
+            dashboard = getattr(self.workspace_window, "connected", None)
             if dashboard and dashboard.active and getattr(self, "background_job", False):
                 dashboard.sync_interrupt.set()
             service = self.service

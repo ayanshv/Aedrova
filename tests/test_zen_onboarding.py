@@ -57,7 +57,7 @@ def show_setup(window, qtbot):
     return flow
 
 
-def test_welcome_goes_directly_to_account_and_apple_returns_to_profile(
+def test_a_signed_out_first_run_goes_to_account_and_apple_returns_to_profile(
     fresh_window, qtbot, monkeypatch
 ):
     window = fresh_window
@@ -66,8 +66,7 @@ def test_welcome_goes_directly_to_account_and_apple_returns_to_profile(
         AccountDialog, "start_provider", lambda _, provider: providers.append(provider)
     )
     flow = show_setup(window, qtbot)
-    assert flow.stage == WELCOME
-    flow.primary.click()
+    # Signed out, the motto screen leads straight to signing in; Welcome comes after.
     assert flow.stage == ACCOUNT and flow.primary.isHidden()
     apple = next(
         b for b in flow.setup.findChildren(QPushButton) if b.text() == "Sign in with Apple"
@@ -389,7 +388,7 @@ def test_first_reply_guide_follows_only_the_selected_starter(qtbot, tmp_path, mo
     assert opened == [source]
 
 
-def test_theme_step_applies_the_choice_and_the_scene_follows(fresh_window, qtbot):
+def test_theme_step_previews_locally_and_applies_the_final_choice(fresh_window, qtbot):
     window = fresh_window
     window.set_reduced_motion(True)
     flow = show_setup(window, qtbot)
@@ -400,11 +399,15 @@ def test_theme_step_applies_the_choice_and_the_scene_follows(fresh_window, qtbot
     photos = {p.mode: p for p in flow.setup.findChildren(ThemePhoto)}
     assert set(photos) == {"system", "light", "dark"}
     photos["dark"].click()
-    assert window.theme_mode == "dark" and flow.theme.name == "dark"
+    assert window.theme_mode == "light" and flow.theme.name == "dark"
     assert flow.art.preview == "dark"
     assert flow.art.grab().toImage().pixelColor(5, 5).lightness() < 128
     photos["light"].click()
-    assert window.theme_mode == "light" and flow.theme.name == "light"
+    assert flow.theme.name == "light"
+    photos["dark"].click()
+    flow.reject()
+    assert window.theme_mode == "dark"
+    assert window.settings.value("appearance") == "dark"
 
 
 def test_review_after_first_run_skips_the_theme_choice(fresh_window, qtbot):
@@ -445,6 +448,7 @@ def test_the_colour_wash_leans_a_new_way_on_each_step(fresh_window, qtbot):
 def test_back_is_offered_on_every_step_after_the_first(fresh_window, qtbot):
     fresh_window.set_reduced_motion(True)
     flow = show_setup(fresh_window, qtbot)
+    flow.show_stage(WELCOME)
     assert flow.back.isHidden()
     for stage in (ACCOUNT, THEME, GOAL):
         flow.show_stage(stage)
@@ -480,7 +484,8 @@ def test_a_first_run_opens_on_the_motto_screen_alone(fresh_window, qtbot):
     assert flow.back.isHidden() and flow.primary.isHidden()
     assert not flow.begin.isHidden() and flow.pages.currentIndex() == 2
     flow.begin.click()
-    assert flow.stage == WELCOME and not flow.art.isHidden() and not flow.top.isHidden()
+    # Nobody is signed in yet, so the motto leads to the Account step.
+    assert flow.stage == ACCOUNT and not flow.art.isHidden() and not flow.top.isHidden()
 
 
 def test_reviewing_setup_later_skips_the_motto_screen(fresh_window, qtbot):
@@ -721,6 +726,27 @@ def test_escape_leaves_the_full_screen_cover_but_never_cancels_setup(fresh_windo
     assert not flow.closed and flow.isVisible()
 
 
+@pytest.mark.parametrize("native_fullscreen", [False, True])
+def test_sign_in_and_back_stay_in_the_fullscreen_setup(fresh_window, qtbot, native_fullscreen):
+    fresh_window.show_setup()
+    flow = fresh_window.setup_dialog
+    if native_fullscreen:
+        flow.covering = False
+        flow.showFullScreen()
+    bounds = flow.geometry()
+    flow.begin.click()
+    qtbot.waitUntil(lambda: flow.setup.login_dialog is not None)
+    account = flow.setup.login_dialog
+    assert flow.isVisible() and flow.geometry() == bounds
+    assert account.isVisible() and not account.isWindow() and account.parentWidget() is flow
+    assert flow.isFullScreen() if native_fullscreen else flow.covering
+    account.login_back.click()
+    assert flow.stage == OPENING and flow.isVisible() and flow.geometry() == bounds
+    assert flow.isFullScreen() if native_fullscreen else flow.covering
+    assert account.parentWidget() is fresh_window and not account.isVisible()
+    flow.reject()
+
+
 def test_no_sample_workspace_shows_behind_setup(fresh_window, qtbot):
     window = fresh_window
     assert window.isVisible()
@@ -815,26 +841,34 @@ def test_workspace_consent_wraps_and_its_words_still_tick_the_box(qtbot, tmp_pat
     assert flow.setup.workspace_ack.isChecked()
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (900, 640), (780, 540)])
-def test_sign_in_is_centred_in_its_half_beside_the_picture(fresh_window, qtbot, width, height):
+def test_account_step_is_the_sign_in_card_with_setup_dots_and_back(fresh_window, qtbot):
     flow = show_setup(fresh_window, qtbot)
-    flow.primary.click()
-    flow.resize(width, height)
-    qtbot.wait(900)
-    assert flow.art.isVisible() and flow.art.width() > width * 0.4  # two halves, as elsewhere
-    column = flow.setup
-    buttons = {b.text(): b for b in column.findChildren(QPushButton)}
-    half = flow.surface.width()
-    for name in ("Continue with Google", "Sign in with Apple"):
-        control = buttons[name]
-        left = control.mapTo(flow.surface, control.rect().topLeft()).x()
-        assert 0 <= left and left + control.width() <= half, name  # never cut off
-        assert abs(left + control.width() / 2 - half / 2) <= 12, name
-    assert buttons["Continue with Google"].width() == buttons["Sign in with Apple"].width()
-    heading = next(w for w in column.findChildren(QLabel) if w.text() == "Sign in")
-    top = heading.mapTo(flow, heading.rect().topLeft()).y()
-    if height >= 900:
-        assert top > height * 0.3  # sits in the middle, not against the top
-        assert not flow.scroll.verticalScrollBar().maximum()
-    legal = column.findChild(QLabel, "SignInLegal")
-    assert "aedrova.com/terms" in legal.text() and "aedrova.com/privacy" in legal.text()
+    assert flow.stage == ACCOUNT
+    qtbot.waitUntil(lambda: hasattr(fresh_window, "account_dialog"))
+    account = fresh_window.account_dialog
+    qtbot.waitUntil(lambda: account.isVisible() and not flow.isVisible())
+    legal = account.login_legal.text()
+    assert "aedrova.com/terms" in legal and "aedrova.com/privacy" in legal
+    assert account.pages.currentIndex() == 0 and account.quiet
+    assert account.login_steps.isVisible() and account.login_back.isVisible()
+    assert account.login_steps.current == flow.dots.current == 1
+    assert account.windowTitle() == "Aedrova · Welcome"
+
+    account.login_back.click()
+    qtbot.waitUntil(flow.isVisible)
+    assert flow.stage == OPENING and not account.isVisible()  # back to where it came from
+    assert not account.quiet and account.setup_step is None
+    assert not account.login_steps.isVisible() and not account.login_back.isVisible()
+
+
+def test_signing_in_on_the_card_returns_to_setup(fresh_window, qtbot):
+    flow = show_setup(fresh_window, qtbot)
+    qtbot.waitUntil(lambda: hasattr(fresh_window, "account_dialog"))
+    account = fresh_window.account_dialog
+    qtbot.waitUntil(account.isVisible)
+    user = SimpleNamespace(id="u", email="maya@example.com", user_metadata={})
+    account.service = SimpleNamespace(user=user, snapshot=snapshot, save_full_profile=None)
+    account.authenticated(user)
+    assert account.pages.currentIndex() == 0  # no flash of the workspace page first
+    qtbot.waitUntil(lambda: flow.isVisible() and flow.setup.profile_form is not None)
+    assert flow.stage == ACCOUNT and not account.isVisible()
