@@ -66,6 +66,19 @@ from aedrova.identity.session_vault import SessionVault, SessionVaultUnavailable
 from aedrova.localization import choice_source
 
 
+AUTH_PROBLEMS = {
+    "invalid_credentials": "That email and password don’t match. Try again or reset your password.",
+    "email_not_confirmed": "Confirm your email first. Check for the link we sent when you signed up.",
+    "email_address_not_authorized": "Email delivery isn’t available for this address yet.",
+    "over_email_send_rate_limit": "Too many emails were requested. Wait a minute and try again.",
+    "over_request_rate_limit": "Too many attempts. Wait a minute and try again.",
+    "otp_expired": "That code expired or was already used. Request a new one.",
+    "weak_password": "Choose a stronger password and try again.",
+    "signup_disabled": "Email sign-up isn’t available right now. Try Google or Apple.",
+    "email_provider_disabled": "Email sign-in isn’t available right now. Try Google or Apple.",
+}
+
+
 class ResultSignals(QObject):
     finished = Signal(object, bool)
 
@@ -101,7 +114,8 @@ class AccountJob(QRunnable):
                 reason = "denied"
             result, success = {"retryable": retryable(error), "reason": reason}, False
             # Only these exact types carry sentences written by Aedrova for people.
-            result["error_name"] = type(error).__name__
+            if code in AUTH_PROBLEMS:
+                result["auth_code"] = code
             if type(error) in (PermissionError, RuntimeError, TimeoutError):
                 if getattr(error, "errno", None) is None:
                     result["detail"] = str(error)
@@ -133,7 +147,7 @@ def sign_in_problem(result):
         return detail  # our own words: not on the beta list, or declined in the browser
     if result.get("reason") in ("offline", "timeout"):
         return "Couldn’t reach the sign-in service. Check your connection and try again."
-    return f"Sign-in didn’t finish ({result.get('error_name', 'unknown error')}). Try again."
+    return AUTH_PROBLEMS.get(result.get("auth_code"), "Sign-in didn’t finish. Try again.")
 
 
 class AccountDialog(AppDialog):
