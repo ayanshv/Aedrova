@@ -65,10 +65,9 @@ from aedrova.identity.service import Connection, IdentityService
 from aedrova.identity.session_vault import SessionVault, SessionVaultUnavailable
 from aedrova.localization import choice_source
 
-
 AUTH_PROBLEMS = {
     "invalid_credentials": "That email and password don’t match. Try again or reset your password.",
-    "email_not_confirmed": "Confirm your email first. Check for the link we sent when you signed up.",
+    "email_not_confirmed": "Check your inbox for the link to confirm your email.",
     "email_address_not_authorized": "Email delivery isn’t available for this address yet.",
     "over_email_send_rate_limit": "Too many emails were requested. Wait a minute and try again.",
     "over_request_rate_limit": "Too many attempts. Wait a minute and try again.",
