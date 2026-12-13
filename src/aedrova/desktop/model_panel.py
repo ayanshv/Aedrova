@@ -3,8 +3,8 @@
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QVBoxLayout,
+    QWidget,
 )
 
 MARKS = dict(
@@ -163,6 +164,214 @@ class ModelList(QListWidget):
         bar.setValue(bar.value() - distance)
 
 
+LEVEL_NAMES = {
+    None: "Auto",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra high",
+}
+
+
+class EffortSlider(QWidget):
+    """A track of stops with a knob. The knob follows the pointer while it is down,
+    then settles on the nearest stop."""
+
+    changed = Signal(int)  # the stop under the knob while it moves
+    picked = Signal(int)  # the stop the user let go on
+
+    TRACK = 24
+    KNOB = 20
+    PAD = 2  # knob inset inside the track
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("EffortSlider")
+        self.setAccessibleName("Reasoning effort")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(self.TRACK + 4)
+        self.setMinimumWidth(150)
+        self.stops = 0
+        self.index = 0
+        self.knob = 0.0  # knob centre, in pixels
+        self.dragging = False
+        from PySide6.QtCore import QVariantAnimation
+
+        from aedrova.desktop import motion
+
+        self.settle = QVariantAnimation(self)
+        self.settle.setDuration(motion.RELEASE)
+        self.settle.setEasingCurve(motion.ease_out())
+        self.settle.valueChanged.connect(self._move_knob)
+
+    def count(self):
+        return self.stops
+
+    def set_stops(self, count, index):
+        self.stops = count
+        self.index = max(0, min(index, count - 1))
+        self.settle.stop()
+        self.knob = self.stop_x(self.index)
+        self.update()
+
+    def stop_x(self, index):
+        left = self.PAD + self.KNOB / 2 + 1
+        right = self.width() - left
+        if self.stops < 2:
+            return int(left)
+        return int(round(left + (right - left) * index / (self.stops - 1)))
+
+    def nearest(self, x):
+        if self.stops < 2:
+            return 0
+        return min(range(self.stops), key=lambda i: abs(self.stop_x(i) - x))
+
+    def _clamp(self, x):
+        return max(self.stop_x(0), min(x, self.stop_x(self.stops - 1)))
+
+    def _move_knob(self, x):
+        self.knob = float(x)
+        self.update()
+
+    def go(self, index, *, emit=True):
+        from aedrova.desktop import motion
+
+        index = max(0, min(index, self.stops - 1))
+        target = self.stop_x(index)
+        self.settle.stop()
+        if motion.reduced() or not self.isVisible():
+            self._move_knob(target)
+        else:
+            self.settle.setStartValue(float(self.knob))
+            self.settle.setEndValue(float(target))
+            self.settle.start()
+        moved = index != self.index
+        self.index = index
+        self.changed.emit(index)
+        if emit and moved:
+            self.picked.emit(index)
+
+    def resizeEvent(self, event):  # noqa: N802
+        self.settle.stop()
+        self.knob = self.stop_x(self.index)
+        super().resizeEvent(event)
+
+    def mousePressEvent(self, event):  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton or not self.stops:
+            return
+        self.settle.stop()
+        self.dragging = True
+        self._move_knob(self._clamp(event.position().x()))
+        self.changed.emit(self.nearest(self.knob))
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        if self.dragging:
+            # Direct manipulation: the knob is the pointer, no easing.
+            self._move_knob(self._clamp(event.position().x()))
+            self.changed.emit(self.nearest(self.knob))
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        if self.dragging:
+            self.dragging = False
+            self.go(self.nearest(self._clamp(event.position().x())))
+
+    def keyPressEvent(self, event):  # noqa: N802
+        step = {
+            Qt.Key.Key_Left: self.index - 1,
+            Qt.Key.Key_Down: self.index - 1,
+            Qt.Key.Key_Right: self.index + 1,
+            Qt.Key.Key_Up: self.index + 1,
+            Qt.Key.Key_Home: 0,
+            Qt.Key.Key_End: self.stops - 1,
+        }.get(event.key())
+        if step is None or not self.stops:
+            super().keyPressEvent(event)
+            return
+        self.go(step)
+
+    def paintEvent(self, event):  # noqa: N802
+        t = colors(self)
+        dark = t.name == "dark"
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        top = (self.height() - self.TRACK) / 2
+        track = QRectF(0.5, top + 0.5, self.width() - 1, self.TRACK - 1)
+        p.setPen(QPen(QColor(t.border), 1))
+        p.setBrush(QColor(t.hover))
+        p.drawRoundedRect(track, self.TRACK / 2, self.TRACK / 2)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(t.muted))
+        centre = self.height() / 2
+        for i in range(self.stops):
+            p.drawEllipse(QPointF(self.stop_x(i), centre), 2.5, 2.5)
+        knob = QRectF(self.knob - self.KNOB / 2, centre - self.KNOB / 2, self.KNOB, self.KNOB)
+        shadow = QColor(0, 0, 0, 90 if dark else 40)
+        p.setBrush(shadow)
+        p.drawEllipse(knob.translated(0, 1).adjusted(-0.5, -0.5, 0.5, 0.5))
+        p.setBrush(QColor("#ffffff"))
+        p.drawEllipse(knob)
+        if self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(t.accent), 2))
+            p.drawRoundedRect(track.adjusted(-2, -2, 2, 2), self.TRACK / 2 + 2, self.TRACK / 2 + 2)
+
+
+class EffortRow(QWidget):
+    """Reasoning effort for the highlighted model. Picking a level keeps the panel open."""
+
+    picked = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("EffortRow")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        self.caption = QLabel("Effort")
+        self.caption.setObjectName("EffortCaption")
+        # Room for the longest level, so the track does not shift while dragging.
+        self.caption.setMinimumWidth(
+            self.caption.fontMetrics().horizontalAdvance("Effort · Extra high") + 6
+        )
+        self.slider = EffortSlider()
+        layout.addWidget(self.caption)
+        layout.addWidget(self.slider, 1)
+        self.values = []
+        self.slider.changed.connect(self._show)
+        self.slider.picked.connect(lambda i: self.picked.emit(self.values[i]))
+
+    def _show(self, index):
+        name = LEVEL_NAMES.get(self.values[index], str(self.values[index]))
+        self.caption.setText("Effort · " + name)
+        self.slider.setAccessibleDescription(name)
+
+    def set_levels(self, levels, current):
+        self.values = [None, *levels] if levels else []
+        index = self.values.index(current) if current in self.values else 0
+        self.slider.set_stops(len(self.values), index)
+        if self.values:
+            self._show(index)
+        self.setVisible(bool(levels))
+
+    def levels(self):
+        return list(self.values)
+
+    def labels(self):
+        return [LEVEL_NAMES.get(v, str(v)) for v in self.values]
+
+    def value(self):
+        return self.values[self.slider.index] if self.values else None
+
+    def choose(self, level):
+        if level in self.values:
+            self.slider.go(self.values.index(level), emit=False)
+
+    def click(self, level):
+        if level in self.values:
+            self.slider.go(self.values.index(level))
+
+
 class ModelPanel(QFrame):
     def __init__(self, picker):
         super().__init__(picker, Qt.WindowType.Popup)
@@ -201,18 +410,15 @@ class ModelPanel(QFrame):
         for widget in (self.search, self.models, self.detail):
             layout.addWidget(widget)
         bottom = QHBoxLayout()
-        from aedrova.desktop.controls import ChoiceBox
-
-        self.reason = ChoiceBox()
-        self.reason.setFixedHeight(28)
-        self.reason.setAccessibleName("Reasoning effort")
+        self.reason = EffortRow()
+        self.reason.picked.connect(self.pick_effort)
         self.apply = QPushButton("Done")
         self.apply.setObjectName("ApplyModel")
         self.favorite = QPushButton("☆")
         self.favorite.setAccessibleName("Toggle favorite model")
         self.favorite.clicked.connect(self.toggle)
         bottom.addWidget(self.favorite)
-        bottom.addWidget(self.reason)
+        bottom.addWidget(self.reason, 1)
         bottom.addStretch()
         bottom.addWidget(self.apply)
         layout.addLayout(bottom)
@@ -253,9 +459,10 @@ class ModelPanel(QFrame):
             border-top:1px solid {t.border}; background:transparent; }}
         #ModelPanel QPushButton, #ModelPanel QComboBox {{ background:transparent;
             color:{t.secondary}; padding:3px 8px; font-size:12px; min-height:20px;
-            border:none; border-radius:7px; }}
+            border:none; border-radius:8px; }}
         #ModelPanel QPushButton:hover, #ModelPanel QComboBox:hover {{ background:{t.hover}; }}
         #ModelPanel QPushButton#ApplyModel {{ color:{t.accent_text}; font-weight:600; }}
+        #ModelPanel QLabel#EffortCaption {{ border:none; padding:0 0 0 2px; color:{t.secondary}; }}
         #ModelPanel QScrollBar:vertical {{ width:8px; margin:0; background:transparent; }}
         #ModelPanel QScrollBar::handle:vertical {{ background:{t.muted};
             border-radius:4px; min-height:26px; }}
@@ -334,16 +541,26 @@ class ModelPanel(QFrame):
         if warning := self.picker.itemData(index, Qt.ItemDataRole.ToolTipRole):
             text = warning
         self.detail.setText(text)
-        self.reason.clear()
-        self.reason.addItem("Reasoning · Auto", None)
-        for level in row.get("reasoning_efforts", []):
-            self.reason.addItem(
-                "Reasoning · " + {"xhigh": "Extra high"}.get(level, level.title()), level
-            )
-        if index == self.picker.currentIndex() and self.picker.effort:
-            self.reason.setCurrentIndex(max(0, self.reason.findData(self.picker.effort)))
-        self.reason.setVisible(self.reason.count() > 1)
-        self.apply.setVisible(self.reason.count() > 1)
+        levels = row.get("reasoning_efforts", []) if index else []
+        current = (
+            self.picker.effort
+            if index == self.picker.currentIndex()
+            else self.picker.remembered_effort(index)
+        )
+        self.reason.set_levels(levels, current)
+        # A level applies as soon as it is picked, so the panel needs no Done button.
+        self.apply.hide()
+
+    def pick_effort(self, level):
+        item = self.models.currentItem()
+        if item is None or not (index := item.data(Qt.ItemDataRole.UserRole)):
+            return
+        self.picker.remember_effort(index, level)
+        changed = index != self.picker.currentIndex()
+        self.picker.setCurrentIndex(index)
+        self.picker.effort = level
+        if changed:
+            self.picker.activated.emit(index)
 
     def toggle(self):
         item = self.models.currentItem()
@@ -368,7 +585,9 @@ class ModelPanel(QFrame):
             recent = [key] + [k for k in self.picker.read_list("Recent") if k != key]
             self.picker.write_list("Recent", recent[:3])
         self.picker.setCurrentIndex(index)
-        self.picker.effort = self.reason.currentData()
+        self.picker.effort = self.reason.value() if index else None
+        if index:
+            self.picker.remember_effort(index, self.picker.effort)
         self.close()
         self.picker.activated.emit(index)
 

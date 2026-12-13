@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import Qt
 
 from aedrova.agents.managed import ManagedClient
 from aedrova.desktop import model_picker
@@ -134,8 +135,8 @@ def test_search_and_effort_follow_build_and_reset_on_workspace_change(qtbot):
     assert not panel.apply.isEnabled()
     panel.search.setText("GOOGLE")
     assert panel.models.count() == 2
-    assert panel.reason.count() == 3
-    panel.reason.setCurrentIndex(2)
+    assert panel.reason.levels() == [None, "medium", "high"]
+    panel.reason.choose("high")
     panel.apply.click()
     assert picker.selection() == ("codex", "or-google.neon", "high")
     second = model_picker.ModelPicker()
@@ -261,17 +262,20 @@ def test_scroll_dropdown_without_changing_model(qtbot):
 
     picker = model_picker.ModelPicker()
     qtbot.addWidget(picker)
-    picker.set_catalog(
-        [dict(id=str(i), label=f"Choice {i}", provider="codex") for i in range(30)]
-    )
+    picker.set_catalog([dict(id=str(i), label=f"Choice {i}", provider="codex") for i in range(30)])
     picker.show()
 
     def wheel(widget, pixels=0, angle=0):
         point = widget.rect().center()
         event = QWheelEvent(
-            point, widget.mapToGlobal(point), QPoint(0, pixels), QPoint(0, angle),
-            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
-            Qt.ScrollPhase.ScrollUpdate, False,
+            point,
+            widget.mapToGlobal(point),
+            QPoint(0, pixels),
+            QPoint(0, angle),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.ScrollUpdate,
+            False,
         )
         QApplication.sendEvent(widget, event)
 
@@ -295,3 +299,165 @@ def test_scroll_dropdown_without_changing_model(qtbot):
     picker.panel.search.setText("Choice 22")
     assert bar.value() == 0
     picker.panel.close()
+
+
+EFFORT_ROWS = [
+    dict(id="or-openai.sol", label="Sol", provider="codex", vendor="OpenAI", tier="Balanced"),
+    dict(
+        id="or-google.neon",
+        label="Neon",
+        provider="codex",
+        vendor="Google",
+        tier="Balanced",
+        reasoning_efforts=["low", "medium", "high", "xhigh"],
+    ),
+]
+
+
+def effort_picker(qtbot, tmp_path):
+    from PySide6.QtCore import QSettings
+
+    picker = model_picker.ModelPicker()
+    qtbot.addWidget(picker)
+    picker.preferences = (
+        QSettings(str(tmp_path / "models.ini"), QSettings.Format.IniFormat),
+        "scope/",
+    )
+    picker.set_catalog(EFFORT_ROWS)
+    return picker
+
+
+def highlight(panel, index):
+    for row in range(panel.models.count()):
+        if panel.models.item(row).data(Qt.ItemDataRole.UserRole) == index:
+            panel.models.setCurrentRow(row)
+            return
+    raise AssertionError(index)
+
+
+def test_effort_level_applies_without_closing_and_shows_in_pill(qtbot, tmp_path):
+    picker = effort_picker(qtbot, tmp_path)
+    picker.show()
+    picker.showPopup()
+    panel = picker.panel
+    highlight(panel, 2)
+    assert panel.reason.isVisibleTo(panel)
+    assert panel.reason.labels() == ["Auto", "Low", "Medium", "High", "Extra high"]
+    panel.reason.click("high")
+    assert panel.isVisible()
+    assert picker.selection() == ("codex", "or-google.neon", "high")
+    assert picker.label_text() == "Neon · High"
+    assert "High" in picker.accessibleDescription()
+    panel.reason.click(None)
+    assert picker.selection() == ("codex", "or-google.neon")
+    assert picker.label_text() == "Neon"
+    panel.close()
+
+
+def test_effort_hidden_for_auto_and_models_without_levels(qtbot, tmp_path):
+    picker = effort_picker(qtbot, tmp_path)
+    picker.show()
+    picker.showPopup()
+    panel = picker.panel
+    highlight(panel, 0)
+    assert not panel.reason.isVisibleTo(panel)
+    highlight(panel, 1)
+    assert not panel.reason.isVisibleTo(panel)
+    panel.close()
+    assert picker.label_text() == "Aedrova Auto"
+
+
+def test_effort_is_remembered_per_model(qtbot, tmp_path):
+    picker = effort_picker(qtbot, tmp_path)
+    picker.show()
+    picker.showPopup()
+    highlight(picker.panel, 2)
+    picker.panel.reason.click("xhigh")
+    picker.panel.close()
+    picker.setCurrentIndex(1)
+    assert picker.selection() == ("codex", "or-openai.sol")
+    picker.setCurrentIndex(2)
+    assert picker.selection() == ("codex", "or-google.neon", "xhigh")
+    picker.showPopup()
+    highlight(picker.panel, 1)
+    highlight(picker.panel, 2)
+    picker.panel.accept()
+    assert picker.selection() == ("codex", "or-google.neon", "xhigh")
+    fresh = model_picker.ModelPicker()
+    qtbot.addWidget(fresh)
+    fresh.preferences = picker.preferences
+    fresh.set_catalog(EFFORT_ROWS)
+    fresh.setCurrentIndex(2)
+    assert fresh.selection() == ("codex", "or-google.neon", "xhigh")
+    assert fresh.label_text() == "Neon · Extra high"
+
+
+def test_narrow_pill_keeps_effort_and_elides_the_name(qtbot, tmp_path):
+    picker = effort_picker(qtbot, tmp_path)
+    picker.choose(("codex", "or-google.neon", "high"))
+    picker.setFixedWidth(110)
+    picker.show()
+    text = picker.label_text(picker.fontMetrics(), 110 - 54)
+    assert text.endswith("· High")
+
+
+def test_effort_row_rebuilds_without_leftover_buttons(qtbot, tmp_path):
+    picker = effort_picker(qtbot, tmp_path)
+    picker.show()
+    picker.showPopup()
+    panel = picker.panel
+    for _ in range(3):
+        highlight(panel, 2)
+        highlight(panel, 1)
+        highlight(panel, 2)
+    assert panel.reason.labels() == ["Auto", "Low", "Medium", "High", "Extra high"]
+    assert panel.reason.slider.count() == 5
+    panel.close()
+
+
+def test_effort_slider_drags_and_snaps_to_the_nearest_level(qtbot, tmp_path):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    picker = effort_picker(qtbot, tmp_path)
+    picker.show()
+    picker.showPopup()
+    panel = picker.panel
+    highlight(panel, 2)
+    slider = panel.reason.slider
+    qtbot.waitExposed(panel)
+    y = slider.height() // 2
+    QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=QPoint(slider.stop_x(0), y))
+    QTest.mouseMove(slider, QPoint(slider.stop_x(3) - 6, y))
+    assert panel.reason.caption.text() == "Effort · High"
+    QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=QPoint(slider.stop_x(3) - 6, y))
+    assert picker.selection() == ("codex", "or-google.neon", "high")
+    assert panel.isVisible()
+    QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=QPoint(slider.stop_x(3), y))
+    QTest.mouseMove(slider, QPoint(slider.width() + 80, y))
+    QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=QPoint(slider.width() + 80, y))
+    assert picker.selection() == ("codex", "or-google.neon", "xhigh")
+    QTest.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(slider.stop_x(1), y))
+    assert picker.selection() == ("codex", "or-google.neon", "low")
+    panel.close()
+
+
+def test_effort_slider_follows_the_keyboard(qtbot, tmp_path):
+    from PySide6.QtTest import QTest
+
+    picker = effort_picker(qtbot, tmp_path)
+    picker.show()
+    picker.showPopup()
+    panel = picker.panel
+    highlight(panel, 2)
+    slider = panel.reason.slider
+    assert slider.focusPolicy() & Qt.FocusPolicy.TabFocus
+    for key, level in [
+        (Qt.Key.Key_Right, "low"),
+        (Qt.Key.Key_End, "xhigh"),
+        (Qt.Key.Key_Left, "high"),
+        (Qt.Key.Key_Home, None),
+    ]:
+        QTest.keyClick(slider, key)
+        assert picker.effort == level
+    panel.close()

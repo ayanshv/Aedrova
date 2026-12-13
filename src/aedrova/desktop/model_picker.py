@@ -20,6 +20,60 @@ AUTO_HINT = (
 
 class ModelPicker(ChoiceBox):
     fit_popup_labels = True
+    _effort = None
+    rows = ()
+
+    @property
+    def effort(self):
+        return self._effort
+
+    @effort.setter
+    def effort(self, level):
+        self._effort = level
+        self._describe()
+        self.updateGeometry()
+        self.update()
+
+    def remembered_effort(self, index):
+        """The level last picked for this model, if the model still offers it."""
+        if not 0 < index < len(self.rows):
+            return None
+        row = self.rows[index]
+        key = "Effort/" + str(row.get("id", ""))
+        if self.preferences:
+            settings, prefix = self.preferences
+            level = settings.value(prefix + key, "") or None
+        else:
+            level = getattr(self, "_efforts", {}).get(key)
+        return level if level in row.get("reasoning_efforts", []) else None
+
+    def remember_effort(self, index, level):
+        if not 0 < index < len(self.rows):
+            return
+        key = "Effort/" + str(self.rows[index].get("id", ""))
+        if self.preferences:
+            settings, prefix = self.preferences
+            settings.setValue(prefix + key, level or "")
+        else:
+            self.__dict__.setdefault("_efforts", {})[key] = level
+
+    def label_text(self, metrics=None, available=None):
+        """Model name, then the effort when one is chosen: "GPT-6.2 Sol · High"."""
+        from aedrova.desktop.model_panel import LEVEL_NAMES
+
+        name = self.currentText().split(" · ")[0]
+        suffix = " · " + LEVEL_NAMES.get(self.effort, str(self.effort)) if self.effort else ""
+        if metrics is None or available is None:
+            return name + suffix
+        if self.currentIndex() == 0 and metrics.horizontalAdvance(name) > available:
+            return "Auto"
+        if metrics.horizontalAdvance(name + suffix) <= available:
+            return name + suffix
+        # Keep the effort readable and shorten the model name instead.
+        room = available - metrics.horizontalAdvance(suffix)
+        if suffix and room >= metrics.horizontalAdvance("A…"):
+            return metrics.elidedText(name, Qt.TextElideMode.ElideRight, room) + suffix
+        return metrics.elidedText(name, Qt.TextElideMode.ElideRight, available)
 
     def __init__(self):
         super().__init__()
@@ -90,8 +144,8 @@ class ModelPicker(ChoiceBox):
             self.effort = old_effort
 
     def sizeHint(self):  # noqa: N802
-        text = self.currentText().split(" · ")[0]
-        return QSize(min(216, self.fontMetrics().horizontalAdvance(text) + 62), 30)
+        text = self.label_text()
+        return QSize(min(248, self.fontMetrics().horizontalAdvance(text) + 62), 30)
 
     def minimumSizeHint(self):  # noqa: N802
         return QSize(36, 30)
@@ -116,12 +170,9 @@ class ModelPicker(ChoiceBox):
         mark = model_icon(self, self.currentIndex(), t)
         gap = 22 if not mark.isNull() else 0
         available = self.width() - 32 - gap
-        label = self.currentText().split(" · ")[0]
         metrics = painter.fontMetrics()
-        if self.currentIndex() == 0 and metrics.horizontalAdvance(label) > available:
-            label = "Auto"
         if available >= metrics.horizontalAdvance("Auto"):
-            text = metrics.elidedText(label, Qt.TextElideMode.ElideRight, available)
+            text = self.label_text(metrics, available)
             x = self.width() - 23 - metrics.horizontalAdvance(text)
             mark.paint(painter, x - gap, 7, 16, 16)
             painter.drawText(
@@ -177,15 +228,21 @@ class ModelPicker(ChoiceBox):
         tips = getattr(QApplication.instance(), "aedrova_tooltips", None)
         if tips and tips.owner is self:
             tips.hide()
-        self.effort = None
+        self.effort = self.remembered_effort(self.currentIndex())
+
+    def _describe(self):
+        if not self.count():
+            return
         warning = self.currentData(Qt.ItemDataRole.ToolTipRole)
-        self.updateGeometry()
         if self.currentIndex() == 0:
             hint = self.rows[0]["description"]
             self.setAccessibleDescription(hint)
             self.setToolTip(hint)
             return
-        self.setAccessibleDescription(warning or self.currentText())
+        from aedrova.desktop.model_panel import LEVEL_NAMES
+
+        level = f" Reasoning effort: {LEVEL_NAMES.get(self.effort)}." if self.effort else ""
+        self.setAccessibleDescription((warning or self.currentText()) + level)
         self.setToolTip(
             warning
             or (
