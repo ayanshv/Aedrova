@@ -205,9 +205,12 @@ class ConnectedDashboard(QObject):
             shortcut.activated.connect(callback)
             self.shortcuts.append(shortcut)
         window.dm_list.setToolTip("Start a direct message: ⌘⇧M")
-        app = QApplication.instance()
-        app.installEventFilter(self)
-        app.applicationStateChanged.connect(self.application_state_changed)
+        from aedrova.desktop.appfilters import install
+
+        # Registered, not installed directly: WebEngine crashes if an app-wide filter stays
+        # on while a page is open. Window activation still arrives via applicationStateChanged.
+        install(self)
+        QApplication.instance().applicationStateChanged.connect(self.application_state_changed)
         window.messages.thread_requested.connect(lambda _: QTimer.singleShot(0, self.refresh))
 
     def eventFilter(self, watched, event):  # noqa: N802
