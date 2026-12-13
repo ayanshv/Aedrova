@@ -592,10 +592,22 @@ class ModelPanel(QFrame):
             key = self.picker.rows[index]["id"]
             recent = [key] + [k for k in self.picker.read_list("Recent") if k != key]
             self.picker.write_list("Recent", recent[:3])
+        # Clicking a new model that has effort levels picks it and keeps the panel open, so
+        # the effort slider can be reached; a second click on it (or Enter) closes.
+        stay = (
+            isinstance(clicked, QListWidgetItem)
+            and index
+            and index != self.picker.currentIndex()
+            and self.picker.rows[index].get("reasoning_efforts")
+        )
         self.picker.setCurrentIndex(index)
         self.picker.effort = self.reason.value() if index else None
         if index:
             self.picker.remember_effort(index, self.picker.effort)
+        if stay:
+            self.describe(item)
+            self.picker.activated.emit(index)
+            return
         self.close()
         self.picker.activated.emit(index)
 

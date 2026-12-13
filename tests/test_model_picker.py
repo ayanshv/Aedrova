@@ -482,3 +482,42 @@ def test_effort_slider_follows_the_keyboard(qtbot, tmp_path):
         QTest.keyClick(slider, key)
         assert picker.effort == level
     panel.close()
+
+
+def test_clicking_a_model_with_levels_keeps_the_panel_open_for_effort(qtbot, tmp_path):
+    picker = effort_picker(qtbot, tmp_path)
+    picker.show()
+    picker.showPopup()
+    panel = picker.panel
+    neon = next(
+        panel.models.item(i)
+        for i in range(panel.models.count())
+        if panel.models.item(i).data(Qt.ItemDataRole.UserRole) == 2
+    )
+    panel.models.setCurrentItem(neon)
+    panel.models.itemClicked.emit(neon)
+    assert panel.isVisible()
+    assert picker.selection() == ("codex", "or-google.neon")
+    assert panel.reason.isVisibleTo(panel)
+    panel.reason.click("high")
+    assert picker.selection() == ("codex", "or-google.neon", "high")
+    # A second click on the chosen model closes the panel and keeps the level.
+    panel.models.itemClicked.emit(neon)
+    assert not panel.isVisible()
+    assert picker.selection() == ("codex", "or-google.neon", "high")
+
+
+def test_clicking_a_model_without_levels_still_closes(qtbot, tmp_path):
+    picker = effort_picker(qtbot, tmp_path)
+    picker.show()
+    picker.showPopup()
+    panel = picker.panel
+    sol = next(
+        panel.models.item(i)
+        for i in range(panel.models.count())
+        if panel.models.item(i).data(Qt.ItemDataRole.UserRole) == 1
+    )
+    panel.models.setCurrentItem(sol)
+    panel.models.itemClicked.emit(sol)
+    assert not panel.isVisible()
+    assert picker.selection() == ("codex", "or-openai.sol")
