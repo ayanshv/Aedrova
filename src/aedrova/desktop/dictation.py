@@ -89,7 +89,7 @@ class Dictation(QObject):
         )
         self.mic.setToolTip("Dictate · up to 30 seconds · uses team AI allowance")
         bottom = composer.layout().itemAt(composer.layout().count() - 1).layout()
-        bottom.insertWidget(bottom.count() - 1, self.mic)
+        bottom.insertWidget(bottom.indexOf(composer.models), self.mic)
         self.mic.clicked.connect(self.start)
         self.tick = QTimer(self)
         self.tick.setInterval(100)

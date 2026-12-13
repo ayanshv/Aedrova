@@ -193,3 +193,34 @@ def test_a_skipped_guide_can_be_opened_again_from_the_account_menu_and_settings(
     guide.click()
     assert not settings.isVisible() and window.tour is not None
     window.tour.finish("completed")
+
+
+@pytest.mark.parametrize("free", [False, True])
+def test_tour_highlights_model_control_even_when_locked(window, qtbot, free):
+    window.set_reduced_motion(True)
+    window.model_auto_only = free
+    if not free:
+        window.composer.permissions.show()
+    picker = window.composer.models
+    picker.set_catalog([dict(provider="codex", id="sol", label="Sol")], auto_only=free)
+    qtbot.wait(10)
+    window.show_tour()
+    tour = window.tour
+    assert tour.index == 0
+    visited = []
+    while STEPS[tour.index].target != "composer.models":
+        visited.append(STEPS[tour.index].target)
+        tour.advance()
+        assert window.tour is not None
+    expected = ["primary_navigation", "composer"]
+    if resolve(window, "composer.permissions"):
+        expected.append("composer.permissions")
+    assert visited[-len(expected):] == expected
+    qtbot.wait(10)
+    assert tour.heading.text() == ("Aedrova Auto" if free else "Choose your model")
+    assert ("Haiku" if free else "beside Send") in tour.description.text()
+    assert tour.target_rect.size() == picker.size()
+    assert 0 < window.composer.send.x() - picker.geometry().right() < 24
+    assert not tour.card.geometry().intersects(tour.target_rect)
+    assert picker.isEnabled() != free
+    tour.finish("skipped")

@@ -121,6 +121,7 @@ def test_central_builder_remains_available_without_dots(qtbot, tmp_path, monkeyp
         if plan:
             return "Implement hello.py. [message:requirement]"
         (project / "hello.py").write_text("hello=True\n")
+        self.observe_command("pytest", "1 passed", 0)
         return "Implemented hello.py."
 
     monkeypatch.setattr(LocalRunner, "run", run)

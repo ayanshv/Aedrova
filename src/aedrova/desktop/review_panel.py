@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -123,6 +124,17 @@ class ReviewPanel(QFrame):
         self.theme, self.review, self.index = LIGHT, None, 0
         self.cached, self.approved = {}, False
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self.tabs = QTabWidget()
+        self.tabs.tabBar().hide()
+        self.preview = None
+        outer = layout
+        outer.addWidget(self.tabs)
+        self.code_tab = QWidget()
+        self.tabs.addTab(self.code_tab, "Code")
+        layout = QVBoxLayout(self.code_tab)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
@@ -312,7 +324,39 @@ class ReviewPanel(QFrame):
 
     # States
 
+    def show_app(self, project, entry):
+        from aedrova.desktop.appfilters import registry
+        from aedrova.desktop.build_preview import BuildPreview
+
+        self.clear_app()
+        app = QWidget()
+        layout = QVBoxLayout(app)
+        layout.setContentsMargins(0, 0, 0, 0)
+        close = button("×", "Close app preview", "icon")
+        close.clicked.connect(self.closed.emit)
+        layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
+        registry.hold("build-preview")
+        self.preview_view = BuildPreview(project, entry, app)
+        layout.addWidget(self.preview_view, 1)
+        self.preview = app
+        self.tabs.insertTab(0, app, "App")
+        self.tabs.tabBar().show()
+        self.tabs.setCurrentWidget(app)
+
+    def clear_app(self):
+        if self.preview is not None:
+            from aedrova.desktop.appfilters import registry
+
+            self.preview_view.release()
+            self.preview_view = None
+            self.tabs.removeTab(self.tabs.indexOf(self.preview))
+            self.preview.deleteLater()
+            self.preview = None
+            registry.release("build-preview")
+        self.tabs.tabBar().hide()
+
     def clear(self):
+        self.clear_app()
         self.review, self.index, self.cached, self.approved = None, 0, {}, False
         self.code.tints = []
         self.code.setPlainText("")

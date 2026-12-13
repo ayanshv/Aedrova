@@ -98,7 +98,7 @@ class FourDots(QWidget):
 
     Each dot starts a beat after the one before it, lifts on its own arc, grows a little
     in flight and settles with a slight overshoot. The accent dot carries a soft glow.
-    They rest while a step is pulsing below.
+    The working pill can put the dots at rest while waiting for input.
     """
 
     PATTERNS = ((1, 0, 3, 2), (0, 2, 1, 3), (3, 1, 2, 0), (1, 0, 3, 2), (2, 3, 0, 1))
@@ -114,9 +114,9 @@ class FourDots(QWidget):
         self.setFixedSize(round(spacing * 3 + radius * 2 + 4), 20)
         self.setAccessibleName("Agent is working")
         self.slots = [0, 1, 2, 3]  # slot of each dot at rest
-        self.target = list(self.slots)
+        self.target = list(self.PATTERNS[0])
         self.elapsed = 0
-        self.cycle = 0
+        self.cycle = 1
         self.resting = False
         self.timer = QTimer(self)
         self.timer.setInterval(self.TICK_MS)
@@ -268,8 +268,6 @@ class StepIcon(QWidget):
             painter.drawEllipse(rect)
 
 
-TESTS = re.compile(r"\b(?:pytest|unittest|tests?|vitest|jest|ruff|lint|mypy)\b", re.IGNORECASE)
-
 CONTEXT_PHASES = (
     "finding relevant context",
     "searching permitted",
@@ -365,7 +363,7 @@ class StepChecklist(QWidget):
             reached = CHAT_PHASE.get(running["key"], 0) if running else 0
             commands = running["commands"] if running else []
             extras = [s for s in self.steps if s["key"] not in dict(CHAT_STEPS)]
-            self.steps = made + extras
+            self.steps = sorted(made + extras, key=lambda step: self.rank(step["key"]))
             self.phase_to(reached)
             if self.current() is not None:
                 self.current()["commands"] = commands
@@ -399,6 +397,8 @@ class StepChecklist(QWidget):
 
     @staticmethod
     def rank(key):
+        if key == "model":
+            return 0.5  # after access or project setup, before context or planning
         if key[:1] == "p" and key[1:].isdigit():
             return 2 + int(key[1:]) / 1000  # after planning, before checks
         for order in (CHAT_STEPS, BUILD_STEPS):
@@ -463,8 +463,7 @@ class StepChecklist(QWidget):
             if (
                 other["state"] == "pending"
                 and not other["commands"]
-                and self.flow == "chat"
-                and self.personal_index(other["key"]) is None
+                and (self.flow == "build" or self.personal_index(other["key"]) is None)
             ):
                 self.steps.remove(other)  # skipped: it never applied to this request
             elif other["state"] in {"running", "pending"}:
@@ -488,10 +487,13 @@ class StepChecklist(QWidget):
     def close_commands(step):
         for command in step["commands"]:
             if command["state"] == "running":
-                command["state"] = "done"
+                command["state"] = "unverified"
 
     def observe(self, text):
         """Update from one public progress line. Returns True when the list changed."""
+        from aedrova.agents import checks
+        from aedrova.desktop import model_progress
+
         before = json.dumps(self.steps, sort_keys=True)
         lowered = text.casefold().strip()
         if not self.flow:
@@ -505,7 +507,15 @@ class StepChecklist(QWidget):
                 )
             )
             self.seed("build" if building else "chat")
-        if lowered.startswith("running:"):
+        if text == model_progress.CHOOSING:
+            if self.find("model") is None:
+                self.start("model", text.removesuffix("…"))
+        elif text.startswith(model_progress.SELECTED):
+            if self.find("model") is None:
+                self.start("model", text)
+            step = self.find("model")
+            step.update(label=text, state="done")
+        elif lowered.startswith("running:"):
             command = text.split(":", 1)[1].strip()
             step = self.current()
             if step is None:
@@ -513,7 +523,7 @@ class StepChecklist(QWidget):
                 self.start(step["key"] if step else "work", "Working")
                 step = self.current()
             working = step["key"] == "build" or self.personal_index(step["key"]) is not None
-            if self.flow == "build" and TESTS.search(command) and working:
+            if self.flow == "build" and checks.kind(command) and working:
                 self.start("checks")
                 step = self.current()
             step["commands"] = (step["commands"] + [{"text": command, "state": "running"}])[-4:]
@@ -523,12 +533,14 @@ class StepChecklist(QWidget):
             ok = lines[-1].strip() == "Exit code: 0"
             for step in self.steps:
                 for entry in step["commands"]:
-                    if entry["text"] == command and entry["state"] == "running":
+                    if entry["text"] == command and entry["state"] in ("running", "unverified"):
                         entry["state"] = "done" if ok else "failed"
         elif lowered.startswith(("files changed:", "edited ")) and self.flow == "build":
             self.start("build")
-        elif lowered.startswith("plan ready"):
-            self.start("build") if self.flow == "build" else None
+        elif lowered.startswith("plan ready") and self.flow == "build":
+            if self.find("plan"):
+                self.find("plan")["state"] = "done"
+            self.start("build")
         elif lowered.startswith(("build ready", "needs attention")):
             self.finish(ok=lowered.startswith("build ready"))
         elif lowered.startswith(("preparing an independent",)):
@@ -573,6 +585,24 @@ class StepChecklist(QWidget):
         if changed:
             self.rebuild()
         return changed
+
+    def verification(self, state):
+        from aedrova.agents.checks import STATUS
+
+        if state not in STATUS:
+            return
+        check = self.find("checks")
+        if check is None:
+            check = {"key": "checks", "commands": []}
+            self.steps.append(check)
+        check.update(
+            label=STATUS[state],
+            state="done" if state == "passed" else "failed" if state == "failed" else "unverified",
+        )
+        for step in self.steps:
+            if step["state"] == "running" and self.personal_index(step["key"]) is not None:
+                step["state"] = "unverified"
+        self.finish(ok=state == "passed")
 
     def finish(self, *, ok=True):
         for step in list(self.steps):
@@ -799,6 +829,8 @@ def describe(tool, data, where="your build copy"):
 
     `where` says honestly where it runs: a copy of the project, or the project itself on a branch.
     """
+    if tool == "DelegateBud":
+        return "Assign a private Bud task", f"{data['bud']}\n\n{data['request']}"
     if tool == "RunApp":
         return "Run your app on this computer", str(data.get("command", ""))[:600]
     if tool == "Bash":
@@ -1199,7 +1231,8 @@ class StepSummary(QWidget):
 
     def __init__(self, steps, parent=None, updates=()):
         super().__init__(parent)
-        done = [s for s in steps if s["state"] in {"done", "failed"}]
+        done = [s for s in steps if s["state"] in {"done", "failed", "unverified"}]
+        incomplete = any(s["state"] == "unverified" for s in done)
         failed = any(s["state"] == "failed" for s in done)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -1211,11 +1244,8 @@ class StepSummary(QWidget):
         self.toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggle.setStyleSheet("border: none; background: transparent; padding: 2px 0;")
         plural = "s" if count != 1 else ""
-        self.title = (
-            f"{count} step{plural} {'with an issue' if failed else 'completed'}"
-            if count
-            else "What the agent said"
-        )
+        outcome = "with an issue" if failed else "recorded" if incomplete else "completed"
+        self.title = f"{count} step{plural} {outcome}" if count else "What the agent said"
         self.toggle.setAccessibleName("Agent steps · " + self.title)
         self.list = StepChecklist()
         self.list.steps = [dict(s, commands=[dict(c) for c in s["commands"]]) for s in done]

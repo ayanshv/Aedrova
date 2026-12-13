@@ -3,7 +3,7 @@
 import re
 from collections import OrderedDict
 from datetime import datetime
-from math import ceil
+from math import ceil, pi, sin
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
@@ -117,7 +117,7 @@ def font(size=13, bold=False):
 
 
 def paint_unread_line(painter, rect, theme):
-    """A hairline either side of a quiet label, between what you have seen and what you have not."""
+    """Paint a wavy divider above the first missed message."""
     painter.save()
     color = QColor(theme.link)
     hairline = QColor(color)
@@ -129,8 +129,14 @@ def paint_unread_line(painter, rect, theme):
     middle = (left + right) / 2
     y = rect.y() + UNREAD_HEIGHT / 2 + 5
     painter.setPen(QPen(hairline, 1))
-    painter.drawLine(QPointF(left, y), QPointF(middle - width / 2 - 12, y))
-    painter.drawLine(QPointF(middle + width / 2 + 12, y), QPointF(right, y))
+    for start, end in ((left, middle - width / 2 - 12), (middle + width / 2 + 12, right)):
+        if end <= start:
+            continue
+        path = QPainterPath(QPointF(start, y))
+        for offset in range(1, ceil(end - start)):
+            path.lineTo(QPointF(start + offset, y + 2 * sin(offset * pi / 5)))
+        path.lineTo(QPointF(end, y))
+        painter.drawPath(path)
     painter.setPen(color)
     painter.drawText(
         QRectF(middle - width / 2 - 4, y - 11, width + 8, 22), Qt.AlignmentFlag.AlignCenter, label
@@ -2035,7 +2041,11 @@ class MessageView(QListView):
 
     def update_unread_jump(self):
         index = self.unread_index()
-        above = index is not None and self.visualRect(index).top() + UNREAD_HEIGHT <= 0
+        bar = self.verticalScrollBar()
+        at_bottom = bar.value() >= bar.maximum() - 4
+        above = (
+            at_bottom and index is not None and self.visualRect(index).top() + UNREAD_HEIGHT <= 0
+        )
         self.unread_jump.setVisible(above)
         if above:
             self.unread_jump.move(self.viewport().width() - self.unread_jump.width() - 16, 12)
@@ -2300,8 +2310,15 @@ class Composer(QFrame):
         self.permissions.setFixedHeight(30)
         bottom.addWidget(self.permissions)
         bottom.addWidget(self.mention)
+        from aedrova.desktop.model_picker import ModelPicker
+
+        self.models = ModelPicker()
         bottom.addStretch()
+        bottom.addWidget(self.models)
+        bottom.addSpacing(2)
         self.send = SpringButton("Reply" if thread else "Send")
+        self.send.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
+        self.send.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.send.setProperty("role", "primary")
         self.send.setAccessibleName("Send thread reply" if thread else "Send message")
         self.send.setToolTip("Send reply · Return" if thread else "Send message · Return")
@@ -2331,7 +2348,13 @@ class Composer(QFrame):
     def update_mention_label(self):
         title = "Ask " + self.agent_name
         width = self.mention.fontMetrics().horizontalAdvance(title)
-        self.mention.setText(title if self.width() >= 500 and width <= 145 else "")
+        picker_visible = not self.models.isHidden()
+        compact = picker_visible and self.width() < 450
+        self.send.setMaximumWidth(44 if compact else 16777215)
+        self.send.setText("" if compact else ("Reply" if self.thread else "Send"))
+        self.permissions.setMaximumWidth(48 if compact else 16777215)
+        threshold = 600 if picker_visible else 500
+        self.mention.setText(title if self.width() >= threshold and width <= 145 else "")
 
     def moveEvent(self, event):  # noqa: N802
         super().moveEvent(event)

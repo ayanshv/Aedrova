@@ -42,6 +42,7 @@ class QueryJob(QRunnable):
         project_folder="",
         can_build=False,
         running_app=None,
+        model=None,
     ):
         super().__init__()
         self.running_app = running_app
@@ -53,6 +54,9 @@ class QueryJob(QRunnable):
             "codex",
         )
         self.bud = dict(bud) if bud else None
+        self.model = model
+        if model:
+            self.provider = model[0]
         source_question = task
         if self.bud:
             source_question = re.sub(
@@ -186,10 +190,31 @@ class QueryJob(QRunnable):
             if origin:
                 _, _, token, _ = self.service.realtime_credentials()
                 managed = ManagedClient(origin, token)
+                from aedrova.desktop import model_progress
+
+                if model_progress.is_auto(self.model):
+                    self.signals.progress.emit(model_progress.CHOOSING)
                 self.runner.managed = managed.begin(
-                    self.workspace, self.provider, str(uuid4()), self.runner.cancelled
+                    self.workspace,
+                    self.provider,
+                    str(uuid4()),
+                    self.runner.cancelled,
+                    **(
+                        {
+                            "model": self.model[1],
+                            **({"effort": self.model[2]} if len(self.model) > 2 else {}),
+                            "task_kind": "research" if self.sources else "general",
+                        }
+                        if self.model
+                        else {}
+                    ),
                 )
+                self.provider = self.runner.managed.provider
+                access = self.runner.managed
+                self.signals.progress.emit(model_progress.selection_result(self.model, access))
                 self.signals.access.emit(self.runner.managed)
+            elif self.model and self.model[1] != "auto":
+                raise ValueError("The selected model requires workspace Included AI access.")
             with TemporaryDirectory(prefix="aedrova-dot-analysis-") as directory:
                 project = Path(directory)
                 if use_connectors:
@@ -428,7 +453,7 @@ class QueryJob(QRunnable):
         deliver(self.signals.finished, outcome)
 
 
-def start_analysis(window, task, *, bud=None, on_build=None):
+def start_analysis(window, task, *, bud=None, on_build=None, model=None):
     from aedrova.desktop.dots import shelf_rows
 
     bud_avatar = shelf_rows([bud])[0]["config"] if bud else None
@@ -512,6 +537,7 @@ def start_analysis(window, task, *, bud=None, on_build=None):
             project_folder=project,
             can_build=on_build is not None,
             running_app=getattr(window, "running_app", None),
+            model=model,
         )
         window.archive_finished_agent()
 

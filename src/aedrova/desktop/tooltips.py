@@ -51,6 +51,45 @@ class Tooltips(QObject):
         self.tip.hide()
         self.owner = None
 
+    def show_text(self, watched, text, theme, position):
+        self.owner = watched
+        self.tip.theme = theme
+        self.tip.setFont(watched.font())
+        self.tip.text.setStyleSheet(
+            f"background: transparent; border: none; color: {theme.text};"
+            "font-size: 12px; padding: 0;"
+        )
+        self.tip.text.setText(text)
+        metrics = self.tip.text.fontMetrics()
+        width = max((metrics.horizontalAdvance(line) for line in text.splitlines()), default=80)
+        self.tip.text.setFixedWidth(min(340, max(80, width + 2)))
+        self.tip.layout().activate()
+        self.tip.adjustSize()
+        screen = QApplication.screenAt(position) or watched.screen()
+        bounds = screen.availableGeometry()
+        point = position + QPoint(-12, 8)
+        x = max(bounds.left(), min(point.x(), bounds.right() - self.tip.width() + 1))
+        y = point.y()
+        if y + self.tip.height() > bounds.bottom():
+            y = position.y() - self.tip.height() - 4
+        if watched.property("anchorTooltip"):
+            center = watched.mapToGlobal(watched.rect().center())
+            x = center.x() - self.tip.width() // 2
+            x = max(bounds.left(), min(x, bounds.right() - self.tip.width() + 1))
+            # Keep the draft and its controls readable together.
+            parent = watched.parentWidget()
+            anchor = parent if parent and parent.objectName() == "Composer" else watched
+            y = anchor.mapToGlobal(anchor.rect().topLeft()).y() - self.tip.height() + 12
+            if y < bounds.top():
+                y = anchor.mapToGlobal(anchor.rect().bottomLeft()).y() + 1
+                if y + self.tip.height() > bounds.bottom():
+                    y = watched.mapToGlobal(watched.rect().topLeft()).y() - self.tip.height()
+        self.tip.move(x, max(bounds.top(), y))
+        self.tip.show()
+        self.timer.start(
+            max(1500, watched.toolTipDuration()) if watched.toolTipDuration() > 0 else 7000
+        )
+
     def eventFilter(self, watched, event):  # noqa: N802
         kind = event.type()
         if kind == QEvent.Type.ToolTip and isinstance(watched, QWidget):
@@ -66,31 +105,7 @@ class Tooltips(QObject):
                 owner = owner.parentWidget()
             if owner is None:
                 return False
-            self.owner = watched
-            self.tip.theme = owner.theme
-            self.tip.setFont(watched.font())
-            self.tip.text.setStyleSheet(
-                f"background: transparent; border: none; color: {owner.theme.text};"
-                "font-size: 12px; padding: 0;"
-            )
-            self.tip.text.setText(text)
-            metrics = self.tip.text.fontMetrics()
-            width = max((metrics.horizontalAdvance(line) for line in text.splitlines()), default=80)
-            self.tip.text.setFixedWidth(min(340, max(80, width + 2)))
-            self.tip.layout().activate()
-            self.tip.adjustSize()
-            screen = QApplication.screenAt(event.globalPos()) or watched.screen()
-            bounds = screen.availableGeometry()
-            point = event.globalPos() + QPoint(-12, 8)
-            x = max(bounds.left(), min(point.x(), bounds.right() - self.tip.width() + 1))
-            y = point.y()
-            if y + self.tip.height() > bounds.bottom():
-                y = event.globalPos().y() - self.tip.height() - 4
-            self.tip.move(x, max(bounds.top(), y))
-            self.tip.show()
-            self.timer.start(
-                max(1500, watched.toolTipDuration()) if watched.toolTipDuration() > 0 else 7000
-            )
+            self.show_text(watched, text, owner.theme, event.globalPos())
             event.accept()
             return True
         if self.owner is not None and (
@@ -112,3 +127,4 @@ def install_tooltips():
     app = QApplication.instance()
     if not hasattr(app, "aedrova_tooltips"):
         app.aedrova_tooltips = Tooltips(app)
+    return app.aedrova_tooltips

@@ -128,7 +128,7 @@ def test_query_job_supplies_connected_project_and_exact_runtime_identity(monkeyp
     )
     monkeypatch.setattr("aedrova.desktop.dot_analysis.client", lambda _: object())
     monkeypatch.setattr("aedrova.desktop.dot_analysis.retrieve", lambda api, ctx, *a, **kw: ctx)
-    access = SimpleNamespace(model="configured-model")
+    access = SimpleNamespace(model="configured-model", provider="codex", capabilities={})
     monkeypatch.setattr(
         "aedrova.desktop.dot_analysis.ManagedClient",
         lambda *a: SimpleNamespace(begin=lambda *a: access, close=lambda: None),

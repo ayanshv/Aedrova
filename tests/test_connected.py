@@ -74,9 +74,7 @@ def test_channel_switch_loads_unknown_history_and_opens_cached_history_immediate
     window, service = setup(qtbot, tmp_path)
     qtbot.waitUntil(lambda: not window.account_dialog.busy, timeout=20000)
     data = snapshot()
-    data["channels"].append(
-        {"id": "d", "workspace_id": "w", "name": "design", "private": False}
-    )
+    data["channels"].append({"id": "d", "workspace_id": "w", "name": "design", "private": False})
     service.snapshot = lambda: data
     service.message_page = lambda channel, **kw: [] if channel == "d" else [row()]
     connected = window.connected
@@ -511,3 +509,65 @@ def test_a_free_workspace_is_upgraded_once_when_the_beta_allowance_is_available(
     qtbot.wait(100)
     assert state["calls"] == 1
     window.connected.disconnect()
+
+
+def test_returning_from_idle_marks_first_missed_message_in_same_channel(qtbot, tmp_path):
+    import time
+
+    from aedrova.desktop.connected import CHAT_IDLE_SECONDS
+
+    window, service = setup(qtbot, tmp_path)
+    connected = window.connected
+    service.channel_read_sequence = lambda _: 1
+    missed = [
+        {**row("first-peer"), "sequence": 2, "sender_id": "peer"},
+        {**row("my-message"), "sequence": 3},
+        {**row("second-peer"), "sequence": 4, "sender_id": "peer"},
+    ]
+    service.message_page = lambda _, **kw: [
+        message for message in missed if message["sequence"] > (kw.get("after") or 0)
+    ]
+    connected.last_activity = time.monotonic() - CHAT_IDLE_SECONDS - 1
+    marked = []
+    service.rpc = lambda method, payload: marked.append((method, payload))
+    connected.refresh()
+    qtbot.waitUntil(lambda: window.messages.unread_id == "first-peer", timeout=5000)
+    assert not marked
+
+    connected.note_activity()
+    qtbot.waitUntil(lambda: not window.account_dialog.busy, timeout=5000)
+    service.channel_read_sequence = lambda _: 4
+    connected.refresh()
+    qtbot.waitUntil(lambda: not window.account_dialog.busy, timeout=5000)
+    assert window.messages.unread_id == "first-peer"
+
+
+def test_reopening_channel_finds_first_missed_message_before_latest_page(qtbot, tmp_path):
+    from aedrova.desktop.connected import PAGE_SIZE
+
+    window, service = setup(qtbot, tmp_path)
+    connected = window.connected
+    service.channel_read_sequence = lambda _: 1
+    all_rows = [
+        {**row(f"backlog-{sequence}"), "sequence": sequence, "sender_id": "other"}
+        for sequence in range(2, PAGE_SIZE + 25)
+    ]
+    cursors = []
+
+    def page(_, *, after=None, **_kwargs):
+        cursors.append(after)
+        if after is None:
+            return all_rows[-PAGE_SIZE:][::-1]
+        return [item for item in all_rows if item["sequence"] > after][:PAGE_SIZE]
+
+    service.message_page = page
+    connected.cache.clear()
+    connected.unread_visit = None
+    connected.refresh()
+    qtbot.waitUntil(lambda: all_rows[-1]["id"] in connected.cache.get("c", {}), timeout=8000)
+    assert cursors[:2] == [None, 1]
+    assert window.messages.unread_id == "backlog-2"
+    window.messages.scrollToBottom()
+    qtbot.waitUntil(window.messages.unread_jump.isVisible)
+    window.messages.unread_jump.click()
+    assert not window.messages.unread_jump.isVisible()

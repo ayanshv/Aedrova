@@ -87,13 +87,13 @@ def build_outcome(dialog, plan, result, *, idle=False, cancelled=False):
             **common,
         )
         return
-    if idle:
+    if idle and result.get("verification") != "blocked":
         emit(
             dialog.window,
             "ai.error",
             key=key + ":idle",
             title="Nothing was built",
-            body=f"{name} replied without changing a file. Send the request again.",
+            body=f"{name} made no changes. Review the last attempt in Builds.",
             **common,
         )
         return
@@ -106,6 +106,19 @@ def build_outcome(dialog, plan, result, *, idle=False, cancelled=False):
             key=key + ":plan",
             title="Plan ready for your review",
             body="Approve it to start the build.",
+            **common,
+        )
+        return
+    if result.get("verification"):
+        from aedrova.agents.checks import STATUS
+
+        passed = result["verification"] == "passed"
+        emit(
+            dialog.window,
+            "ai.build_done" if passed else "ai.needs_input",
+            key=key + ":checks",
+            title=STATUS[result["verification"]],
+            body="Review the local changes.",
             **common,
         )
         return

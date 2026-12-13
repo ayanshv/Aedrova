@@ -78,3 +78,22 @@ def test_hiding_something_shrinks_it(qtbot):
     stream.status_row.checklist.hide()
 
     assert stream.content_height(600) < tall
+
+
+def test_live_checklist_and_wrapped_updates_fit_inside_inline_viewport(qtbot):
+    stream = inline_stream(qtbot)
+    stream.set_status("Aedrova", "Writing a response…")
+    stream.add_narration("The agent is preparing an update that wraps onto several lines. " * 5)
+    width = 320
+    stream.resize(width, stream.height())
+    stream.content_height(width)
+    qtbot.wait(60)
+    stream.content_height(width)  # same post-layout measurement as the conversation view
+
+    checklist = stream.status_row.checklist
+    step = checklist.parts[("step", "respond")]["label"]
+    update = stream.rows[-1].label
+    viewport = stream.viewport()
+    for label in (step, update):
+        assert label.height() >= label.heightForWidth(label.width()) > 0
+        assert viewport.rect().contains(label.mapTo(viewport, label.rect().bottomLeft()))

@@ -52,11 +52,29 @@ def test_four_dots_swap_positions_and_stop_when_hidden(qtbot):
     dots.show()
     assert dots.timer.isActive()
     before = list(dots.slots)
-    for _ in range(2 * dots.STEP_MS // dots.TICK_MS + 2):  # two full steps
+    for _ in range(dots.STEP_MS // dots.TICK_MS + 1):
         dots.advance()
     assert sorted(dots.slots) == [0, 1, 2, 3] and dots.slots != before
     dots.hide()
     assert not dots.timer.isActive()
+
+
+def test_stream_dots_keep_moving_during_checklist_and_partial_reply(qtbot):
+    from aedrova.desktop.agent_stream import AgentStream
+
+    feed = AgentStream()
+    qtbot.addWidget(feed)
+    feed.set_status("Aedrova", "Writing a response…")
+    dots = feed.tail.dots
+    assert feed.status_row.checklist.current() is not None
+    assert dots.timer.isActive()
+    qtbot.waitUntil(lambda: dots.elapsed > 0)
+
+    feed.set_reply("Partial answer")
+    assert feed.tail.dots is dots and dots.timer.isActive()
+
+    feed.finish_with_result("Complete answer")
+    assert feed.tail is None and not dots.timer.isActive()
 
 
 def test_approval_card_waits_then_reports_one_decision(qtbot):
@@ -469,3 +487,61 @@ def test_a_screenshots_strip_followed_by_a_branch_card_never_hides_the_card(qtbo
     feed.attach_card(card)
     qtbot.wait(800)
     assert bottom_is_reachable(window, card, qtbot)
+
+
+def test_auto_step_tracks_real_selection_in_chat_and_build(qtbot):
+    from types import SimpleNamespace
+
+    from aedrova.desktop import model_progress
+
+    for first in ("Checking workspace access", "Opening your project folder"):
+        steps = StepChecklist()
+        qtbot.addWidget(steps)
+        steps.observe(first)
+        steps.observe(model_progress.CHOOSING)
+        assert steps.current()["label"] == "Choosing the best model"
+        access = SimpleNamespace(
+            model="actual-id", capabilities={"label": "Claude Haiku 5.5", "auto_only": True}
+        )
+        result = model_progress.selection_result(("codex", "auto"), access)
+        steps.observe(result)
+        steps.personalize(["Read the files", "Check the results"])
+        steps.observe(result)
+        assert steps.states().count(("model", "done")) == 1
+        assert steps.find("model")["label"] == "Aedrova Auto chose Claude Haiku 5.5"
+        assert steps.states().index(("model", "done")) < steps.steps.index(steps.find("p0"))
+
+
+def test_auto_fallback_and_manual_selection(qtbot):
+    from types import SimpleNamespace
+
+    from aedrova.desktop import model_progress
+
+    access = SimpleNamespace(model="actual-id", capabilities={"fallback_from": "Preferred"})
+    assert model_progress.is_auto(None)
+    assert model_progress.is_auto(("codex", "auto"))
+    assert model_progress.selection_result(None, access) == (
+        "Aedrova Auto chose actual-id · Preferred unavailable"
+    )
+    manual = ("codex", "chosen-id")
+    assert not model_progress.is_auto(manual)
+    steps = StepChecklist()
+    qtbot.addWidget(steps)
+    steps.observe(model_progress.selection_result(manual, access))
+    assert steps.find("model") is None
+
+
+def test_pending_steps_and_missing_exit_do_not_become_success(qtbot):
+    steps = StepChecklist()
+    qtbot.addWidget(steps)
+    steps.seed("build")
+    steps.personalize(["Add first feature", "Add second feature"])
+    steps.observe("Plan ready")
+    steps.observe("Running: pytest --version")
+    assert steps.current()["key"] == "p0"
+    steps.observe("Running: pytest")
+    steps.verification("stale")
+    steps.finish()
+    assert steps.find("p1") is None
+    assert steps.find("checks")["state"] == "unverified"
+    assert steps.find("checks")["commands"][-1]["state"] == "unverified"

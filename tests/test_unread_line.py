@@ -83,3 +83,15 @@ def test_the_line_paints(qtbot, theme):
     view.set_unread("m8")
     image = view.grab().toImage()
     assert not image.isNull()
+
+
+def test_arrow_hides_when_reading_above_the_latest_messages(qtbot):
+    view = make_view(qtbot)
+    view.set_unread("m1")
+    view.scrollToBottom()
+    assert view.unread_jump.isVisible()
+    view._cancel_scroll()
+    bar = view.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    assert view.visualRect(view.unread_index()).bottom() < 0
+    assert not view.unread_jump.isVisible()

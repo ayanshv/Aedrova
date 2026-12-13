@@ -122,6 +122,7 @@ def test_queue_serializes_and_preserves_iteration_and_usage(qtbot, tmp_path, mon
         if plan:
             return "Implement. [message:requirement]"
         (project / "hello.py").write_text(f"run = {len(calls)}")
+        self.observe_command("pytest", "1 passed", 0)
         return "Done"
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -292,3 +293,24 @@ def test_queue_held_elsewhere_says_why_in_chat(qtbot, tmp_path, monkeypatch):
         assert "another copy of Aedrova" in window.build_refusal
     finally:
         other.close()
+
+
+def test_repair_history_is_scoped_and_excludes_command_text(tmp_path):
+    from aedrova.agents.ledger import RunLedger
+
+    ledger = RunLedger(tmp_path)
+    run, _ = ledger.enqueue("u", "w", "Build", {})
+    ledger.record_checks(run, 0, "failed", "abc", [dict(command="pytest private.py", exit_code=1)])
+    rows = ledger.checks_for(run, "u", "w")
+    assert len(rows) == 1 and "private" not in str(rows) and "test" in rows[0]["checks"]
+    assert not ledger.checks_for(run, "other", "w") and not ledger.checks_for(run, "u", "other")
+
+
+def test_other_workspaces_do_not_consume_queue_capacity(tmp_path):
+    ledger = RunLedger(tmp_path)
+    for n in range(10):
+        ledger.enqueue("a", "one", str(n), {})
+    assert ledger.enqueue("a", "two", "new", {})[1]
+    assert ledger.enqueue("b", "one", "new", {})[1]
+    with pytest.raises(ValueError, match="full"):
+        ledger.enqueue("a", "one", "overflow", {})

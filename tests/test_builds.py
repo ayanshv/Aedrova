@@ -72,6 +72,32 @@ def test_build_requires_member(role):
         authorize(data, "w", "u")
 
 
+def test_standalone_context_checks_channel_without_reading_conversation(monkeypatch):
+    from threading import Event
+    from types import SimpleNamespace
+
+    from aedrova.desktop import builds
+
+    snapshot = {
+        "workspaces": [{"id": "w"}],
+        "members": [{"workspace_id": "w", "user_id": "u", "role": "member"}],
+        "channels": [{"workspace_id": "w", "id": "allowed"}],
+    }
+    source = SimpleNamespace(
+        user=SimpleNamespace(id="u"),
+        context_snapshot=lambda *_: snapshot,
+    )
+    monkeypatch.setattr(builds, "gather", lambda *_a, **_k: pytest.fail("Read chat history"))
+    results = []
+    monkeypatch.setattr(builds, "deliver", lambda _signal, payload: results.append(payload))
+
+    for channel in ("allowed", "unavailable"):
+        builds.ContextJob(source, "w", Event(), 1, preferred_channel=channel, standalone=True).run()
+    context = results[0]["result"]["context"]
+    assert context.count == 0 and context.text == "" and not context.channel_ids
+    assert "original conversation is unavailable" in results[1]["result"]["error"]
+
+
 def test_access_revocation_during_context_fails_closed():
     source = service()
     calls = 0
@@ -411,6 +437,7 @@ def test_build_plan_then_approval_and_worker_cleanup(qtbot, tmp_path, monkeypatc
         assert context_path(project, self.run_dir).exists()
         if not plan:
             (project / "feature.py").write_text("value = 42\n")
+            self.observe_command("pytest", "1 passed", 0)
         return (
             "Plan: implement value = 42 and test. [message:c1]"
             if plan

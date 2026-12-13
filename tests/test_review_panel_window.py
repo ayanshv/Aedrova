@@ -199,7 +199,7 @@ def built(qtbot, tmp_path, monkeypatch):
     )
     window_.composer.editor.setPlainText("@Aedrova build our feature")
     window_.send_message(window_.composer.editor.toPlainText())
-    qtbot.waitUntil(lambda: window_.build_dialog.successful_build, timeout=10000)
+    qtbot.waitUntil(lambda: window_.build_dialog.review_available, timeout=10000)
     qtbot.waitUntil(lambda: any(actions), timeout=10000)
     return window_, next(a for a in actions if a)
 

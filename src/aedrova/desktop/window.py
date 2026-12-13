@@ -819,6 +819,9 @@ class AedrovaWindow(QMainWindow):
                 else []
             )
             composer.set_agent_name(nickname)
+        from aedrova.desktop.model_picker import sync as sync_models
+
+        sync_models(self)
         if self.connected and self.current_user():
             from aedrova.desktop.execution import execution_queue
 
@@ -939,10 +942,11 @@ class AedrovaWindow(QMainWindow):
         else:
             self.close_thread()
 
-    def open_review_panel(self, studio):
+    def open_review_panel(self, studio, *, app_entry=None):
         """Show a finished build's changes beside the chat; the guarded flow loads them."""
         flow = studio.delivery_review()
-        if flow is not self.review_flow:
+        same_review = flow is self.review_flow
+        if not same_review:
             self._release_review_flow()
             flow.state.connect(self._review_state)
             self.review_flow = flow
@@ -963,6 +967,12 @@ class AedrovaWindow(QMainWindow):
             self.review_panel.set_busy()
         else:
             self.review_panel.show_loading()
+        if app_entry is not None:
+            self.review_panel.show_app(studio.project, app_entry)
+        elif same_review:
+            self.review_panel.tabs.setCurrentWidget(self.review_panel.code_tab)
+        else:
+            self.review_panel.clear_app()
         self.review_panel.show()
         self._adapt_thread()
         if opening:
@@ -1411,8 +1421,14 @@ class AedrovaWindow(QMainWindow):
         recipient = bud_match if bud else main_match
         candidate = without_mention(text, recipient) if recipient else text.strip()
         request = candidate if bud else task
+        picker = getattr(composer, "models", None)
+        model = picker.selection() if picker and not bud else None
         explicit_build = text.split(maxsplit=1)[0].casefold() == "/build"
-        from aedrova.agents.intent import only_makes_a_folder, requested_project
+        from aedrova.agents.intent import (
+            asks_for_standalone_build,
+            only_makes_a_folder,
+            requested_project,
+        )
         from aedrova.desktop.open_result import open_result
 
         if not bud and not explicit_build:
@@ -1423,24 +1439,37 @@ class AedrovaWindow(QMainWindow):
         if named and only_makes_a_folder(candidate):
             self._make_folder(text, composer, nickname, candidate, named)
             return True
-        if explicit_build:
-            self._start_chat_agent(
-                text, composer, lambda: self._begin_build(candidate, request, bud, studio=True)
-            )
-            return True
         from aedrova.desktop.dot_analysis import start_analysis
+        from aedrova.desktop.task_model import offer, suggestion
 
-        # The agent reads the request and decides whether to answer it or to build.
-        self._start_chat_agent(
-            text,
-            composer,
-            lambda: start_analysis(
+        def launch(override=None):
+            selected = override or model
+            options = {"model": selected} if selected else {}
+            if explicit_build:
+                return self._begin_build(candidate, request, bud, studio=True, **options)
+            if not bud and asks_for_standalone_build(candidate):
+                return self._begin_build(candidate, candidate, bud, new=True, **options)
+            return start_analysis(
                 self,
                 candidate,
                 bud=bud,
-                on_build=lambda new=False: self._begin_build(candidate, request, bud, new=new),
-            ),
-        )
+                on_build=lambda new=False: self._begin_build(
+                    candidate, request, bud, new=new, **options
+                ),
+                **options,
+            )
+
+        def begin():
+            build = getattr(self, "build_dialog", None)
+            if model and not getattr(self, "dot_query", None) and not (
+                build and (build.pending or build.background_transition)
+            ):
+                alternative = suggestion(picker.rows, model, candidate)
+                if alternative:
+                    return offer(self, picker, model, alternative, launch)
+            return launch()
+
+        self._start_chat_agent(text, composer, begin)
         return True
 
     def _make_folder(self, text, composer, nickname, candidate, named):
@@ -1468,13 +1497,23 @@ class AedrovaWindow(QMainWindow):
             + " It is now this workspace’s project, so the next build starts there.",
         )
 
-    def _begin_build(self, candidate, request, bud, *, studio=False, new=False):
+    def _begin_build(self, candidate, request, bud, *, studio=False, new=False, model=None):
         """Prepare the project folder and start the build. True when it started."""
         from aedrova.agents.intent import requested_project, without_folder_request
         from aedrova.desktop.builds import open_build, start_background_build
         from aedrova.desktop.projects import binding, ensure_project, use_named_project
 
+        existing = getattr(self, "build_dialog", None)
+        if new and (
+            getattr(self, "dot_query", None)
+            or (existing and (existing.pending or existing.background_transition))
+        ):
+            self.notify("The agent is already working. Wait or stop the current task.")
+            return False
+
         options = {"bud": bud} if bud else {}
+        if model:
+            options["model"] = model
         named = requested_project(candidate)
         if named:
             try:

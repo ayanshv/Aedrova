@@ -42,6 +42,11 @@ class RunLedger:
                     state TEXT NOT NULL, policy_version TEXT NOT NULL,
                     PRIMARY KEY(run_id, phase)
                 );
+                CREATE TABLE IF NOT EXISTS verification_history (
+                    run_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+                    state TEXT NOT NULL, snapshot TEXT, checks TEXT NOT NULL,
+                    PRIMARY KEY(run_id, attempt)
+                );
                 CREATE TABLE IF NOT EXISTS usage (
                     run_id TEXT NOT NULL, phase TEXT NOT NULL, provider TEXT NOT NULL,
                     seconds REAL NOT NULL, input_tokens INTEGER, output_tokens INTEGER,
@@ -112,7 +117,9 @@ class RunLedger:
             if duplicate:
                 return duplicate[0], False
             count = db.execute(
-                "SELECT count(*) FROM runs WHERE state IN ('queued','paused')"
+                "SELECT count(*) FROM runs WHERE user=? AND workspace=? "
+                "AND state IN ('queued','paused')",
+                (user, workspace),
             ).fetchone()[0]
             if count >= 10:
                 raise ValueError("The queue is full (10 requests). Cancel a queued request first.")
@@ -186,6 +193,28 @@ class RunLedger:
         except ValueError:
             return {}
         return value if isinstance(value, dict) else {}
+
+    def record_checks(self, run_id, attempt, state, snapshot, records):
+        """Persist only check categories and outcomes, never commands or output."""
+        from aedrova.agents.checks import kind
+
+        summary = [(label, r["exit_code"]) for r in records if (label := kind(r["command"]))]
+        with self.connect() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO verification_history VALUES (?,?,?,?,?)",
+                (run_id, attempt, state, snapshot, json.dumps(summary)),
+            )
+
+    def checks_for(self, run_id, user, workspace):
+        with self.connect() as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT v.* FROM verification_history v JOIN runs r ON v.run_id=r.id "
+                    "WHERE r.id=? AND r.user=? AND r.workspace=? ORDER BY v.attempt",
+                    (run_id, user, workspace),
+                )
+            ]
 
     def set_problem(self, run_id, text):
         """Why a build stopped, as it was shown. Kept so a repeat can be understood."""

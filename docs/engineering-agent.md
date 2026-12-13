@@ -1,13 +1,40 @@
 # How the Aedrova build agent works
 
-Updated 2026-12-03. Design: `docs/superpowers/specs/2026-12-03-engineering-agent-design.md`.
+Updated 2026-12-12. Design: `docs/superpowers/specs/2026-12-03-engineering-agent-design.md`.
 
-## One engine
+## Model selection
 
-Every build runs the Codex CLI (`codex app-server`, or `codex exec` where no access mode is
-set) as the only execution system. Codex gives the model its shell, `apply_patch` edits,
-`rg` search and the iterative tool loop. Aedrova decides how Codex is started and adds the
-tools only Aedrova can provide. There is no second agent loop.
+The Included AI message composer and Build dialog show Aedrova Auto. Free uses
+Claude Haiku 5.5 through Auto. Paid seats can also choose a model directly. For a
+paid seat, Auto uses GPT-6.2 Sol for builds and general requests. For research it
+uses GPT-6.3 Astra when available. Astra and Fable carry higher-usage warnings.
+
+A selected model stays attached to queued builds and retries. The gateway enforces
+plan access and model rates. Each paid account gets $2 of AI usage per rolling
+week across its workspaces, subject to its five-hour and monthly limits.
+
+OpenAI builds use the Codex runtime. Anthropic builds use the Claude Agent SDK.
+Both execute through Aedrova's existing project permissions. Included AI build
+requests use the model's approved reasoning setting. Local provider sign-in uses
+the existing Codex runtime and its provider configuration.
+
+## Bud collaboration
+
+The build agent can search current workspace activity, see the workspace's Bud
+roster, and propose a private task for a specialist. An approved assignment saves
+a private Bud question and returns a task ID. The agent can continue working and
+retrieve the task's progress and report, then include the earlier task ID in a
+follow-up. Repeating the same assignment from the same run reuses its task.
+Concurrent execution uses the workspace's existing workflow slots. If they are all
+occupied, Bud assignments stay queued and retry when capacity frees up.
+Buds use the same activity index and can read earlier task reports belonging to
+the same requester and workspace. Reports and excerpts are treated as evidence.
+
+Workspace documents and meeting records use the build's existing permission-checked
+retrieval. The Bud worker sees activity, approved assignment details, and its
+role's connected sources. The build agent can include relevant excerpts and source
+references in the assignment preview. Private conversations and local project files
+are scoped to their original owners or runs.
 
 ## The lifecycle of a request
 

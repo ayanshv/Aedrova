@@ -197,6 +197,8 @@ DOCK_CLEARANCE = 96
 # The scrolling column keeps a gutter for its scroll bar. The header and buttons keep the same
 # one, so every screen has equal space on its left and right.
 SCROLL_GUTTER = 10
+
+
 PANEL_MARGINS = (44, 30, 44 - SCROLL_GUTTER, 26)
 
 
@@ -227,6 +229,7 @@ class ZenOnboarding(AppDialog):
         # is where someone chooses otherwise. Reviewing setup later keeps their own choice.
         self.theme_mode = "light" if self.shows_theme() else window.theme_mode
         self.theme = resolve_theme(self.theme_mode)
+        self.pending_workspace_theme = None
         self.setPalette(palette(self.theme))
 
         outer = QHBoxLayout(self)
@@ -439,9 +442,12 @@ class ZenOnboarding(AppDialog):
 
     def apply_appearance(self, mode):
         self.theme_mode = mode
-        self.theme = resolve_theme(mode)
-        self.setPalette(palette(self.theme))
-        self.setStyleSheet(onboarding_styles(self.theme))
+        theme = resolve_theme(mode)
+        if theme is self.theme and self.styleSheet():
+            return
+        self.theme = theme
+        self.setPalette(palette(theme))
+        self.setStyleSheet(onboarding_styles(theme))
         if hasattr(self, "art"):
             self.art.update()
             self.surface.update()
@@ -473,16 +479,20 @@ class ZenOnboarding(AppDialog):
         GOAL: "goal",
     }
 
-    def slide_out(self, forward):
+    def slide_out(self, forward, *, snapshot=None):
         """The screen you are leaving glides away and fades, as the next one arrives."""
         if motion.reduced() or not self.isVisible():
             return
         from PySide6.QtCore import QParallelAnimationGroup, QPoint, QPropertyAnimation
         from PySide6.QtWidgets import QGraphicsOpacityEffect
 
-        area = self.scroll.viewport()
+        old = getattr(self, "ghost", None)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
+        area = self if snapshot is not None else self.scroll.viewport()
         ghost = QLabel(area)
-        ghost.setPixmap(area.grab())
+        ghost.setPixmap(snapshot if snapshot is not None else area.grab())
         ghost.setGeometry(area.rect())
         ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         effect = QGraphicsOpacityEffect(ghost)
@@ -497,19 +507,35 @@ class ZenOnboarding(AppDialog):
         slide.setStartValue(QPoint(0, 0))
         slide.setEndValue(QPoint(-44 if forward else 44, 0))
         for part in (fade, slide):
-            part.setDuration(160)  # leaving is quicker than arriving
+            part.setDuration(360 if snapshot is not None else 160)
             part.setEasingCurve(motion.EASE)
             group.addAnimation(part)
-        group.finished.connect(ghost.deleteLater)
-        group.start()
+        def finish():
+            if self.ghost is ghost:
+                self.ghost = None
+            ghost.deleteLater()
+
         self.ghost = ghost
+        group.finished.connect(finish)
+        group.start()
 
     def show_stage(self, stage):
         previous = getattr(self, "stage", None)
         forward = previous is None or self.ORDER_INDEX.get(stage, -1) >= self.ORDER_INDEX.get(
             previous, -1
         )
-        if previous is not None and previous != stage:
+        enters_sign_in = (
+            stage == ACCOUNT
+            and previous in (OPENING, WELCOME)
+            and self.window.current_user() is None
+        )
+        self.sign_in_snapshot = None
+        if enters_sign_in:
+            self.account_entry_stage = previous
+            embedded = getattr(self, "covering", False) or self.isFullScreen()
+            if self.isVisible() and not motion.reduced() and embedded:
+                self.sign_in_snapshot = self.grab()
+        elif previous is not None and previous != stage:
             self.slide_out(forward)
         self.stage = stage
         opening = stage == OPENING
@@ -541,7 +567,7 @@ class ZenOnboarding(AppDialog):
         page_index = {WELCOME: 0, OPENING: 2}.get(stage, 1)
         for index in range(self.pages.count()):
             self.pages.widget(index).setSizePolicy(
-                QSizePolicy.Policy.Expanding,
+                QSizePolicy.Policy.Expanding if index == page_index else QSizePolicy.Policy.Ignored,
                 (
                     QSizePolicy.Policy.Expanding
                     if index == page_index and (opening or centred)
@@ -554,7 +580,9 @@ class ZenOnboarding(AppDialog):
         self.pages.setCurrentIndex(page_index)
         self.pages.updateGeometry()
         self.content.updateGeometry()
-        if not self.primary.isHidden():
+        if opening:
+            self.begin.setFocus()
+        elif not self.primary.isHidden():
             self.primary.setFocus()
         elif self.setup.first_action is not None:
             self.setup.first_action.setFocus()
@@ -632,7 +660,8 @@ class ZenOnboarding(AppDialog):
         return stages[min(stages.index(stage) + 1, len(stages) - 1)]
 
     def choose_theme(self, mode):
-        self.window.set_theme(mode)
+        # Preview locally so a tile click does not repolish the whole workspace.
+        self.pending_workspace_theme = mode
         self.apply_appearance(mode)
         self.art.set_preview(mode)
 
@@ -667,7 +696,7 @@ class ZenOnboarding(AppDialog):
         if account_key(self.window) != self.prefix:
             self.reject()
         elif self.stage == OPENING:
-            self.show_stage(WELCOME)
+            self.show_stage(WELCOME if self.window.current_user() else ACCOUNT)
         elif self.stage == WELCOME:
             self.show_stage(self.following(ACCOUNT) if self.profile_complete() else ACCOUNT)
         elif self.stage == ACCOUNT:
@@ -732,6 +761,8 @@ class ZenOnboarding(AppDialog):
     def done(self, result):
         if not self.closed:
             self.closed = True
+            if self.pending_workspace_theme is not None:
+                self.window.set_theme(self.pending_workspace_theme)
             if result == 0 and not self.window.isVisible():
                 self.window.show()  # setup was cancelled: do not leave the app with no window
             self.style_hints.colorSchemeChanged.disconnect(self.system_appearance_changed)

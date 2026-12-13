@@ -56,7 +56,7 @@ class ExecutionQueue(QObject):
         user = self.window.current_user()
         return str(user.id) if user else ""
 
-    def submit(self, task, *, teammate=None, bud=None):
+    def submit(self, task, *, teammate=None, bud=None, model=None):
         self.window.build_refusal = ""
         if not self.lease:
             # The copy that held the queue when this one opened may have quit since.
@@ -84,6 +84,8 @@ class ExecutionQueue(QObject):
         if bud:
             saved["bud"] = dict(bud)
         saved["origin_channel"] = self.window.channel_id
+        if model:
+            saved["model_choice"] = list(model)
         try:
             run_id, fresh = self.ledger.enqueue(user, self.window.workspace_id, task, saved)
         except ValueError as exc:
@@ -115,12 +117,17 @@ class ExecutionQueue(QObject):
             run_id, _ = self.active
             state = (
                 "completed"
-                if dialog.successful_build
+                if dialog.review_available
                 else ("cancelled" if dialog.collection_cancelled.is_set() else "failed")
             )
+            if state == "completed" and getattr(dialog, "verification", None) not in (
+                None,
+                "passed",
+            ):
+                state = "needs_review"
             self.ledger.update(run_id, state, project=dialog.project, baseline=dialog.baseline)
             self.active = None
-            if state != "completed":
+            if state not in ("completed", "needs_review"):
                 self.ledger.pause_user(dialog.user)
                 if user == dialog.user:
                     self.window.notify("Build stopped. Waiting requests are paused in Builds.")
@@ -153,6 +160,7 @@ class ExecutionQueue(QObject):
             return
         pinned = json.loads(row["settings"])
         origin_channel = pinned.pop("origin_channel", None)
+        model = pinned.pop("model_choice", None)
         if origin_channel and origin_channel not in allowed:
             self.ledger.update(row["id"], "paused")
             self.window.notify("The original conversation is unavailable. Start a new build.")
@@ -184,6 +192,8 @@ class ExecutionQueue(QObject):
             options = {"origin_channel": origin_channel} if origin_channel else {}
             if bud:
                 options["bud"] = bud
+            if model:
+                options["model"] = tuple(model)
             if row.get("resume"):
                 options["resume"] = json.loads(row["resume"])
             started = _start_background_build(self.window, row["task"], **options)
@@ -245,7 +255,7 @@ class RunHistory(AppDialog):
         self.details.setAccessibleName("Build details")
         self.details.setMaximumHeight(160)
         layout.addWidget(self.details)
-        self.retry = button("Retry / resume", role="primary")
+        self.retry = button("Retry", role="primary")
         self.cancel = button("Cancel queued", role="outline")
         self.folder = button("Open saved files", role="outline")
         self.review = button("Review result", role="outline")
@@ -291,7 +301,9 @@ class RunHistory(AppDialog):
         if rows != self.rows:
             self.rows = rows
             self.list.clear()
-            self.list.addItems([f"{r['state'].capitalize()} · {r['task'][:100]}" for r in rows])
+            self.list.addItems(
+                [f"{r['state'].replace('_', ' ').capitalize()} · {r['task'][:100]}" for r in rows]
+            )
             self.list.setCurrentRow(max(0, min(index, len(rows) - 1)))
         self.select(self.list.currentRow())
 
@@ -302,16 +314,40 @@ class RunHistory(AppDialog):
     def select(self, _index):
         row = self.selected()
         self.retry.setEnabled(
-            bool(row and row["state"] in {"paused", "failed", "interrupted", "cancelled"})
+            bool(
+                row
+                and row["state"] in {"paused", "failed", "interrupted", "cancelled", "needs_review"}
+            )
+        )
+        resumable = (
+            row
+            and row["state"] not in {"cancelled", "paused"}
+            and self.queue.ledger.session(row["id"]).get("thread")
+        )
+        self.retry.setText(
+            "Resume queued build"
+            if row and row["state"] == "paused"
+            else "Resume session"
+            if resumable
+            else "Start fresh attempt"
         )
         self.cancel.setEnabled(bool(row and row["state"] in {"queued", "paused"}))
         self.folder.setEnabled(bool(row and row["project"] and Path(row["project"]).is_dir()))
-        self.review.setEnabled(bool(row and row["state"] == "completed" and row["project"]))
+        self.review.setEnabled(
+            bool(row and row["state"] in ("completed", "needs_review") and row["project"])
+        )
         if not row:
             self.details.clear()
             return
         usage = self.queue.ledger.usage(row["id"], self.user, self.workspace)
         lines = [row["task"], ""]
+        from aedrova.agents.checks import STATUS
+
+        for check in self.queue.ledger.checks_for(row["id"], self.user, self.workspace):
+            prefix = (
+                "Final checks" if check["attempt"] == 4 else f"Before repair {check['attempt'] + 1}"
+            )
+            lines.append(f"{prefix} · {STATUS.get(check['state'], 'Unverified')}")
         latest = getattr(self.queue.window, "build_dialog", None)
         if (
             latest
@@ -345,10 +381,17 @@ class RunHistory(AppDialog):
         if not self.valid():
             return
         row = self.selected()
-        if not row or row["state"] not in {"paused", "failed", "interrupted", "cancelled"}:
+        if not row or row["state"] not in {
+            "paused",
+            "failed",
+            "interrupted",
+            "cancelled",
+            "needs_review",
+        }:
             return
         saved = json.loads(row["settings"])
         saved.pop("origin_channel", None)
+        saved.pop("model_choice", None)
         bud = saved.pop("bud", None)
         if bud and not live_bud(self.queue.window, bud, self.workspace):
             self.queue.window.notify("Bud settings changed. Send a fresh request.")
@@ -404,7 +447,7 @@ class RunHistory(AppDialog):
         if not self.valid():
             return
         row = self.selected()
-        if not row or row["state"] != "completed":
+        if not row or row["state"] not in ("completed", "needs_review"):
             return
         window = self.queue.window
         current = getattr(window, "build_dialog", None)
@@ -417,6 +460,7 @@ class RunHistory(AppDialog):
             return
         saved = json.loads(row["settings"])
         saved.pop("origin_channel", None)
+        saved.pop("model_choice", None)
         bud = saved.pop("bud", None)
         if bud and not live_bud(self.queue.window, bud, self.workspace):
             self.queue.window.notify("Bud settings changed. Send a fresh request.")
@@ -465,7 +509,8 @@ class RunHistory(AppDialog):
             )
         except (OSError, ValueError):
             studio.command_results = []
-        studio.successful_build = True
+        studio.review_available = True
+        studio.verification = "unknown"
         studio.open_review()
 
     def open_folder(self):

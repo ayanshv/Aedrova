@@ -239,6 +239,8 @@ class IdentityService:
     def sign_up(self, email, password):
         result = self.client.auth.sign_up({"email": email.strip(), "password": password})
         self.user = result.user if result.session else None
+        if self.user:
+            self.require_beta_access()
         return self.user
 
     def verify_email(self, email, code):
@@ -248,6 +250,21 @@ class IdentityService:
         self.user = result.user
         self.require_beta_access()
         return self.user
+
+    def send_password_reset(self, email):
+        self.client.auth.reset_password_for_email(email.strip())
+
+    def reset_password(self, email, code, password):
+        result = self.client.auth.verify_otp(
+            {"email": email.strip(), "token": code.strip(), "type": "recovery"}
+        )
+        self.user = result.user
+        try:
+            self.require_beta_access()
+            self.client.auth.update_user({"password": password})
+        finally:
+            if self.user:
+                self.sign_out()
 
     def update_profile(self, name):
         self._authenticated()
@@ -727,6 +744,18 @@ class IdentityService:
             .data
         )
         return list(reversed(rows))
+
+    def channel_read_sequence(self, channel_id):
+        """Read the signed-in person's cursor through the existing channel read policy."""
+        self._authenticated()
+        rows = self._read(
+            self.client.table("channel_reads")
+            .select("last_sequence")
+            .eq("channel_id", channel_id)
+            .eq("user_id", str(self.user.id))
+            .limit(1)
+        )
+        return rows[0]["last_sequence"] if rows else None
 
     def message_page(self, channel_id, *, before=None, after=None, parent=None, limit=100):
         self._authenticated()

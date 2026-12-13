@@ -49,6 +49,7 @@ def test_mention_plans_and_builds_without_dialog(qtbot, tmp_path, monkeypatch):
             assert '"id": "requirement"' in (project.parent / "workspace-context.jsonl").read_text()
             return "Implement hello.py. [message:requirement]"
         (project / "hello.py").write_text("hello = True\n")
+        self.observe_command("pytest", "1 passed", 0)
         return "Implemented hello.py"
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -62,7 +63,7 @@ def test_mention_plans_and_builds_without_dialog(qtbot, tmp_path, monkeypatch):
     assert not dialog.isVisible() and not dialog.background_run
     assert (dialog.project / "hello.py").exists()
     assert not (root / "hello.py").exists()
-    assert "Build ready" in window.build_activity.text()
+    assert "Current checks passed" in window.build_activity.text()
     assert not window.stop_agent.isVisible()
 
 
@@ -107,6 +108,7 @@ def test_agent_question_pauses_build_until_answered(qtbot, tmp_path, monkeypatch
             assert "already answered a question" in prompt  # it must not ask a second time
             return "Add the greeting to hello.py. [message:requirement]"
         (project / "hello.py").write_text("print('Welcome aboard')\n")
+        self.observe_command("pytest", "1 passed", 0)
         return "Built the greeting."
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -157,6 +159,7 @@ def test_a_second_question_becomes_a_plan_instead(qtbot, tmp_path, monkeypatch):
         if plan:
             return "Add the greeting. [message:requirement]"
         (project / "hello.py").write_text("print('hi')\n")
+        self.observe_command("pytest", "1 passed", 0)
         return "Built."
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -232,6 +235,7 @@ def test_new_messages_do_not_interrupt_existing_background_plan(qtbot, tmp_path,
             not in (project.parent / "workspace-context.jsonl").read_text()
         )
         (project / "hello.py").write_text("hello = True\n")
+        self.observe_command("pytest", "1 passed", 0)
         return "Completed"
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -414,6 +418,7 @@ def test_a_plan_without_citations_is_asked_once_to_cite_before_failing(
             assert "previous plan cited no sources" in prompt
             return "Create hello.py. Sources: none needed"
         (project / "hello.py").write_text("hello = True\n")
+        self.observe_command("pytest", "1 passed", 0)
         return "Implemented hello.py"
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -438,6 +443,9 @@ def test_a_build_that_writes_under_the_documents_path_is_repaired_before_review(
         if plan:
             return "Create calculator.py. Sources: none needed"
         seen.append(prompt)
+        if (project / "calculator.py").exists():
+            self.observe_command("pytest","1 passed",0)
+            return "Checked the corrected path."
         nested = project / "Documents" / "Test Calc"
         nested.mkdir(parents=True)
         (nested / "calculator.py").write_text("print(1 + 1)\n")
@@ -466,6 +474,7 @@ def test_a_plan_that_still_cites_nothing_goes_ahead_and_says_so(qtbot, tmp_path,
             plans.append(prompt)
             return "Create hello.py."  # never cites, even when asked again
         (project / "hello.py").write_text("hello = True\n")
+        self.observe_command("pytest", "1 passed", 0)
         return "Implemented hello.py"
 
     monkeypatch.setattr(LocalRunner, "run", run)

@@ -53,9 +53,9 @@ def read_local(root, relative):
             )
             with os.fdopen(descriptor, "rb") as stream:
                 info = os.fstat(stream.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_size > 32768:
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 262144:
                     return None
-                return stream.read(32769)
+                return stream.read(262145)
         finally:
             for descriptor in reversed(descriptors):
                 os.close(descriptor)
@@ -69,9 +69,9 @@ def read_local(root, relative):
         return None
     with source.open("rb") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 32768:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 262144:
             return None
-        data = stream.read(32769)
+        data = stream.read(262145)
     return data if source.resolve().is_relative_to(root) and not source.is_symlink() else None
 
 
@@ -114,8 +114,8 @@ def project_evidence(folder, question, cancelled=lambda: False):
     def rank(path):
         name = path.as_posix().casefold()
         return (
-            0 if path.name.casefold().startswith("readme") else 1,
             -sum(term in name for term in terms),
+            0 if path.name.casefold().startswith("readme") else 1,
             len(path.parts),
             name,
         )
@@ -133,7 +133,7 @@ def project_evidence(folder, question, cancelled=lambda: False):
             continue
         try:
             data = read_local(root, relative)
-            if data is None or len(data) > 32768 or b"\0" in data or credential_rules(data):
+            if data is None or len(data) > 262144 or b"\0" in data or credential_rules(data):
                 continue
             text = data.decode("utf-8")
         except (OSError, UnicodeError):
@@ -141,12 +141,20 @@ def project_evidence(folder, question, cancelled=lambda: False):
 
         if source.is_symlink() or not source.resolve().is_relative_to(root):
             continue
-        text = text[:8000]
+        # Inspect the whole bounded file for secrets before selecting a relevant excerpt.
+        start = 0
+        if len(text) > 8000 and terms:
+            folded = text.lower()
+            hits = [folded.find(term) for term in sorted(terms, key=lambda t: (-len(t), t))[:64]]
+            position = next((pos for pos in hits if pos >= 0), 0)
+            start = min(max(position - 2000, 0), len(text) - 8000)
+        text = text[start : start + 8000]
         if total + len(text.encode()) > 64000:
             break
         total += len(text.encode())
         record = {
             "path": relative.as_posix(),
+            "start_line": data.decode("utf-8").count("\n", 0, start) + 1,
             "text": text,
             "truncated": len(data.decode("utf-8")) > len(text),
         }

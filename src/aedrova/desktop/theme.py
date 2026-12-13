@@ -225,6 +225,29 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     control = t.bg if white else t.surface
     composer = capsule if white else t.composer
     placeholder = "" if white else f"placeholder-text-color: {t.muted};"
+    from aedrova.desktop.login_preview import STAGE
+
+    stage = STAGE[t.name]
+    # Sign-in: a near-black pill on the light card, a near-white one on the dark card.
+    field = "#FFFFFF" if white else "#242424"
+    submit = (
+        "qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #3B404D,stop:1 #16181E)"
+        if white
+        else "qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #FFFFFF,stop:1 #DCDFE5)"
+    )
+    submit_hover = (
+        "qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #4A5060,stop:1 #22252D)"
+        if white
+        else "qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #FFFFFF,stop:1 #E9EBEF)"
+    )
+    submit_pressed = "#16181E" if white else "#D2D5DC"
+    submit_edge = "#16181E" if white else "#FFFFFF"
+    submit_ink = "#FFFFFF" if white else "#16181D"
+    # Apple allows its button in white with an outline, or black; Google sits beside it to match.
+    provider = "#FFFFFF" if white else "#000000"
+    provider_ink = "#000000" if white else "#FFFFFF"
+    provider_edge = "#DADDE3" if white else "#3A3A3A"
+    provider_hover = "#F4F5F7" if white else "#161616"
     return f"""
     QFrame#DictationStrip, QFrame#UploadProgress {{ background: {t.canvas};
         border: none; border-radius: 12px; }}
@@ -293,6 +316,38 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QDialog#AccountDialog {{ background: {t.bg}; border: none; }}
     QWidget#AccountLoginCard {{ background: transparent; border: none;
         border-radius: 0; }}
+    QDialog#AccountDialog[loginStage="true"] {{ background: {stage["stage"]}; }}
+    QWidget#AccountLoginCard QLabel#LoginTitle {{ font-size: 24px; font-weight: 600;
+        color: {t.text}; }}
+    QWidget#AccountLoginCard QLabel#LoginSubtitle {{ font-size: 14px; color: {t.secondary}; }}
+    QLabel#LoginFieldCaption {{ color: {t.text}; font-weight: 600; font-size: 13px; }}
+    QLineEdit#LoginField {{ background: {field}; border: 1px solid {stage["edge"]};
+        border-radius: 16px; padding: 0 16px; font-size: 14px; }}
+    QLineEdit#LoginField:hover:enabled {{ border-color: {t.muted}; }}
+    QLineEdit#LoginField:focus {{ border-color: {ring}; }}
+    QLineEdit#LoginField:read-only {{ color: {t.secondary}; background: {t.surface}; }}
+    QCheckBox#LoginRemember {{ color: {t.secondary}; }}
+    QPushButton#LoginInlineAction, QPushButton#LoginFooterAction {{ background: transparent;
+        border: 1px solid transparent; padding: 6px 4px; font-weight: 500; color: {t.text}; }}
+    QPushButton#LoginInlineAction:hover, QPushButton#LoginFooterAction:hover {{
+        color: {t.accent_text}; background: transparent; }}
+    QPushButton#LoginSubmit {{ background: {submit}; color: {submit_ink};
+        border: 1px solid {submit_edge}; border-radius: 16px; font-weight: 600;
+        font-size: 14px; padding: 0 42px 0 18px; text-align: center; }}
+    QPushButton#LoginSubmit:hover:enabled {{ background: {submit_hover}; }}
+    QPushButton#LoginSubmit:pressed:enabled {{ background: {submit_pressed}; }}
+    QPushButton#LoginSubmit:focus:enabled {{ border-color: {t.accent}; }}
+    QPushButton#LoginSubmit:disabled {{ background: {t.hover}; color: {t.muted};
+        border-color: {t.border}; }}
+    QPushButton#LoginBack {{ border-radius: 16px; padding: 8px 16px; }}
+    QFrame#LoginDivider {{ background: {stage["edge"]}; border: none; }}
+    QPushButton#LoginProviderButton {{ background: {provider}; color: {provider_ink};
+        border: 1px solid {provider_edge}; border-radius: 16px; font-weight: 500;
+        font-size: 14px; text-align: center; padding: 0 18px; }}
+    QPushButton#LoginProviderButton:hover:enabled {{ background: {provider_hover}; }}
+    QPushButton#LoginProviderButton:pressed:enabled {{ background: {provider_edge}; }}
+    QPushButton#LoginProviderButton:focus:enabled {{ border-color: {ring}; }}
+    QPushButton#LoginProviderButton:disabled {{ color: {t.muted}; }}
     QFrame#InsetGroup {{ background: {t.surface}; border: 1px solid {t.border};
         border-radius: 12px; }}
     QFrame#InsetSeparator {{ background: {t.border}; border: none; margin-left: 46px; }}

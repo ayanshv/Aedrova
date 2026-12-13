@@ -186,3 +186,111 @@ def test_searches_from_both_workers_and_shutdown_from_another_thread_work(projec
 def test_searching_by_citation_returns_that_source(project, tmp_path):
     result = call(controller(project, tmp_path), "search", query="message:m2")
     assert "yearly plan" in result
+
+
+def test_bud_delegation_requires_approval_and_reuses_request_id(project, tmp_path):
+    from urllib.parse import parse_qs, urlsplit
+    from uuid import uuid4
+
+    workspace, bud = str(uuid4()), str(uuid4())
+    from dataclasses import replace
+
+    requests = []
+
+    class API:
+        def request(self, path, body=None, **_kwargs):
+            requests.append((path, body))
+            if path == "/api/buds/features":
+                return {"tasks": True}
+            if path == "/api/buds/tasks/delegate":
+                return {"task": {"id": body["question"], "state": "assigned"}}
+            assert parse_qs(urlsplit(path).query)["workspace"] == [workspace]
+            return {"items": [{"summary": "Keep the old wire format", "task": "prior"}]}
+
+    approved = False
+    tools = WorkspaceController(
+        project,
+        replace(evidence(), workspace_id=workspace),
+        cache_dir=tmp_path,
+        bud_client=API(),
+        buds=[{"id": bud, "name": "Product"}],
+        delegation_scope="run",
+        approve=lambda *_: approved,
+    )
+    request = {"bud": bud, "request": "Review the wire format and report edge cases."}
+    assert "did not receive approval" in call(tools, "bud_delegate", **request)
+    assert len(requests) == 1
+    approved = True
+    assert call(tools, "bud_delegate", **request) == call(tools, "bud_delegate", **request)
+    assert requests[-1][1]["workspace"] == workspace
+    assert "Keep the old wire format" in call(tools, "team_activity", query="wire")
+
+
+def test_live_workspace_lookup_stays_in_original_scope(project, tmp_path):
+    from dataclasses import replace
+
+    current = evidence()
+    updated = replace(current, text=current.text.replace("magic links", "passkeys"))
+    tools = controller(project, tmp_path, refresh=lambda query: updated)
+    try:
+        result = tools.do_search("passkeys", refresh=True)
+        assert "passkeys" in result
+        assert "passkeys" in tools.do_read(json.loads(result)["sources"][0]["citation"])
+        for invalid in (
+            replace(current, workspace_id="other"),
+            replace(current, user_id="other"),
+            replace(current, channel_ids=frozenset()),
+        ):
+            tools.refresh = lambda query, row=invalid: row
+            with pytest.raises(PermissionError):
+                tools.do_search("passkeys", refresh=True)
+    finally:
+        tools.shutdown()
+
+
+def test_bud_revision_holds_delivery_until_review(project, tmp_path, monkeypatch):
+    from aedrova.dots.tasks import TaskClient
+
+    saved = []
+    monkeypatch.setattr(TaskClient, "enabled", lambda _: True)
+    monkeypatch.setattr(
+        TaskClient, "delegate", lambda self, w, b, r, q: dict(id=q, state="assigned")
+    )
+    monkeypatch.setattr(
+        TaskClient,
+        "get",
+        lambda self, t: {
+            "task": dict(
+                id=t,
+                workspace="w",
+                assigned_by="u",
+                dot="p",
+                state="completed",
+                result="Use annual billing",
+            )
+        },
+    )
+    tools = controller(
+        project,
+        tmp_path,
+        bud_client=object(),
+        buds=[dict(id="p")],
+        approve=lambda *_: True,
+        save_assignments=lambda a: saved.append(json.dumps(a)),
+    )
+    try:
+        first = json.loads(tools.do_bud_delegate("p", "Review the plans", "Pricing guidance"))["id"]
+        with pytest.raises(ValueError):
+            tools.do_bud_task(first, "Applied changes to billing")
+        tools.do_bud_task(first)
+        second = json.loads(
+            tools.do_bud_delegate("p", "Clarify annual pricing", revision_of=first)
+        )["id"]
+        assert tools.pending_assignments() == [first, second]
+        tools.do_bud_task(second)
+        tools.do_bud_task(second, "Applied annual billing to the pricing control")
+        assert not tools.pending_assignments()
+        assert all(r["resolved"] for r in json.loads(saved[-1]).values())
+        assert "Use annual billing" not in saved[-1]
+    finally:
+        tools.shutdown()
