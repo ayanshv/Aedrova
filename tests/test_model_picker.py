@@ -537,3 +537,23 @@ def test_clicking_a_model_without_levels_still_closes(qtbot, tmp_path):
     panel.models.itemClicked.emit(sol)
     assert not panel.isVisible()
     assert picker.selection() == ("codex", "or-openai.sol")
+
+
+def test_recent_shows_at_most_three_models(qtbot, tmp_path):
+    rows = [
+        dict(id=f"m{i}", label=f"Model {i}", provider="codex", vendor="OpenAI") for i in range(6)
+    ]
+    picker = effort_picker(qtbot, tmp_path)
+    picker.set_catalog(rows)
+    picker.write_list("Recent", [f"m{i}" for i in range(5)])  # saved before the limit
+    picker.showPopup()
+    panel = picker.panel
+    items = [panel.models.item(i) for i in range(panel.models.count())]
+    start = next(i for i, item in enumerate(items) if item.text() == "Recent")
+    shown = []
+    for item in items[start + 1 :]:
+        if item.data(Qt.ItemDataRole.UserRole) is None:
+            break
+        shown.append(item.data(Qt.ItemDataRole.UserRole))
+    assert len(shown) == 3
+    panel.close()

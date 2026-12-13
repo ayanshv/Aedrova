@@ -164,6 +164,7 @@ class ModelList(QListWidget):
         bar.setValue(bar.value() - distance)
 
 
+RECENT_LIMIT = 3
 LEVEL_NAMES = {
     None: "Auto",
     "low": "Low",
@@ -321,10 +322,6 @@ class EffortSlider(QWidget):
         p.drawEllipse(knob.translated(0, 1).adjusted(-0.5, -0.5, 0.5, 0.5))
         p.setBrush(QColor("#ffffff"))
         p.drawEllipse(knob)
-        if self.hasFocus():
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(t.accent), 2))
-            p.drawRoundedRect(track.adjusted(-2, -2, 2, 2), self.TRACK / 2 + 2, self.TRACK / 2 + 2)
 
 
 class EffortRow(QWidget):
@@ -504,6 +501,8 @@ class ModelPanel(QFrame):
         if not query:
             for name in ("Recent", "Favorites"):
                 keys = self.picker.read_list(name)
+                if name == "Recent":
+                    keys = keys[:RECENT_LIMIT]
                 matches = [
                     i
                     for key in keys
@@ -608,7 +607,7 @@ class ModelPanel(QFrame):
         if index:
             key = self.picker.rows[index]["id"]
             recent = [key] + [k for k in self.picker.read_list("Recent") if k != key]
-            self.picker.write_list("Recent", recent[:3])
+            self.picker.write_list("Recent", recent[:RECENT_LIMIT])
         # Clicking a new model that has effort levels picks it and keeps the panel open, so
         # the effort slider can be reached; a second click on it (or Enter) closes.
         stay = (
