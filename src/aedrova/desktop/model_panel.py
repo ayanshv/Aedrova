@@ -301,9 +301,17 @@ class EffortSlider(QWidget):
         p.setBrush(QColor(t.hover))
         p.drawRoundedRect(track, self.TRACK / 2, self.TRACK / 2)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(t.muted))
         centre = self.height() / 2
+        # The accent fills the track up to the knob, so the chosen level reads as an amount.
+        filled = QRectF(track.left(), track.top(), self.knob + self.KNOB / 2 + 1, track.height())
+        p.setBrush(QColor(t.accent))
+        p.drawRoundedRect(filled, self.TRACK / 2, self.TRACK / 2)
         for i in range(self.stops):
+            on_fill = self.stop_x(i) < self.knob
+            dot = QColor("#ffffff") if on_fill else QColor(t.muted)
+            if on_fill:
+                dot.setAlpha(110)
+            p.setBrush(dot)
             p.drawEllipse(QPointF(self.stop_x(i), centre), 2.5, 2.5)
         knob = QRectF(self.knob - self.KNOB / 2, centre - self.KNOB / 2, self.KNOB, self.KNOB)
         shadow = QColor(0, 0, 0, 90 if dark else 40)
