@@ -1,6 +1,6 @@
 """The composer displays models offered by the signed-in workspace's gateway."""
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QRunnable, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QSizePolicy
 
@@ -12,6 +12,10 @@ AUTO = ("codex", "auto")
 USAGE_WARNING = "This model uses more of your seat’s AI allowance."
 PICKER_HINT = "Choose the model for the next Aedrova request."
 FREE_HINT = "On Free, Aedrova Auto uses Claude Haiku 5.5 for every request."
+LOCKED_NOTE = (
+    "On Free, Aedrova Auto picks the model for every request. "
+    "Upgrade to Monthly or Annual to choose one."
+)
 AUTO_HINT = (
     "Auto prefers Balanced for chat and Flagship for builds and research. "
     "It only picks models your workspace allows."
@@ -183,6 +187,22 @@ class ModelPicker(ChoiceBox):
         else:
             mark.paint(painter, max(0, (self.width() - 36) // 2), 7, 16, 16)
         icon("chevron", color).paint(painter, self.width() - 21, 8, 14, 14)
+
+    def event(self, event):
+        # A disabled picker swallows clicks, so a Free plan's locked picker said nothing.
+        if (
+            not self.isEnabled()
+            and event.type() == QEvent.Type.MouseButtonRelease
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            from aedrova.desktop.model_panel import colors
+            from aedrova.desktop.tooltips import install_tooltips
+
+            install_tooltips().show_text(
+                self, LOCKED_NOTE, colors(self), self.mapToGlobal(self.rect().bottomLeft())
+            )
+            return True
+        return super().event(event)
 
     def wheelEvent(self, event):  # noqa: N802
         # A stray scroll over the composer must never change the next request's model.

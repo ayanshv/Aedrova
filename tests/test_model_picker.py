@@ -57,6 +57,27 @@ def test_free_picker_stays_visible_with_only_auto(qtbot):
     assert picker.count() == 1
 
 
+def test_locked_free_picker_explains_itself_when_clicked(qtbot):
+    from PySide6.QtTest import QTest
+
+    from aedrova.desktop.model_picker import LOCKED_NOTE
+    from aedrova.desktop.tooltips import install_tooltips
+
+    composer = Composer()
+    qtbot.addWidget(composer)
+    composer.show()
+    picker = composer.models
+    picker.set_catalog([], auto_only=True)
+    tips = install_tooltips()
+    tips.hide()
+    QTest.mouseClick(picker, Qt.MouseButton.LeftButton)
+    assert tips.owner is picker
+    assert tips.tip.isVisible()
+    assert tips.tip.text.text() == LOCKED_NOTE
+    assert not getattr(picker, "panel", None)
+    tips.hide()
+
+
 @pytest.mark.parametrize(
     ("model", "provider", "flagged"),
     [("gpt-6.3-astra", "codex", True), ("claude-fable-5", "claude_code", False)],
