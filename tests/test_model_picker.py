@@ -557,3 +557,23 @@ def test_recent_shows_at_most_three_models(qtbot, tmp_path):
         shown.append(item.data(Qt.ItemDataRole.UserRole))
     assert len(shown) == 3
     panel.close()
+
+
+def test_extra_high_effort_shows_a_usage_warning(qtbot, tmp_path):
+    from aedrova.desktop.model_panel import EXTRA_HIGH_WARNING
+
+    picker = effort_picker(qtbot, tmp_path)
+    picker.show()
+    picker.showPopup()
+    panel = picker.panel
+    highlight(panel, 2)
+    warning = panel.reason.warning
+    assert not warning.isVisibleTo(panel)
+    panel.reason.click("xhigh")
+    assert warning.isVisibleTo(panel)
+    assert warning.text() == EXTRA_HIGH_WARNING
+    panel.reason.click("high")
+    assert not warning.isVisibleTo(panel)
+    highlight(panel, 0)  # Auto
+    assert not warning.isVisibleTo(panel)
+    panel.close()

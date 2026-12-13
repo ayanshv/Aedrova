@@ -165,6 +165,7 @@ class ModelList(QListWidget):
 
 
 RECENT_LIMIT = 3
+EXTRA_HIGH_WARNING = "Extra high uses much more of your allowance and takes longer to reply."
 LEVEL_NAMES = {
     None: "Auto",
     "low": "Low",
@@ -332,9 +333,18 @@ class EffortRow(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("EffortRow")
-        layout = QHBoxLayout(self)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
+        layout = QHBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
+        column.addLayout(layout)
+        self.warning = QLabel(EXTRA_HIGH_WARNING)
+        self.warning.setObjectName("EffortWarning")
+        self.warning.setWordWrap(True)
+        self.warning.hide()
+        column.addWidget(self.warning)
         self.caption = QLabel("Effort")
         self.caption.setObjectName("EffortCaption")
         # Room for the longest level, so the track does not shift while dragging.
@@ -351,7 +361,10 @@ class EffortRow(QWidget):
     def _show(self, index):
         name = LEVEL_NAMES.get(self.values[index], str(self.values[index]))
         self.caption.setText("Effort · " + name)
-        self.slider.setAccessibleDescription(name)
+        self.slider.setAccessibleDescription(
+            name + (". " + EXTRA_HIGH_WARNING if self.values[index] == "xhigh" else "")
+        )
+        self.warning.setVisible(self.values[index] == "xhigh")
 
     def set_levels(self, levels, current):
         self.values = [None, *levels] if levels else []
@@ -480,6 +493,7 @@ class ModelPanel(QFrame):
             border:none; border-radius:8px; }}
         #ModelPanel QPushButton:hover, #ModelPanel QComboBox:hover {{ background:{t.hover}; }}
         #ModelPanel QPushButton#ApplyModel {{ color:{t.accent_text}; font-weight:600; }}
+        #ModelPanel QLabel#EffortWarning {{ border:none; padding:0 0 0 2px; font-size:12px; color:{"#F7BD76" if t.name == "dark" else "#985006"}; }}
         #ModelPanel QLabel#EffortCaption {{ border:none; padding:0 0 0 2px; color:{t.secondary}; }}
         #ModelPanel QScrollBar:vertical {{ width:8px; margin:0; background:transparent; }}
         #ModelPanel QScrollBar::handle:vertical {{ background:{t.muted};
