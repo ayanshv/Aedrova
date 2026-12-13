@@ -1632,7 +1632,9 @@ class BuildDialog(AppDialog):
             self.context_callbacks[generation] = collected
             job.signals.progress.connect(self.context_progress)
             job.signals.finished.connect(self.context_finished)
-            QThreadPool.globalInstance().start(job)
+            from aedrova.desktop.jobs import start as start_job
+
+            start_job(job)
 
         def collected(result):
             if generation != self.generation or not self.pending or self.invalidated:
@@ -1761,7 +1763,9 @@ class BuildDialog(AppDialog):
             self.job.signals.permission.connect(self.permission)
             self.job.signals.finished.connect(self.phase_finished)
             self.job.context_service = result.pop("context_service", None)
-            QThreadPool.globalInstance().start(self.job)
+            from aedrova.desktop.jobs import start as start_job
+
+            start_job(self.job)
             if not plan:
                 self.activity_request = first_line(request)
                 self.activity_service = service

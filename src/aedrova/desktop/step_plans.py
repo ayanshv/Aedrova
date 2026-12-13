@@ -2,7 +2,7 @@
 
 import threading
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, Signal
 
 from aedrova.agents import step_plan
 
@@ -47,5 +47,7 @@ def request_steps(window, task, flow, access, cancelled=None, current=lambda: Tr
             feed.personalize(steps, flow)
 
     job.signals.ready.connect(ready)
-    QThreadPool.globalInstance().start(job)
+    from aedrova.desktop.jobs import start as start_job
+
+    start_job(job)
     return job

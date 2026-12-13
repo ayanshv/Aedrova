@@ -3,7 +3,7 @@
 import sys
 import time
 
-from PySide6.QtCore import QObject, QThreadPool, QTimer
+from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QApplication
 
 from aedrova.desktop.meeting_suggestion import MeetingSuggestion
@@ -63,7 +63,9 @@ class MeetingDetection(QObject):
             return
         self.job = ReviewJob(possible_meeting_apps, error="Meeting detection unavailable.")
         self.job.signals.result.connect(self.detected)
-        QThreadPool.globalInstance().start(self.job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.job)
 
     def detected(self, result):
         self.job = None

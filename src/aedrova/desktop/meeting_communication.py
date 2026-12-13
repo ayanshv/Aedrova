@@ -3,7 +3,7 @@
 import time
 from uuid import uuid4
 
-from PySide6.QtCore import QThreadPool, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout
 
 from aedrova.desktop.controls import AppDialog, ChoiceBox
@@ -59,7 +59,9 @@ class MeetingTextSurface(AppDialog):
                     self.update_send()
 
         job.signals.result.connect(done)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     def replace_text(self, text):
 

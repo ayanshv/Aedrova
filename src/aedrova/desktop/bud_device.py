@@ -2,7 +2,7 @@
 
 from uuid import UUID, uuid4
 
-from PySide6.QtCore import QObject, QThreadPool, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 from PySide6.QtWidgets import QApplication
 
 from aedrova.browser.controller import Stopped
@@ -78,7 +78,9 @@ class BudDeviceWorker(QObject):
 
         job = Call(send)
         job.signals.result.connect(callback)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     def heartbeat(self):
         if self.live() and not self.beating:

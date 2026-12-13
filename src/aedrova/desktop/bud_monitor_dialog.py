@@ -9,7 +9,7 @@ in-between times such as 9:03 on the way to 9:30.
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QDate, QLocale, QRectF, QSize, Qt, QThreadPool, QTimer
+from PySide6.QtCore import QDate, QLocale, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QVBoxLayout, QWidget
 
@@ -344,7 +344,9 @@ class BudMonitorDialog(AppDialog):
                 done(result["value"])
 
         call.signals.result.connect(finished)
-        QThreadPool.globalInstance().start(call)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(call)
 
     def request(self, kind, operation, done):
         """One change or read at a time; errors are shown in the dialog's own words."""

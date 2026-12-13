@@ -7,7 +7,7 @@ import time
 import wave
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThreadPool, QTimer, Slot
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Slot
 from PySide6.QtGui import QColor, QPainter, QPalette
 from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QWidget
@@ -318,4 +318,6 @@ class Dictation(QObject):
         job = AccountJob(operation)
         self.job = job
         job.signals.finished.connect(completed)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)

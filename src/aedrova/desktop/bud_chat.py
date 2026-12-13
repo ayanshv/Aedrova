@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 from shiboken6 import isValid
@@ -196,7 +196,9 @@ class BudChat(AppDialog):
             self.profile_action.setVisible(bool(self.daily_tasks))
 
         self.daily_call.signals.result.connect(checked)
-        QThreadPool.globalInstance().start(self.daily_call)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.daily_call)
 
     def open_daily_update(self):
         from aedrova.desktop.bud_monitor_dialog import BudMonitorDialog
@@ -660,7 +662,9 @@ class BudChat(AppDialog):
             job.signals.reply.connect(lambda text: self.preview_reply(job, text))
             job.signals.progress.connect(lambda text: self.show_work(job, text))
             job.signals.finished.connect(lambda result: self.answered(question, result))
-            QThreadPool.globalInstance().start(job)
+            from aedrova.desktop.jobs import start as start_job
+
+            start_job(job)
 
         self.request(self.service.fork_for_context, ready)
 

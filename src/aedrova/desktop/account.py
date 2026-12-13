@@ -16,7 +16,6 @@ from PySide6.QtCore import (
     QSize,
     QStandardPaths,
     Qt,
-    QThreadPool,
     QTimer,
     Signal,
     Slot,
@@ -1694,7 +1693,9 @@ class AccountDialog(AppDialog):
         self.success = success
         self.job = AccountJob(operation)
         self.job.signals.finished.connect(self.finished_job)
-        QThreadPool.globalInstance().start(self.job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.job)
 
     @Slot(object, bool)
     def finished_job(self, result, ok):

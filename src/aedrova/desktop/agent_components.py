@@ -15,7 +15,6 @@ from PySide6.QtCore import (
     QRectF,
     QRunnable,
     Qt,
-    QThreadPool,
     QTimer,
     QVariantAnimation,
     Signal,
@@ -1719,7 +1718,9 @@ class BranchCard(QFrame):
         job.signals.done.connect(self.finished)
         job.signals.failed.connect(self.failed)
         self.job = job  # the signals live as long as the card
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     def finished(self, action, result):
         if action == "commit":

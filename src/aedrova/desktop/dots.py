@@ -6,7 +6,7 @@ from copy import deepcopy
 from datetime import datetime
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 
 from aedrova.desktop.bud_art import original_color
@@ -312,7 +312,9 @@ class DotDialog(AppDialog):
                 self.update_controls()
 
             job.signals.finished.connect(finished)
-            QThreadPool.globalInstance().start(job)
+            from aedrova.desktop.jobs import start as start_job
+
+            start_job(job)
 
         source_service = self.window.account_dialog.service
 

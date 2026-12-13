@@ -6,7 +6,7 @@ state line only changes when the server reports a different state.
 
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QRunnable, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
@@ -239,7 +239,9 @@ class BudTaskView(QWidget):
                 done(result)
 
         call.signals.result.connect(finished)
-        QThreadPool.globalInstance().start(call)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(call)
 
     def poll(self):
         if self.closed or self.settled:

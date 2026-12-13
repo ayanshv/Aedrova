@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from threading import Event
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer, Signal, Slot
+from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -172,7 +172,9 @@ class SlackHistoryDialog(AppDialog):
 
         job = Job(authorized)
         job.signals.finished.connect(self.finished_job)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     @Slot(object)
     def finished_job(self, result):
@@ -587,7 +589,9 @@ class SlackImportPanel(QWidget):
 
         job = Job(authorized)
         job.signals.finished.connect(self.finished_job)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     @Slot(object)
     def finished_job(self, result):

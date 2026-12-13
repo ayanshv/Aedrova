@@ -11,7 +11,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QRunnable, QTimer, Signal
 
 from aedrova.agents import run_request, toolchain
 from aedrova.agents.context import authorize
@@ -198,5 +198,7 @@ def deliver(window, work, *, stopping=False):
 
     job.signals.done.connect(lambda outcome: QTimer.singleShot(0, window, lambda: finish(outcome)))
     window._open_app_job = job  # the signals live as long as the job
-    QThreadPool.globalInstance().start(job)
+    from aedrova.desktop.jobs import start as start_job
+
+    start_job(job)
     return True

@@ -7,7 +7,7 @@ everyone else reads the same words without any controls.
 
 from datetime import UTC, datetime
 
-from PySide6.QtCore import Qt, QThreadPool
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -296,7 +296,9 @@ class BudProfileDialog(AppDialog):
                 done(result["value"])
 
         call.signals.result.connect(finished)
-        QThreadPool.globalInstance().start(call)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(call)
 
     def load(self):
         """The profile, then each section on its own: one slow section never holds the rest."""

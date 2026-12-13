@@ -9,7 +9,6 @@ from PySide6.QtCore import (
     QRectF,
     QRunnable,
     Qt,
-    QThreadPool,
     QTimer,
     QVariantAnimation,
     Signal,
@@ -552,7 +551,9 @@ class TeammatesDialog(AppDialog):
         self.suggest.setEnabled(False)
         self.role_job = RoleJob(role, binding(self.window).get("provider", "codex"))
         self.role_job.signals.finished.connect(lambda value: self.role_ready(role, value))
-        QThreadPool.globalInstance().start(self.role_job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.role_job)
 
     def role_ready(self, role, value):
         self.role_job = None

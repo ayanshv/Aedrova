@@ -564,7 +564,7 @@ def test_thinking_stays_mounted_through_auth_handoff_and_slow_reply(qtbot, tmp_p
     window.account_dialog.busy = True
     jobs = []
     monkeypatch.setattr(
-        "aedrova.desktop.dot_analysis.QThreadPool.start", lambda self, job: jobs.append(job)
+        "aedrova.desktop.jobs.QThreadPool.start", lambda self, job: jobs.append(job)
     )
     assert start_analysis(window, "Explain Python lists")
     before = window.agent_feed.status_row

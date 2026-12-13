@@ -134,9 +134,7 @@ def rows(change):
     old_spans = line_spans(old_text, change.path) if old else []
     new_spans = line_spans(new_text, change.path) if new else []
     numbered = []
-    matcher = difflib.SequenceMatcher(
-        None, old, new, autojunk=len(old) + len(new) > EXACT_LINES
-    )
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=len(old) + len(new) > EXACT_LINES)
     for operation, a, b, c, d in matcher.get_opcodes():
         if operation == "equal":
             for i, j in zip(range(a, b), range(c, d), strict=True):

@@ -7,7 +7,7 @@ told which part failed and Finish becomes Try again for that part alone. Nothing
 until Finish, and Skip for now sends nothing.
 """
 
-from PySide6.QtCore import Qt, QThreadPool, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -364,7 +364,9 @@ class BudWorkStep(QWidget):
                 self.settled()
 
         call.signals.result.connect(answered)
-        QThreadPool.globalInstance().start(call)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(call)
 
     def settled(self):
         self.busy = False

@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from PySide6.QtCore import QPoint, Qt, QThreadPool, QTimer, Slot
+from PySide6.QtCore import QPoint, Qt, QTimer, Slot
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QProgressBar, QVBoxLayout, QWidget
 
 from aedrova.agents.managed import ManagedClient, application_origin
@@ -63,7 +63,7 @@ class UsagePopover(QFrame):
                 wrap=True,
             )
         )
-        self.column=column
+        self.column = column
         self.setFixedWidth(300)
 
     def showEvent(self, event):  # noqa: N802
@@ -151,7 +151,9 @@ class WorkspaceUsage(QWidget):
         self.job = AccountJob(operation)
         self.job_scope = scope
         self.job.signals.finished.connect(self.loaded)
-        QThreadPool.globalInstance().start(self.job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.job)
 
     @Slot(object, bool)
     def loaded(self, data, ok):
@@ -193,7 +195,9 @@ class WorkspaceUsage(QWidget):
         self.job = AccountJob(operation)
         self.job_scope = scope
         self.job.signals.finished.connect(self.activated)
-        QThreadPool.globalInstance().start(self.job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.job)
 
     @Slot(object, bool)
     def activated(self, data, ok):
@@ -239,13 +243,19 @@ class WorkspaceUsage(QWidget):
             (five, self.reset_words(data.get("five_hour_reset_at"), short=True)),
             notes,
         )
-        if data.get("router") and self.scope and any(
-            m.get("workspace_id")==self.scope[2] and m.get("user_id")==self.scope[1]
-            and m.get("role") in ("owner","admin")
-            for m in self.window.account_dialog.snapshot.get("members",[])
+        if (
+            data.get("router")
+            and self.scope
+            and any(
+                m.get("workspace_id") == self.scope[2]
+                and m.get("user_id") == self.scope[1]
+                and m.get("role") in ("owner", "admin")
+                for m in self.window.account_dialog.snapshot.get("members", [])
+            )
         ):
             from PySide6.QtWidgets import QPushButton
-            button=QPushButton("Manage workspace models")
+
+            button = QPushButton("Manage workspace models")
             button.clicked.connect(self.manage_models)
             self.popover.column.addWidget(button)
         self.popover.adjustSize()
@@ -255,9 +265,10 @@ class WorkspaceUsage(QWidget):
 
     def manage_models(self):
         from aedrova.desktop.model_admin import ModelAdmin
+
         self.popover.close()
         if self.scope:
-            self.model_admin=ModelAdmin(self)
+            self.model_admin = ModelAdmin(self)
             self.model_admin.open()
 
     def set_state(self, text, *, used=None, detail=""):

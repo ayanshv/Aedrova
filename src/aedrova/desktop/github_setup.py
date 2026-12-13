@@ -4,7 +4,7 @@ import re
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, QThreadPool, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -127,7 +127,9 @@ class GitHubSetup(AppDialog):
         self.status.setText("Checking your GitHub connection…")
         self.job = Job(lambda: GitHub().api("GET", "user")["login"])
         self.job.signals.finished.connect(self.verified)
-        QThreadPool.globalInstance().start(self.job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.job)
 
     def detect(self):
         try:
@@ -158,7 +160,9 @@ class GitHubSetup(AppDialog):
             lambda: install(progress=self.progress.emit, cancelled=self.cancelled.is_set)
         )
         self.job.signals.finished.connect(self.installed)
-        QThreadPool.globalInstance().start(self.job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.job)
 
     @Slot(object)
     def installed(self, result):

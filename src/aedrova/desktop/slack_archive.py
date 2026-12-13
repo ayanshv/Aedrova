@@ -2,7 +2,7 @@
 
 import time
 
-from PySide6.QtCore import Qt, QThreadPool, Slot
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
 from aedrova.desktop.dialogs import label
@@ -49,7 +49,9 @@ class SlackArchiveList(QWidget):
         self.busy, self.workspace = True, workspace
         job = Job(lambda: service.slack_channels(str(workspace)))
         job.signals.finished.connect(self.loaded)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     @Slot(object)
     def loaded(self, result):

@@ -1,6 +1,6 @@
 """The composer displays models offered by the signed-in workspace's gateway."""
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QSizePolicy
 
@@ -384,4 +384,6 @@ def sync(window, *, force=False):
     job = CatalogJob(origin, service, window.workspace_id)
     job.signal.ready.connect(received)
     window._model_catalog_job = job
-    QThreadPool.globalInstance().start(job)
+    from aedrova.desktop.jobs import start as start_job
+
+    start_job(job)

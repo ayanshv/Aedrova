@@ -689,7 +689,6 @@ class BudIntro(QWidget):
 
     def check_tasks(self):
         """Learn early, off the GUI thread, whether the server runs Bud tasks."""
-        from PySide6.QtCore import QThreadPool
 
         from aedrova.desktop.bud_task_view import Call
 
@@ -706,7 +705,9 @@ class BudIntro(QWidget):
                 self.marks.set_count(5)
 
         call.signals.result.connect(answered)
-        QThreadPool.globalInstance().start(call)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(call)
 
     def added(self, row):
         """The Bud is in the workspace. With Bud tasks on, ask about its work first."""

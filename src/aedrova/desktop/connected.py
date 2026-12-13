@@ -1618,7 +1618,9 @@ class ConnectedDashboard(QObject):
             job.signals.finished.connect(
                 lambda result, ok: done(result if ok else {"error": "Upload interrupted. Retry."})
             )
-            self.upload_pool.start(job)
+            from aedrova.desktop.jobs import start as start_job
+
+            start_job(job, self.upload_pool)
 
         queued = self.enqueue(key, prepare, prepared, priority=True)
         if not queued:

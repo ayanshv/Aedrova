@@ -2,7 +2,7 @@
 
 import threading
 
-from PySide6.QtCore import Qt, QThreadPool, Slot
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
@@ -113,7 +113,9 @@ class ContextBrowser(AppDialog):
             self.jobs[generation] = job
             job.signals.finished.connect(self.loaded)
             job.signals.progress.connect(self.progress)
-            QThreadPool.globalInstance().start(job)
+            from aedrova.desktop.jobs import start as start_job
+
+            start_job(job)
 
         if not self.studio.window.connected.enqueue(
             ("context-browser", id(self), generation), connect, connected

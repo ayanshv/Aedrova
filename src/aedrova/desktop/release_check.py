@@ -2,7 +2,7 @@
 
 import sys
 
-from PySide6.QtCore import QThreadPool, QUrl
+from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QVBoxLayout
 
@@ -63,7 +63,9 @@ class ReleaseDialog(AppDialog):
         self.status.setText("Checking the verified release…")
         self.job = Job(lambda: check_release(self.origin, windows=self.windows))
         self.job.signals.finished.connect(self.completed)
-        QThreadPool.globalInstance().start(self.job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.job)
 
     def completed(self, result):
         self.check.setEnabled(True)

@@ -1461,8 +1461,10 @@ class AedrovaWindow(QMainWindow):
 
         def begin():
             build = getattr(self, "build_dialog", None)
-            if model and not getattr(self, "dot_query", None) and not (
-                build and (build.pending or build.background_transition)
+            if (
+                model
+                and not getattr(self, "dot_query", None)
+                and not (build and (build.pending or build.background_transition))
             ):
                 alternative = suggestion(picker.rows, model, candidate)
                 if alternative:

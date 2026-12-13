@@ -3,7 +3,7 @@
 import threading
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtCore import Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QDesktopServices, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QDialog,
@@ -285,7 +285,9 @@ class ReviewDialog(AppDialog):
 
             self.job = Job(authorized_operation)
             self.job.signals.finished.connect(self.job_finished)
-            QThreadPool.globalInstance().start(self.job)
+            from aedrova.desktop.jobs import start as start_job
+
+            start_job(self.job)
 
         if not self.window.connected.enqueue(("review", id(self)), connect, connected):
             self.job = None

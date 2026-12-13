@@ -2,7 +2,7 @@
 
 from urllib.parse import quote
 
-from PySide6.QtCore import Qt, QThreadPool, Slot
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
     QDialog,
     QLabel,
@@ -55,7 +55,9 @@ class ModelAdmin(QDialog):
 
         self.job = AccountJob(operation)
         self.job.signals.finished.connect(self.loaded if policy is None else self.saved)
-        QThreadPool.globalInstance().start(self.job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.job)
 
     @Slot(object, bool)
     def loaded(self, data, ok):

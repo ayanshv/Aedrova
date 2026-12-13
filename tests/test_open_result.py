@@ -79,7 +79,12 @@ def test_open_it_never_opens_unapplied_work_and_says_so(qtbot, tmp_path, monkeyp
     monkeypatch.setattr(LocalRunner, "run", run)
     assert start_background_build(window, "Build a page")
     queue = window.execution_queue
-    qtbot.waitUntil(lambda: queue.ledger.rows("u", "w")[0]["state"] == "completed", timeout=15000)
+    # Unchecked changes finish as needing review rather than completed; either way the work
+    # exists in its copy and has not been applied to the folder.
+    qtbot.waitUntil(
+        lambda: queue.ledger.rows("u", "w")[0]["state"] in ("completed", "needs_review"),
+        timeout=15000,
+    )
     opened, reply = opened_by(qtbot, window, monkeypatch, "@Aedrova open it")
     assert opened == [str(root)]
     assert "not in your folder yet" in reply and "index.html" in reply

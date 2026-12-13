@@ -29,7 +29,7 @@ OPEN_ONLY = re.compile(
 OPEN_ANSWER = re.compile(
     r'^In answer to your question "What should I open, the current project, '
     r'a specific file, or a link\?":\s*(?:the\s+)?'
-    r'(?P<name>[\w-]+(?:[ ]+[\w-]+){0,5})[.!?]*$',
+    r"(?P<name>[\w-]+(?:[ ]+[\w-]+){0,5})[.!?]*$",
     re.IGNORECASE,
 )
 
@@ -50,7 +50,8 @@ def unapplied(window, folder):
     if not user:
         return []
     for row in execution_queue(window).ledger.rows(str(user.id), window.workspace_id):
-        if row["state"] != "completed" or not row["project"]:
+        # A build that finished without passing checks waits for review; it is still unapplied.
+        if row["state"] not in ("completed", "needs_review") or not row["project"]:
             continue
         try:
             review = make_review(row["project"])

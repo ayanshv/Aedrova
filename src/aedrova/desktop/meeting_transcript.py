@@ -1,6 +1,6 @@
 """Permission-scoped transcript review. Provider text is never implicitly a decision."""
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
@@ -188,7 +188,9 @@ class TranscriptReview(AppDialog):
             self.enable_save()
 
         job.signals.result.connect(received)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     def loaded_meetings(self, rows):
         self.meetings.blockSignals(True)

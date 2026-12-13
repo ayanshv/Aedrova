@@ -3,7 +3,7 @@
 from collections import OrderedDict
 from html import escape
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -425,7 +425,9 @@ class Localizer(QObject):
         self.job.signals.finished.connect(
             lambda result, ok: finished(result if ok else {"error": True})
         )
-        QThreadPool.globalInstance().start(self.job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.job)
 
     def repaint_messages(self):
         for view in (self.window.messages, self.window.thread_messages):
@@ -545,7 +547,9 @@ def show_language_settings(window):
         window.language_install_job.signals.finished.connect(
             lambda result, ok: completed(bool(result) if ok else False)
         )
-        QThreadPool.globalInstance().start(window.language_install_job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(window.language_install_job)
 
     install.clicked.connect(install_languages)
     actions = QHBoxLayout()
@@ -618,7 +622,9 @@ def show_language_settings(window):
         window.language_save_job.signals.finished.connect(
             lambda result, ok: saved(result if ok else {"error": True})
         )
-        QThreadPool.globalInstance().start(window.language_save_job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(window.language_save_job)
 
     save.clicked.connect(apply)
     dialog.open()

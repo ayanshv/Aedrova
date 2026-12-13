@@ -4,7 +4,7 @@ import json
 import threading
 import time
 
-from PySide6.QtCore import QObject, Qt, QThreadPool, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QListWidget, QPlainTextEdit, QVBoxLayout
 from shiboken6 import isValid
 
@@ -127,7 +127,9 @@ class MeetingWrapup(AppDialog):
             self.changed()
 
         job.signals.result.connect(received)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     def load(self):
         def fetch():
@@ -314,7 +316,9 @@ def wait_for_group_leave(window, worker, current):
                 offer_wrapup(window, worker, value)
 
         job.signals.result.connect(received)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     timer.timeout.connect(tick)
     timer.start()

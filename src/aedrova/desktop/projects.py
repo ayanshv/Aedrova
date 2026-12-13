@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QRunnable, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -377,7 +377,9 @@ class ProjectDialog(AppDialog):
         self.status.setText("Checking repository access…")
         self.job = Job(lambda: GitHub().connection(repo))
         self.job.signals.finished.connect(self.checked)
-        QThreadPool.globalInstance().start(self.job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(self.job)
 
     @Slot(object)
     def checked(self, result):

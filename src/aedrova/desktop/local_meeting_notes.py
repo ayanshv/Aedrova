@@ -5,7 +5,7 @@ import threading
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -188,7 +188,9 @@ class LocalMeetingNotes(AppDialog):
                 )
 
         job.signals.result.connect(detected)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     def update_controls(self, *_):
         self.start.setEnabled(
@@ -247,7 +249,9 @@ class LocalMeetingNotes(AppDialog):
             self.update_controls()
 
         job.signals.result.connect(installed)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     def begin(self):
         try:
@@ -353,7 +357,9 @@ class LocalMeetingNotes(AppDialog):
         job = ReviewJob(operation, error="AI notes did not finish.")
         self.jobs.append(job)
         job.signals.result.connect(written)
-        QThreadPool.globalInstance().start(job)
+        from aedrova.desktop.jobs import start as start_job
+
+        start_job(job)
 
     def share(self):
         if self.shared:
