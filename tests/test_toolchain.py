@@ -72,3 +72,14 @@ def test_on_windows_tools_are_found_by_their_exe_or_cmd_names(tmp_path):
 def test_off_windows_an_exe_name_does_not_count(tmp_path):
     (tmp_path / "node.exe").write_text("")
     assert toolchain.detect([tmp_path], tools=("node",), windows=False)["node"] is None
+
+
+def test_build_shell_discovers_managed_node_without_inheriting_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(toolchain.Path, "home", lambda: tmp_path)
+    managed = tmp_path / ".nvm" / "versions" / "node" / "v22" / "bin"
+    managed.mkdir(parents=True)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    paths = toolchain.build_shell_path().split(os.pathsep)
+    assert str(managed) in paths
+    assert str(tmp_path) not in paths
+    assert paths[0] == "/usr/bin"

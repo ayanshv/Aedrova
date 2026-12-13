@@ -946,10 +946,10 @@ class LocalRunner:
         if self.managed and self.managed.provider != "codex":
             raise ValueError("Managed provider does not match this build.")
         windows = sys.platform == "win32"
+        from aedrova.agents.toolchain import build_shell_path
+
         shell_variables = {
-            "PATH": environment()["PATH"]
-            if windows
-            else "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+            "PATH": environment()["PATH"] if windows else build_shell_path(),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_SYSTEM": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",

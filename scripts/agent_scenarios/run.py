@@ -26,6 +26,7 @@ from PySide6.QtCore import QCoreApplication, Qt  # noqa: E402
 
 from aedrova.agents.context import WorkspaceContext  # noqa: E402
 from aedrova.agents.ledger import RunLedger  # noqa: E402
+from aedrova.agents.toolchain import build_shell_path  # noqa: E402
 from aedrova.desktop.builds import BuildJob  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -144,8 +145,13 @@ def unit_tests(repo):
 def npm_check(repo):
     steps = [[NPM, "install", "--no-audit", "--no-fund"], [NPM, "run", "build"], [NPM, "test"]]
     output = ""
+    env = os.environ.copy()
+    if sys.platform != "win32":
+        env["PATH"] = build_shell_path()
     for step in steps:
-        result = subprocess.run(step, cwd=repo, capture_output=True, text=True, encoding="utf-8")
+        result = subprocess.run(
+            step, cwd=repo, env=env, capture_output=True, text=True, encoding="utf-8"
+        )
         output += result.stdout + result.stderr
         if result.returncode:
             return {"exit": result.returncode, "tail": output[-400:]}
@@ -166,6 +172,8 @@ def last_failure():
 
 
 def judged(report, **checks):
+    if report.get("label") in {"debug", "recover", "meeting", "feature"}:
+        checks["verified_by_desktop"] = report["outcome"].get("verification") == "passed"
     report["checks"] = {name: bool(value) for name, value in checks.items()}
     report["passed"] = all(report["checks"].values())
     return report
@@ -400,7 +408,7 @@ def main():
             report = SCENARIOS[name](workdir)
         except Exception as error:  # noqa: BLE001 - a crashed scenario is a failed one
             report = {"passed": False, "error": f"{type(error).__name__}: {error}"}
-        report["provider_failure"] = last_failure()
+        report["provider_failure"] = None if report.get("passed") else last_failure()
         (out / f"{name}.json").write_text(
             json.dumps(report, indent=2, default=str, ensure_ascii=False), encoding="utf-8"
         )
@@ -411,8 +419,10 @@ def main():
         }
         print(json.dumps(summary["scenarios"][name]), flush=True)
     (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(json.dumps({k: v["passed"] for k, v in summary["scenarios"].items()}))
+    results = {k: v["passed"] for k, v in summary["scenarios"].items()}
+    print(json.dumps(results))
+    return 0 if all(results.values()) else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
