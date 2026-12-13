@@ -493,7 +493,8 @@ class ModelPanel(QFrame):
             border:none; border-radius:8px; }}
         #ModelPanel QPushButton:hover, #ModelPanel QComboBox:hover {{ background:{t.hover}; }}
         #ModelPanel QPushButton#ApplyModel {{ color:{t.accent_text}; font-weight:600; }}
-        #ModelPanel QLabel#EffortWarning {{ border:none; padding:0 0 0 2px; font-size:12px; color:{"#F7BD76" if t.name == "dark" else "#985006"}; }}
+        #ModelPanel QLabel#EffortWarning {{ border:none; padding:0 0 0 2px; font-size:12px;
+            color:{"#F7BD76" if t.name == "dark" else "#985006"}; }}
         #ModelPanel QLabel#EffortCaption {{ border:none; padding:0 0 0 2px; color:{t.secondary}; }}
         #ModelPanel QScrollBar:vertical {{ width:8px; margin:0; background:transparent; }}
         #ModelPanel QScrollBar::handle:vertical {{ background:{t.muted};
