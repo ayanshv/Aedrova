@@ -24,6 +24,7 @@ from aedrova.desktop.onboarding_art import AuroraSurface, Confetti, StageArt
 from aedrova.desktop.onboarding_motion import OnboardingStack
 from aedrova.desktop.permission_cards import pending_kinds
 from aedrova.desktop.theme import palette
+from aedrova.desktop.zen_opening import OpeningHero
 from aedrova.desktop.zen_setup import (
     ACCOUNT,
     GOAL,
@@ -404,34 +405,39 @@ class ZenOnboarding(AppDialog):
             QSizePolicy.Policy.Fixed,
         )
         self.surface.layout().invalidate()
+        if hasattr(self, "hero"):
+            self.hero.setGeometry(self.rect())
 
     def build_opener(self):
-        """The first screen: the mark, one sentence, one button. Nothing else."""
-        page = QWidget()
-        stack = QVBoxLayout(page)
-        stack.setContentsMargins(0, 0, 0, 0)
-        stack.setSpacing(10)
-        stack.addStretch(2)
-        self.opener_mark = BrandMark(72)
-        stack.addWidget(self.opener_mark, alignment=Qt.AlignmentFlag.AlignHCenter)
-        stack.addSpacing(22)
+        """The first screen: the mark, one sentence, one button, and Aedrova itself beneath.
+
+        The words and the workspace live on a layer over the whole window (OpeningHero); the
+        page kept in the stack is empty so the rest of setup is laid out exactly as before."""
+        self.opener_mark = BrandMark(60)
         self.opener_title = label("Your team, plus Agents.", "display", wrap=True)
         self.opener_title.setObjectName("ZenOpening")
         self.opener_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        stack.addWidget(self.opener_title)
-        self.opener_text = label("Chat, plan and build together.", "muted", wrap=True)
+        self.opener_text = label("Chat, plan and build together.", "muted")
+        self.opener_text.setObjectName("ZenOpeningText")
         self.opener_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        stack.addWidget(self.opener_text)
-        stack.addSpacing(26)
         self.begin = button("Get started", role="primary")
         self.begin.setObjectName("OnboardingContinue")
-        self.begin.setMinimumHeight(44)
-        self.begin.setFixedWidth(200)
+        self.begin.setMinimumHeight(46)
+        self.begin.setFixedWidth(196)
         self.begin.clicked.connect(self.activate)
-        stack.addWidget(self.begin, alignment=Qt.AlignmentFlag.AlignHCenter)
-        stack.addStretch(3)
         self.opening_pieces = (self.opener_mark, self.opener_title, self.opener_text, self.begin)
-        return page
+        self.hero = OpeningHero(
+            self,
+            (
+                (self.opener_mark, 26),
+                (self.opener_title, 14),
+                (self.opener_text, 32),
+                (self.begin, 0),
+            ),
+            anchor=self.begin,
+        )
+        self.hero.hide()
+        return QWidget()
 
     def next_highlight(self):
         if self.stage != WELCOME or not self.isVisible():
@@ -451,6 +457,8 @@ class ZenOnboarding(AppDialog):
         if hasattr(self, "art"):
             self.art.update()
             self.surface.update()
+        if hasattr(self, "hero"):
+            self.hero.set_dark(theme.name == "dark")
 
     def system_appearance_changed(self, *_):
         if self.theme_mode == "system":
@@ -539,6 +547,10 @@ class ZenOnboarding(AppDialog):
             self.slide_out(forward)
         self.stage = stage
         opening = stage == OPENING
+        if opening:
+            self.hero.arrive()
+        elif previous == OPENING:
+            self.hero.leave()
         self.top.setVisible(not opening)
         self.art.setVisible(not opening)
         # Signing in sits in the middle of its half; the other steps start from the top.

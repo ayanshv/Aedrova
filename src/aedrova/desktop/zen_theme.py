@@ -99,7 +99,9 @@ def onboarding_styles(theme):
             border-radius:8px;text-align:center;font-weight:600;padding:8px 18px;}}
         QPushButton#OnboardingContinue:focus {{border:2px solid rgba(255,255,255,0.75);}}
         QLabel#ZenHeading {{font-size:30px;font-weight:600;}}
-        QLabel#ZenOpening {{color:{theme.text};font-size:42px;font-weight:600;}}
+        QLabel#ZenOpening {{color:{theme.text};font-size:56px;font-weight:600;}}
+        QLabel#ZenOpeningText {{color:{theme.muted};font-size:18px;}}
+        QLabel#ZenOpening[compact="true"] {{font-size:42px;}}
         QLabel[role='muted'] {{color:{theme.muted};font-size:13px;}}
         QPushButton#OnboardingContinue:hover {{background:{theme.accent_text};}}
         QPushButton#OnboardingContinue:disabled {{background:{theme.surface};color:{theme.muted};}}
