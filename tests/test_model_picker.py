@@ -375,17 +375,33 @@ def test_effort_level_applies_without_closing_and_shows_in_pill(qtbot, tmp_path)
     panel.close()
 
 
-def test_effort_hidden_for_auto_and_models_without_levels(qtbot, tmp_path):
+def test_effort_is_shown_but_locked_for_auto_and_models_without_levels(qtbot, tmp_path):
     picker = effort_picker(qtbot, tmp_path)
     picker.show()
     picker.showPopup()
     panel = picker.panel
-    highlight(panel, 0)
-    assert not panel.reason.isVisibleTo(panel)
-    highlight(panel, 1)
-    assert not panel.reason.isVisibleTo(panel)
+    for index in (0, 1):
+        highlight(panel, index)
+        assert panel.reason.isVisibleTo(panel)
+        assert not panel.reason.slider.isEnabled()
+        assert panel.reason.caption.text() == "Effort · Auto"
+        assert "Pick a model" in panel.reason.slider.toolTip()
+        assert panel.reason.value() is None
+    highlight(panel, 2)
+    assert panel.reason.slider.isEnabled()
     panel.close()
     assert picker.label_text() == "Aedrova Auto"
+
+
+def test_effort_row_is_hidden_when_no_model_has_levels(qtbot, tmp_path):
+    picker = effort_picker(qtbot, tmp_path)
+    picker.set_catalog(
+        [{k: v for k, v in r.items() if k != "reasoning_efforts"} for r in EFFORT_ROWS]
+    )
+    picker.showPopup()
+    highlight(picker.panel, 0)
+    assert not picker.panel.reason.isVisibleTo(picker.panel)
+    picker.panel.close()
 
 
 def test_effort_is_remembered_per_model(qtbot, tmp_path):

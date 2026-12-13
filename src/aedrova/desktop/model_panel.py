@@ -295,6 +295,8 @@ class EffortSlider(QWidget):
         dark = t.name == "dark"
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            p.setOpacity(0.45)
         top = (self.height() - self.TRACK) / 2
         track = QRectF(0.5, top + 0.5, self.width() - 1, self.TRACK - 1)
         p.setPen(QPen(QColor(t.border), 1))
@@ -358,9 +360,20 @@ class EffortRow(QWidget):
         self.values = [None, *levels] if levels else []
         index = self.values.index(current) if current in self.values else 0
         self.slider.set_stops(len(self.values), index)
+        self.slider.setEnabled(True)
+        self.slider.setToolTip("")
         if self.values:
             self._show(index)
         self.setVisible(bool(levels))
+
+    def show_locked(self, stops=5):
+        """Auto, or a model without levels: keep the control in view, dimmed, so it is found."""
+        self.values = [None]
+        self.slider.set_stops(stops, 0)
+        self.slider.setEnabled(False)
+        self.slider.setToolTip("Pick a model to set its reasoning effort.")
+        self._show(0)
+        self.show()
 
     def levels(self):
         return list(self.values)
@@ -555,7 +568,11 @@ class ModelPanel(QFrame):
             if index == self.picker.currentIndex()
             else self.picker.remembered_effort(index)
         )
-        self.reason.set_levels(levels, current)
+        offered = [r.get("reasoning_efforts") for r in self.picker.rows[1:]]
+        if levels or not any(offered):
+            self.reason.set_levels(levels, current)
+        else:
+            self.reason.show_locked(1 + max(len(o or ()) for o in offered))
         # A level applies as soon as it is picked, so the panel needs no Done button.
         self.apply.hide()
 
