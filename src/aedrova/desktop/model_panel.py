@@ -1,10 +1,15 @@
-"""Search and compare eligible models without expanding the composer."""
+"""Choose a provider, then one of its models, without expanding the composer.
+
+The panel opens on Aedrova Auto, the recommended choice, and one row per provider. A provider
+row opens that provider's models, with a row back to the providers. Search looks across every
+provider and model.
+"""
 
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -17,7 +22,18 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QVBoxLayout,
+    QWidget,
 )
+
+KIND = Qt.ItemDataRole.UserRole + 1  # "provider", "back" or None for a model or header
+VENDOR = Qt.ItemDataRole.UserRole + 2
+
+HEADING = "Main agent model"
+SCOPE = "Changes apply to the main agent. Each Bud has independent model settings."
+AUTO_LINE = "Picks the right model for each task"
+AUTO_TIP = "Matches each task to a suitable model, balancing capability, speed and AI allowance."
+MANUAL = "Or choose a model"
+AUTO_HEIGHT, MODEL_HEIGHT, STEP_HEIGHT = 56, 46, 34
 
 MARKS = dict(
     zip(
@@ -67,6 +83,14 @@ def _mark(vendor, tint):
     return result
 
 
+def auto_line(picker):
+    """What Aedrova Auto does, in one line; a workspace without model tiers says its own."""
+    rows = picker.rows
+    if any(row.get("tier") for row in rows[1:]) or not rows:
+        return AUTO_LINE
+    return rows[0].get("description", AUTO_LINE)
+
+
 def colors(widget):
     from aedrova.desktop.theme import DARK, LIGHT
 
@@ -84,12 +108,22 @@ class Rows(QStyledItemDelegate):
         super().__init__(panel.models)
         self.panel = panel
 
+    def lit(self, opt):
+        """Grey under the pointer or on the row the arrow keys reached, not for being current."""
+        if opt.state & QStyle.StateFlag.State_MouseOver:
+            return True
+        return bool(opt.state & QStyle.StateFlag.State_Selected and self.panel.models.keyed)
+
     def paint(self, p, opt, idx):
         from aedrova.desktop.icons import icon
 
         t = self.panel.theme
         n = idx.data(Qt.ItemDataRole.UserRole)
         r = opt.rect
+        kind = idx.data(KIND)
+        if kind:
+            self.paint_step(p, opt, idx, kind)
+            return
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         font = QFont(opt.font)
@@ -97,6 +131,7 @@ class Rows(QStyledItemDelegate):
         font.setWeight(QFont.Weight.DemiBold if n is None else QFont.Weight.Medium)
         p.setFont(font)
         left = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+        right = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight
         if n is None:
             p.setPen(QColor(t.muted))
             p.drawText(r.adjusted(10, 4, 0, 0), left, idx.data())
@@ -104,43 +139,126 @@ class Rows(QStyledItemDelegate):
             return
         picker = self.panel.picker
         row = picker.rows[n]
-        if opt.state & (QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver):
+        if self.lit(opt):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(t.hover))
             p.drawRoundedRect(r, 8, 8)
         mark = idx.data(Qt.ItemDataRole.DecorationRole)
+        # Auto gets more air above its name and between its name and its description.
+        lift = 2 if n else 8
+        top = r.top() + lift + 10  # the first line's centre sits here
         if mark:
-            mark.paint(p, r.left() + 10, r.center().y() - 8, 16, 16)
+            mark.paint(p, r.left() + 10, top - 8, 16, 16)
         if n == picker.currentIndex():
             icon("check", t.accent).paint(p, r.right() - 23, r.center().y() - 8, 16, 16)
-        costly = bool(picker.itemData(n, Qt.ItemDataRole.ToolTipRole))
+        title = row.get("label", picker.itemText(n).split(" · ")[0]) if n else "Aedrova Auto"
+        first = QRectF(r.left() + 35, r.top() + lift, r.width() - 35 - 34, 20)
+        gap = 20 if n else 22
+        second = QRectF(r.left() + 35, first.top() + gap, r.width() - 35 - 34, r.height() - 26)
+        small = QFont(font)
+        small.setPixelSize(11)
+        if not n:
+            # Aedrova Auto: the name, a quiet Recommended tag and what it does.
+            p.setPen(QColor(t.text))
+            p.drawText(first, left, title)
+            tag = "Recommended"
+            small.setWeight(QFont.Weight.DemiBold)
+            p.setFont(small)
+            width = p.fontMetrics().horizontalAdvance(tag) + 12
+            font_width = QFontMetrics(font).horizontalAdvance(title)
+            pill = QRectF(first.left() + font_width + 8, first.center().y() - 8, width, 16)
+            tint = QColor(t.accent)
+            tint.setAlpha(36 if t.name == "dark" else 22)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(tint)
+            p.drawRoundedRect(pill, 8, 8)
+            p.setPen(QColor(t.accent_text))
+            p.drawText(pill, Qt.AlignmentFlag.AlignCenter, tag)
+            small.setWeight(QFont.Weight.Normal)
+            p.setFont(small)
+            p.setPen(QColor(t.secondary))
+            p.drawText(
+                second,
+                Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap,
+                auto_line(picker),
+            )
+            p.restore()
+            return
+        from aedrova.desktop.model_picker import usage_level
+
+        level = usage_level(row)
         tier = row.get("tier", "")
-        hint = "High usage" if costly else tier
+        p.setFont(small)
+        metrics = p.fontMetrics()
+        # First line: the name, with its usage level on the right.
+        usage = f"{level} usage"
+        p.setPen(
+            QColor(("#F7BD76" if t.name == "dark" else "#985006") if level == "High" else t.muted)
+        )
+        p.drawText(first, right, usage)
+        side = metrics.horizontalAdvance(usage)
+        # Second line: its tier and what it is for.
+        purpose = "  ·  ".join(part for part in (tier, row.get("description", "")) if part)
+        if purpose:
+            p.setPen(QColor(t.secondary))
+            p.drawText(
+                second.adjusted(0, -2, 0, 0),
+                Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft,
+                metrics.elidedText(purpose, Qt.TextElideMode.ElideRight, int(second.width())),
+            )
+        p.setFont(font)
+        p.setPen(QColor(t.text))
+        box = first.adjusted(0, 0, -side - 12, 0)
+        p.drawText(
+            box,
+            left,
+            p.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, int(box.width())),
+        )
+        p.restore()
+
+    def paint_step(self, p, opt, idx, kind):
+        """A provider row (mark, name, count and a chevron) or the row back to providers."""
+        from aedrova.desktop.icons import icon
+
+        t = self.panel.theme
+        r = opt.rect
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.lit(opt):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(t.hover))
+            p.drawRoundedRect(r, 8, 8)
+        font = QFont(opt.font)
+        font.setPixelSize(13)
+        font.setWeight(QFont.Weight.Medium)
+        p.setFont(font)
+        middle = r.center().y()
+        left = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+        right = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight
+        if kind == "back":
+            icon("chevron_left", t.muted).paint(p, r.left() + 8, middle - 8, 16, 16)
+            p.setPen(QColor(t.secondary))
+            p.drawText(r.adjusted(30, 0, 0, 0), left, idx.data())
+            p.restore()
+            return
+        mark = idx.data(Qt.ItemDataRole.DecorationRole)
+        if mark:
+            mark.paint(p, r.left() + 10, middle - 8, 16, 16)
+        icon("chevron_right", t.muted).paint(p, r.right() - 23, middle - 8, 16, 16)
+        count = idx.data(Qt.ItemDataRole.ToolTipRole) or ""
+        picker = self.panel.picker
+        chosen = picker.rows[picker.currentIndex()].get("vendor") if picker.currentIndex() else None
         font.setPixelSize(11)
         p.setFont(font)
-        w = p.fontMetrics().horizontalAdvance(hint)
-        p.setPen(QColor(("#F7BD76" if t.name == "dark" else "#985006") if costly else t.muted))
-        p.drawText(
-            r.adjusted(0, 0, -30, 0),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-            hint,
-        )
-        if costly and tier:
-            p.setPen(QColor(t.muted))
-            p.drawText(
-                r.adjusted(0, 0, -30 - w, 0),
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                tier + "  ·  ",
-            )
-            w += p.fontMetrics().horizontalAdvance(tier + "  ·  ")
+        p.setPen(QColor(t.muted))
+        p.drawText(r.adjusted(0, 0, -32, 0), right, count)
+        width = p.fontMetrics().horizontalAdvance(count)
+        if chosen == idx.data(VENDOR):
+            icon("check", t.accent).paint(p, r.right() - 54 - width, middle - 8, 16, 16)
         font.setPixelSize(13)
         p.setFont(font)
         p.setPen(QColor(t.text))
-        box = r.adjusted(35, 0, -40 - w, 0)
-        title = row.get("label", picker.itemText(n).split(" · ")[0])
-        p.drawText(
-            box, left, p.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, box.width())
-        )
+        p.drawText(r.adjusted(35, 0, -60 - width, 0), left, idx.data())
         p.restore()
 
 
@@ -148,6 +266,17 @@ class ModelList(QListWidget):
     """Keep trackpad momentum and wheel ticks inside the open picker."""
 
     wheel_remainder = 0
+    keyed = False  # the arrow keys moved the current row since the pointer last moved
+
+    def keyPressEvent(self, event):  # noqa: N802
+        self.keyed = True
+        super().keyPressEvent(event)
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        if self.keyed:
+            self.keyed = False
+            self.viewport().update()
+        super().mouseMoveEvent(event)
 
     def wheelEvent(self, event):  # noqa: N802
         event.accept()
@@ -163,7 +292,249 @@ class ModelList(QListWidget):
         bar.setValue(bar.value() - distance)
 
 
+RECENT_LIMIT = 3
+EXTRA_HIGH_WARNING = "Extra high uses much more of your allowance and takes longer to reply."
+LEVEL_NAMES = {
+    None: "Auto",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra high",
+}
+
+
+class EffortSlider(QWidget):
+    """A track of stops with a knob. The knob follows the pointer while it is down,
+    then settles on the nearest stop."""
+
+    changed = Signal(int)  # the stop under the knob while it moves
+    picked = Signal(int)  # the stop the user let go on
+
+    TRACK = 24
+    KNOB = 20
+    PAD = 2  # knob inset inside the track
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("EffortSlider")
+        self.setAccessibleName("Reasoning effort")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(self.TRACK + 4)
+        self.setMinimumWidth(150)
+        self.stops = 0
+        self.index = 0
+        self.knob = 0.0  # knob centre, in pixels
+        self.dragging = False
+        from PySide6.QtCore import QVariantAnimation
+
+        from aedrova.desktop import motion
+
+        self.settle = QVariantAnimation(self)
+        self.settle.setDuration(motion.RELEASE)
+        self.settle.setEasingCurve(motion.ease_out())
+        self.settle.valueChanged.connect(self._move_knob)
+
+    def count(self):
+        return self.stops
+
+    def set_stops(self, count, index):
+        self.stops = count
+        self.index = max(0, min(index, count - 1))
+        self.settle.stop()
+        self.knob = self.stop_x(self.index)
+        self.update()
+
+    def stop_x(self, index):
+        left = self.PAD + self.KNOB / 2 + 1
+        right = self.width() - left
+        if self.stops < 2:
+            return int(left)
+        return int(round(left + (right - left) * index / (self.stops - 1)))
+
+    def nearest(self, x):
+        if self.stops < 2:
+            return 0
+        return min(range(self.stops), key=lambda i: abs(self.stop_x(i) - x))
+
+    def _clamp(self, x):
+        return max(self.stop_x(0), min(x, self.stop_x(self.stops - 1)))
+
+    def _move_knob(self, x):
+        self.knob = float(x)
+        self.update()
+
+    def go(self, index, *, emit=True):
+        from aedrova.desktop import motion
+
+        index = max(0, min(index, self.stops - 1))
+        target = self.stop_x(index)
+        self.settle.stop()
+        if motion.reduced() or not self.isVisible():
+            self._move_knob(target)
+        else:
+            self.settle.setStartValue(float(self.knob))
+            self.settle.setEndValue(float(target))
+            self.settle.start()
+        moved = index != self.index
+        self.index = index
+        self.changed.emit(index)
+        if emit and moved:
+            self.picked.emit(index)
+
+    def resizeEvent(self, event):  # noqa: N802
+        self.settle.stop()
+        self.knob = self.stop_x(self.index)
+        super().resizeEvent(event)
+
+    def mousePressEvent(self, event):  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton or not self.stops:
+            return
+        self.settle.stop()
+        self.dragging = True
+        self._move_knob(self._clamp(event.position().x()))
+        self.changed.emit(self.nearest(self.knob))
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        if self.dragging:
+            # Direct manipulation: the knob is the pointer, no easing.
+            self._move_knob(self._clamp(event.position().x()))
+            self.changed.emit(self.nearest(self.knob))
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        if self.dragging:
+            self.dragging = False
+            self.go(self.nearest(self._clamp(event.position().x())))
+
+    def keyPressEvent(self, event):  # noqa: N802
+        step = {
+            Qt.Key.Key_Left: self.index - 1,
+            Qt.Key.Key_Down: self.index - 1,
+            Qt.Key.Key_Right: self.index + 1,
+            Qt.Key.Key_Up: self.index + 1,
+            Qt.Key.Key_Home: 0,
+            Qt.Key.Key_End: self.stops - 1,
+        }.get(event.key())
+        if step is None or not self.stops:
+            super().keyPressEvent(event)
+            return
+        self.go(step)
+
+    def paintEvent(self, event):  # noqa: N802
+        t = colors(self)
+        dark = t.name == "dark"
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            p.setOpacity(0.45)
+        top = (self.height() - self.TRACK) / 2
+        track = QRectF(0.5, top + 0.5, self.width() - 1, self.TRACK - 1)
+        p.setPen(QPen(QColor(t.border), 1))
+        p.setBrush(QColor(t.hover))
+        p.drawRoundedRect(track, self.TRACK / 2, self.TRACK / 2)
+        p.setPen(Qt.PenStyle.NoPen)
+        centre = self.height() / 2
+        # The accent fills the track up to the knob, so the chosen level reads as an amount.
+        filled = QRectF(track.left(), track.top(), self.knob + self.KNOB / 2 + 1, track.height())
+        p.setBrush(QColor(t.accent))
+        p.drawRoundedRect(filled, self.TRACK / 2, self.TRACK / 2)
+        for i in range(self.stops):
+            on_fill = self.stop_x(i) < self.knob
+            dot = QColor("#ffffff") if on_fill else QColor(t.muted)
+            if on_fill:
+                dot.setAlpha(110)
+            p.setBrush(dot)
+            p.drawEllipse(QPointF(self.stop_x(i), centre), 2.5, 2.5)
+        knob = QRectF(self.knob - self.KNOB / 2, centre - self.KNOB / 2, self.KNOB, self.KNOB)
+        shadow = QColor(0, 0, 0, 90 if dark else 40)
+        p.setBrush(shadow)
+        p.drawEllipse(knob.translated(0, 1).adjusted(-0.5, -0.5, 0.5, 0.5))
+        p.setBrush(QColor("#ffffff"))
+        p.drawEllipse(knob)
+
+
+class EffortRow(QWidget):
+    """Reasoning effort for the chosen model, shown in the composer's effort popover."""
+
+    picked = Signal(object)
+    inline = True  # its own caption and warning; a host showing them itself turns this off
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("EffortRow")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
+        layout = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        column.addLayout(layout)
+        self.warning = QLabel(EXTRA_HIGH_WARNING)
+        self.warning.setObjectName("EffortWarning")
+        self.warning.setWordWrap(True)
+        self.warning.hide()
+        column.addWidget(self.warning)
+        self.caption = QLabel("Effort")
+        self.caption.setObjectName("EffortCaption")
+        # Room for the longest level, so the track does not shift while dragging.
+        self.caption.setMinimumWidth(
+            self.caption.fontMetrics().horizontalAdvance("Effort · Extra high") + 6
+        )
+        self.slider = EffortSlider()
+        layout.addWidget(self.caption)
+        layout.addWidget(self.slider, 1)
+        self.values = []
+        self.slider.changed.connect(self._show)
+        self.slider.picked.connect(lambda i: self.picked.emit(self.values[i]))
+
+    def _show(self, index):
+        name = LEVEL_NAMES.get(self.values[index], str(self.values[index]))
+        self.caption.setText("Effort · " + name)
+        self.slider.setAccessibleDescription(
+            name + (". " + EXTRA_HIGH_WARNING if self.values[index] == "xhigh" else "")
+        )
+        self.warning.setVisible(self.inline and self.values[index] == "xhigh")
+
+    def set_levels(self, levels, current):
+        self.values = [None, *levels] if levels else []
+        index = self.values.index(current) if current in self.values else 0
+        self.slider.set_stops(len(self.values), index)
+        self.slider.setEnabled(True)
+        self.slider.setToolTip("")
+        if self.values:
+            self._show(index)
+        self.setVisible(bool(levels))
+
+    def show_locked(self, stops=5):
+        """Auto, or a model without levels: keep the control in view, dimmed, so it is found."""
+        self.values = [None]
+        self.slider.set_stops(stops, 0)
+        self.slider.setEnabled(False)
+        self.slider.setToolTip("Pick a model to set its reasoning effort.")
+        self._show(0)
+        self.show()
+
+    def levels(self):
+        return list(self.values)
+
+    def labels(self):
+        return [LEVEL_NAMES.get(v, str(v)) for v in self.values]
+
+    def value(self):
+        return self.values[self.slider.index] if self.values else None
+
+    def choose(self, level):
+        if level in self.values:
+            self.slider.go(self.values.index(level), emit=False)
+
+    def click(self, level):
+        if level in self.values:
+            self.slider.go(self.values.index(level))
+
+
 class ModelPanel(QFrame):
+    vendor = None  # the provider whose models are shown; None shows the providers
+
     def __init__(self, picker):
         super().__init__(picker, Qt.WindowType.Popup)
         self.picker = picker
@@ -180,8 +551,12 @@ class ModelPanel(QFrame):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search models or providers")
         self.search.setClearButtonEnabled(True)
-        self.scope = QLabel("Main agent only · Each Bud has its own model")
-        self.scope.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # One heading for the panel; its subtitle says what the choice reaches, once.
+        self.heading = QLabel(HEADING)
+        self.heading.setObjectName("PanelHeading")
+        self.scope = QLabel(SCOPE)
+        self.scope.setObjectName("PanelScope")
+        self.scope.setWordWrap(True)
         self.models = ModelList()
         self.models.setFrameShape(QFrame.Shape.NoFrame)
         self.search.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)
@@ -198,25 +573,21 @@ class ModelPanel(QFrame):
         self.detail.setWordWrap(True)
         self.detail.setMinimumHeight(32)
         self.detail.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.heading)
+        layout.addWidget(self.scope)
+        layout.addSpacing(6)
         for widget in (self.search, self.models, self.detail):
             layout.addWidget(widget)
         bottom = QHBoxLayout()
-        from aedrova.desktop.controls import ChoiceBox
-
-        self.reason = ChoiceBox()
-        self.reason.setFixedHeight(28)
-        self.reason.setAccessibleName("Reasoning effort")
         self.apply = QPushButton("Done")
         self.apply.setObjectName("ApplyModel")
         self.favorite = QPushButton("☆")
         self.favorite.setAccessibleName("Toggle favorite model")
         self.favorite.clicked.connect(self.toggle)
         bottom.addWidget(self.favorite)
-        bottom.addWidget(self.reason)
         bottom.addStretch()
         bottom.addWidget(self.apply)
         layout.addLayout(bottom)
-        layout.addWidget(self.scope)
         self.models.currentItemChanged.connect(self.describe)
         self.models.itemClicked.connect(self.accept)
         self.models.itemActivated.connect(self.accept)
@@ -242,7 +613,6 @@ class ModelPanel(QFrame):
                 icon("search", t.muted), QLineEdit.ActionPosition.LeadingPosition
             )
         self.search_icon.setIcon(icon("search", t.muted))
-        self.search.setPlaceholderText("Search main agent models")
         self.setStyleSheet(f"""
         QFrame#ModelPanel {{ background:transparent; border:none; }}
         #ModelPanel QListWidget, #ModelPanel QListWidget::item {{
@@ -253,9 +623,16 @@ class ModelPanel(QFrame):
             border-top:1px solid {t.border}; background:transparent; }}
         #ModelPanel QPushButton, #ModelPanel QComboBox {{ background:transparent;
             color:{t.secondary}; padding:3px 8px; font-size:12px; min-height:20px;
-            border:none; border-radius:7px; }}
+            border:none; border-radius:8px; }}
         #ModelPanel QPushButton:hover, #ModelPanel QComboBox:hover {{ background:{t.hover}; }}
         #ModelPanel QPushButton#ApplyModel {{ color:{t.accent_text}; font-weight:600; }}
+        #ModelPanel QLabel#EffortWarning {{ border:none; padding:0 0 0 2px; font-size:12px;
+            color:{"#F7BD76" if t.name == "dark" else "#985006"}; }}
+        #ModelPanel QLabel#PanelHeading {{ border:none; padding:0 2px; color:{t.text};
+            font-size:13px; font-weight:600; }}
+        #ModelPanel QLabel#PanelScope {{ border:none; padding:0 2px; color:{t.muted};
+            font-size:11px; }}
+        #ModelPanel QLabel#EffortCaption {{ border:none; padding:0 0 0 2px; color:{t.secondary}; }}
         #ModelPanel QScrollBar:vertical {{ width:8px; margin:0; background:transparent; }}
         #ModelPanel QScrollBar::handle:vertical {{ background:{t.muted};
             border-radius:4px; min-height:26px; }}
@@ -266,16 +643,107 @@ class ModelPanel(QFrame):
     def wheelEvent(self, event):  # noqa: N802
         self.models.wheelEvent(event)
 
+    def vendors(self):
+        """Providers in catalog order, with how many models each offers."""
+        counts = {}
+        for row in self.picker.rows[1:]:
+            if row.get("vendor"):
+                counts[row["vendor"]] = counts.get(row["vendor"], 0) + 1
+        return counts
+
+    def open_vendor(self, vendor):
+        self.vendor = vendor
+        self.search.clear()
+        self.filter("")
+        if vendor is None:
+            # Land back on the provider just left, so the keyboard keeps its place.
+            for i in range(self.models.count()):
+                if self.models.item(i).data(VENDOR) == getattr(self, "left", None):
+                    self.models.setCurrentRow(i)
+        self.left = vendor
+
+    def step_item(self, text, kind, vendor=None):
+        item = QListWidgetItem(text, self.models)
+        item.setData(KIND, kind)
+        item.setData(VENDOR, vendor)
+        item.setSizeHint(QSize(0, STEP_HEIGHT))
+        return item
+
     def filter(self, query):
         self.models.wheel_remainder = 0
+        self.models.keyed = False
         self.models.scrollToTop()
         self.models.clear()
+        vendors = self.vendors()
+        if query.strip() or len(vendors) < 2:
+            self.vendor = None if len(vendors) < 2 else self.vendor
+            return self.listing(query)
+        if self.vendor not in vendors:
+            self.vendor = None
+        if self.vendor is None:
+            return self.providers(vendors)
+        return self.listing("", only=self.vendor)
+
+    def providers(self, vendors):
+        # Each row already says how many models it has; the providers get the room instead.
+        self.detail.hide()
+        self.auto_item()
+        self.header(MANUAL)
+        for vendor, count in vendors.items():
+            item = self.step_item(vendor, "provider", vendor)
+            item.setIcon(_mark(vendor, self.theme.text if self.theme.name == "dark" else ""))
+            item.setToolTip(f"{count} model" + ("" if count == 1 else "s"))
+        current = self.picker.currentIndex()
+        chosen = self.picker.rows[current].get("vendor") if current else None
+        row = list(vendors).index(chosen) + 2 if chosen in vendors else 0
+        self.models.setCurrentRow(row)
+        self.apply.setEnabled(True)
+        self.apply.hide()
+        self.favorite.hide()
+        # Fill in the footer for whichever row starts highlighted.
+        self.describe(self.models.currentItem())
+
+    def auto_item(self):
+        auto = QListWidgetItem(self.picker.itemText(0), self.models)
+        auto.setSizeHint(QSize(0, AUTO_HEIGHT))
+        auto.setIcon(model_icon(self.picker, 0, self.theme))
+        auto.setData(Qt.ItemDataRole.UserRole, 0)
+        auto.setToolTip(
+            f"{AUTO_TIP} {self.picker.rows[0].get('description', '')}"
+            " You can still choose a model yourself."
+        )
+        return auto
+
+    def header(self, text):
+        header = QListWidgetItem(text, self.models)
+        header.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        header.setSizeHint(QSize(0, 26))
+        return header
+
+    def listing(self, query, only=None):
+        from aedrova.desktop.model_picker import USAGE_TIPS, usage_level
+
+        self.detail.show()
+        if only:
+            self.step_item("All providers", "back")
+        needle = query.strip().casefold()
+        if needle and not only:
+            # Providers whose name matches come first, so a provider can be found by name too.
+            for name, count in self.vendors().items():
+                if needle in name.casefold():
+                    item = self.step_item(name, "provider", name)
+                    item.setIcon(_mark(name, self.theme.text if self.theme.name == "dark" else ""))
+                    item.setToolTip(f"{count} model" + ("" if count == 1 else "s"))
         vendor = None
         current = first = None
         indexes = list(range(len(self.picker.rows)))
-        if not query:
+        if only:
+            indexes = [i for i in indexes if i and self.picker.rows[i].get("vendor") == only]
+        if not query and not only:
             for name in ("Recent", "Favorites"):
                 keys = self.picker.read_list(name)
+                if name == "Recent":
+                    keys = keys[:RECENT_LIMIT]
                 matches = [
                     i
                     for key in keys
@@ -292,20 +760,20 @@ class ModelPanel(QFrame):
             tier = row.get("tier", "")
             if query.strip().casefold() not in f"{group} {label} {tier}".casefold():
                 continue
-            if group and vendor != group:
+            if group and vendor != group and not only:
                 vendor = group
-                header = QListWidgetItem(group, self.models)
-                header.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                header.setSizeHint(QSize(0, 30))
-                font = header.font()
-                font.setBold(True)
-                header.setFont(font)
-            item = QListWidgetItem(label + (f"   ·   {tier}" if tier else ""))
-            item.setSizeHint(QSize(0, 33))
-            item.setIcon(model_icon(self.picker, index, self.theme))
-            item.setData(Qt.ItemDataRole.UserRole, index)
-            item.setToolTip(row.get("description", label))
-            self.models.addItem(item)
+                self.header(group)
+            if not index:
+                item = self.auto_item()
+            else:
+                item = QListWidgetItem(row.get("label", label))
+                item.setSizeHint(QSize(0, MODEL_HEIGHT))
+                item.setIcon(model_icon(self.picker, index, self.theme))
+                item.setData(Qt.ItemDataRole.UserRole, index)
+                purpose = row.get("description", "")
+                tip = USAGE_TIPS[usage_level(row)]
+                item.setToolTip(f"{purpose}\n{tip}" if purpose else tip)
+                self.models.addItem(item)
             if first is None:
                 first = item
             if index == self.picker.currentIndex() and current is None:
@@ -316,11 +784,16 @@ class ModelPanel(QFrame):
             self.apply.hide()
         if first is None:
             self.detail.setText("No matching models")
-            self.reason.hide()
             self.favorite.hide()
 
     def describe(self, item):
         if item is None:
+            return
+        if item.data(KIND):
+            vendor = item.data(VENDOR)
+            self.detail.setText(f"{item.toolTip()} from {vendor}" if vendor else "")
+            for control in (self.apply, self.favorite):
+                control.hide()
             return
         index = item.data(Qt.ItemDataRole.UserRole)
         if index is None:
@@ -333,17 +806,15 @@ class ModelPanel(QFrame):
         )
         if warning := self.picker.itemData(index, Qt.ItemDataRole.ToolTipRole):
             text = warning
+        if index:
+            from aedrova.desktop.model_picker import USAGE_TIPS, usage_level
+
+            # The row already says what the model is for; the footer explains its usage.
+            text = USAGE_TIPS[usage_level(row)]
         self.detail.setText(text)
-        self.reason.clear()
-        self.reason.addItem("Reasoning · Auto", None)
-        for level in row.get("reasoning_efforts", []):
-            self.reason.addItem(
-                "Reasoning · " + {"xhigh": "Extra high"}.get(level, level.title()), level
-            )
-        if index == self.picker.currentIndex() and self.picker.effort:
-            self.reason.setCurrentIndex(max(0, self.reason.findData(self.picker.effort)))
-        self.reason.setVisible(self.reason.count() > 1)
-        self.apply.setVisible(self.reason.count() > 1)
+        # A click picks the model, so the panel needs no Done button. Effort is set from the
+        # composer's effort chip.
+        self.apply.hide()
 
     def toggle(self):
         item = self.models.currentItem()
@@ -358,6 +829,10 @@ class ModelPanel(QFrame):
             self.favorite.setText("★" if key in keys else "☆")
 
     def accept(self, clicked=None):
+        item = clicked if isinstance(clicked, QListWidgetItem) else self.models.currentItem()
+        if item is not None and item.data(KIND):
+            self.open_vendor(item.data(VENDOR) if item.data(KIND) == "provider" else None)
+            return
         if isinstance(clicked, QListWidgetItem) and clicked.data(Qt.ItemDataRole.UserRole) is None:
             return
         item = self.models.currentItem()
@@ -366,14 +841,16 @@ class ModelPanel(QFrame):
         if index:
             key = self.picker.rows[index]["id"]
             recent = [key] + [k for k in self.picker.read_list("Recent") if k != key]
-            self.picker.write_list("Recent", recent[:3])
+            self.picker.write_list("Recent", recent[:RECENT_LIMIT])
+        # Picking a model closes the panel; the model brings back the effort last set for it.
         self.picker.setCurrentIndex(index)
-        self.picker.effort = self.reason.currentData()
         self.close()
         self.picker.activated.emit(index)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape:
+        if event.key() == Qt.Key.Key_Escape and self.vendor and not self.search.text():
+            self.open_vendor(None)  # Escape steps back to the providers before it closes
+        elif event.key() == Qt.Key.Key_Escape:
             self.close()
         elif event.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up) and self.search.hasFocus():
             self.models.setFocus()

@@ -2328,6 +2328,9 @@ class Composer(QFrame):
         self.models = ModelPicker()
         bottom.addStretch()
         bottom.addWidget(self.models)
+        # Effort for the chosen model, one click away; shown only when the model has levels.
+        bottom.addWidget(self.models.chip)
+        self.models.chip.sync()
         bottom.addSpacing(2)
         self.send = SpringButton("Reply" if thread else "Send")
         self.send.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)

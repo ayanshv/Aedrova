@@ -145,12 +145,27 @@ def test_activity_failure_does_not_break_build(qtbot, tmp_path, monkeypatch, cap
 
 
 @pytest.mark.usefixtures("agent_decides_to_build")
+def stays(window, service, **fields):
+    """Mark the conversation on the server too, so a refresh during the build keeps it."""
+    original, channel = service.snapshot, window.channel_id
+
+    def snapshot(*args, **kwargs):
+        data = original(*args, **kwargs)
+        for row in data["channels"]:
+            if row["id"] == channel:
+                row.update(fields)
+        return data
+
+    service.snapshot = snapshot
+
+
 def test_private_build_activity_is_private(qtbot, tmp_path, monkeypatch):
     window, service, _ = configured(qtbot, tmp_path, monkeypatch)
     api = FakeApi()
     use_api(monkeypatch, api)
     builds_hello(monkeypatch)
     # The request comes from a direct conversation.
+    stays(window, service, kind="group_dm")
     window.store.channel(window.workspace_id, window.channel_id).direct = True
     assert start_background_build(window, "Build hello")
     dialog = window.build_dialog
@@ -284,6 +299,7 @@ def test_private_channel_build_activity_is_private(qtbot, tmp_path, monkeypatch)
     api = FakeApi()
     use_api(monkeypatch, api)
     builds_hello(monkeypatch)
+    stays(window, service, private=True)
     window.store.channel(window.workspace_id, window.channel_id).private = True
     assert start_background_build(window, "Build hello")
     dialog = window.build_dialog
