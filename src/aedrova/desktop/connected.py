@@ -1392,6 +1392,20 @@ class ConnectedDashboard(QObject):
 
         choose(self.account.snapshot)
 
+    def draft_publisher(self, path, parent=None):
+        """What Send does with a staged file: upload it to the conversation it was staged in."""
+        channel = self.window.channel_id
+        if not self.active or not channel:
+            return None
+
+        def publish():
+            if self.window.channel_id != channel:
+                self.window.notify("Return to the original conversation to send this file.")
+                return
+            self.upload(path, parent=parent)
+
+        return publish
+
     def upload(self, path=None, *, parent=None, voice_data=None, completed=None, cancelled=None):
         if not self.active or not self.window.channel_id:
             return
@@ -1415,19 +1429,8 @@ class ConnectedDashboard(QObject):
             if len(paths) > 10:
                 self.window.notify("Choose up to 10 files at a time.")
                 return False
-            for selected in paths:
-                from aedrova.desktop.attachment_draft import stage
-
-                composer = self.window.thread_composer if parent else self.window.composer
-                channel = self.window.channel_id
-
-                def publish(path=selected, thread=parent, captured=channel):
-                    if self.window.channel_id != captured:
-                        self.window.notify("Return to the original conversation to send this file.")
-                        return
-                    self.upload(path, parent=thread)
-
-                stage(composer, selected, publish)
+            composer = self.window.thread_composer if parent else self.window.composer
+            composer.stage_files(paths)
             return bool(paths)
         if not path:
             return

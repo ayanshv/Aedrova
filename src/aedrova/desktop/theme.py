@@ -437,11 +437,30 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QFrame#Composer QPushButton#AskAgent:hover {{ color: {t.text}; }}
     QFrame#Composer QComboBox#AgentPermissions[permissionMode="full"] {{
         color: {permission_ink}; }}
-    QLabel#AttachmentImagePreview {{ background: {t.preview}; border-radius: 8px;
-        padding: {0 if white else 3}px; }}
-    QFrame#AttachmentDraft {{ background: {"transparent" if white else t.surface};
-        border: {"none" if white else "1px solid " + t.border};
-        border-radius: 8px; }}
+    QScrollArea#AttachmentScroll, QWidget#AttachmentRow {{ background: transparent; }}
+    QFrame#AttachmentImageCard {{ background: {t.surface if white else "#161616"};
+        border: 1px solid {t.border}; border-radius: 16px; }}
+    QLabel#AttachmentImagePreview {{ background: transparent; border: none; }}
+    QFrame#AttachmentTextCard {{ background: {t.bg if white else t.hover};
+        border: 1px solid {t.border}; border-radius: 12px; }}
+    QLabel#AttachmentTile {{ background: {t.text if white else "#161616"};
+        border: none; border-radius: 12px; }}
+    QLabel#AttachmentTitle {{ color: {t.text}; background: transparent; font-size: 15px;
+        font-weight: 600; }}
+    QLabel#AttachmentKind {{ color: {t.muted}; background: transparent; font-size: 13px; }}
+    QPushButton#AttachmentReveal {{ color: {t.muted}; background: transparent; border: none;
+        padding: 0; min-height: 0; font-size: 13px; text-decoration: underline; }}
+    QPushButton#AttachmentReveal:hover {{ color: {t.text}; }}
+    QPushButton#AttachmentRemove {{ color: #FFFFFF; background: rgba(0, 0, 0, 140);
+        border: none; border-radius: 12px; padding: 0; min-height: 0; min-width: 0;
+        font-size: 14px; font-weight: 600; }}
+    QPushButton#AttachmentRemove:hover {{ background: rgba(0, 0, 0, 200); }}
+    QFrame#AttachmentImageCard QPushButton#AttachmentRemove {{ color: #FFFFFF; padding: 0;
+        text-align: center; }}
+    QFrame#AttachmentTextCard QPushButton#AttachmentRemove {{ color: {t.muted};
+        background: transparent; }}
+    QFrame#AttachmentTextCard QPushButton#AttachmentRemove:hover {{ color: {t.text};
+        background: {t.hover if white else t.border}; }}
     QLabel#ComposerCue {{ color: {t.muted}; font-size: 12px; font-weight: 500; padding-left: 8px; }}
     QWidget#WorkspaceTools QPushButton {{ padding: 5px 9px; font-size: 12px; min-height: 22px; }}
     QLabel#SpaceSymbol {{ color: {t.link}; font-size: 20px; }}
