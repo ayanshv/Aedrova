@@ -1,7 +1,7 @@
 """The composer displays models offered by the signed-in workspace's gateway."""
 
-from PySide6.QtCore import QEvent, QObject, QRunnable, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QEvent, QObject, QRect, QRunnable, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import QApplication, QSizePolicy
 
 from aedrova.agents.managed import ManagedClient, application_ai_origin
@@ -149,7 +149,8 @@ class ModelPicker(ChoiceBox):
 
     def sizeHint(self):  # noqa: N802
         text = self.label_text()
-        return QSize(min(248, self.fontMetrics().horizontalAdvance(text) + 62), 30)
+        lock = 18 if self.locked else 0
+        return QSize(min(248 + lock, self.fontMetrics().horizontalAdvance(text) + 62 + lock), 30)
 
     def minimumSizeHint(self):  # noqa: N802
         return QSize(36, 30)
@@ -172,21 +173,47 @@ class ModelPicker(ChoiceBox):
         font.setWeight(font.Weight.Medium)
         painter.setFont(font)
         mark = model_icon(self, self.currentIndex(), t)
-        gap = 22 if not mark.isNull() else 0
-        available = self.width() - 32 - gap
         metrics = painter.fontMetrics()
-        if available >= metrics.horizontalAdvance("Auto"):
-            text = self.label_text(metrics, available)
-            x = self.width() - 23 - metrics.horizontalAdvance(text)
-            mark.paint(painter, x - gap, 7, 16, 16)
+        text, x = self._layout(metrics, not mark.isNull())
+        if text:
             painter.drawText(
                 self.rect().adjusted(x, 0, -23, 0),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                 text,
             )
-        else:
-            mark.paint(painter, max(0, (self.width() - 36) // 2), 7, 16, 16)
+        mark.paint(painter, self.mark_rect(metrics))
+        if self.locked:
+            icon("lock", color).paint(painter, self.lock_rect(metrics))
         icon("chevron", color).paint(painter, self.width() - 21, 8, 14, 14)
+
+    @property
+    def locked(self):
+        """Free plans can't choose a model; a lock sits left of the Aedrova mark."""
+        return not self.isEnabled() and self.count() == 1
+
+    def _layout(self, metrics, has_mark=True):
+        gap = 22 if has_mark else 0
+        lock = 18 if self.locked else 0
+        available = self.width() - 32 - gap - lock
+        if available < metrics.horizontalAdvance("Auto"):
+            return "", max(lock, (self.width() - 36 + lock) // 2) + gap
+        text = self.label_text(metrics, available)
+        return text, self.width() - 23 - metrics.horizontalAdvance(text)
+
+    def mark_rect(self, metrics=None):
+        metrics = metrics or self._paint_metrics()
+        _, x = self._layout(metrics)
+        return QRect(x - 22, 7, 16, 16)
+
+    def lock_rect(self, metrics=None):
+        mark = self.mark_rect(metrics)
+        return QRect(mark.left() - 18, 8, 14, 14)
+
+    def _paint_metrics(self):
+        font = self.font()
+        font.setPixelSize(13)
+        font.setWeight(font.Weight.Medium)
+        return QFontMetrics(font)
 
     def event(self, event):
         # A disabled picker swallows clicks, so a Free plan's locked picker said nothing.

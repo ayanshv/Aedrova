@@ -577,3 +577,39 @@ def test_extra_high_effort_shows_a_usage_warning(qtbot, tmp_path):
     highlight(panel, 0)  # Auto
     assert not warning.isVisibleTo(panel)
     panel.close()
+
+
+def test_free_picker_shows_a_lock_left_of_the_aedrova_mark(qtbot, monkeypatch):
+    from aedrova.desktop import icons
+
+    composer = Composer()
+    qtbot.addWidget(composer)
+    composer.show()
+    picker = composer.models
+    painted = []
+    real = icons.icon
+
+    def spy(name, color):
+        painted.append(name)
+        return real(name, color)
+
+    monkeypatch.setattr(icons, "icon", spy)
+    picker.set_catalog([], auto_only=True)
+    picker.grab()
+    assert "lock" in painted
+    assert picker.lock_rect().right() < picker.mark_rect().left()
+    assert "Free" in picker.accessibleDescription()
+
+    painted.clear()
+    picker.set_catalog([{"id": "gpt-6.2-sol", "label": "GPT-6.2 Sol", "provider": "codex"}])
+    picker.grab()
+    assert "lock" not in painted
+
+
+def test_lock_icon_draws_something():
+    from aedrova.desktop.icons import icon
+
+    image = icon("lock", "#000000").pixmap(20, 20).toImage()
+    assert any(
+        image.pixelColor(x, y).alpha() for x in range(image.width()) for y in range(image.height())
+    )

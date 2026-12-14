@@ -140,6 +140,15 @@ def icon(name, color):
     elif name == "chevron_right":
         p.drawLine(8, 5, 13, 10)
         p.drawLine(13, 10, 8, 15)
+    elif name == "lock":
+        shackle = QPainterPath()
+        shackle.moveTo(7, 9)
+        shackle.lineTo(7, 7)
+        shackle.arcTo(QRectF(7, 4, 6, 6), 180, -180)
+        shackle.lineTo(13, 9)
+        p.drawPath(shackle)
+        p.drawRoundedRect(QRectF(5, 9, 10, 8), 2, 2)
+        p.drawLine(10, 12, 10, 14)
     elif name == "close":
         p.drawLine(5, 5, 15, 15)
         p.drawLine(15, 5, 5, 15)
