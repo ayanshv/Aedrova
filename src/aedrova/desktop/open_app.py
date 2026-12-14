@@ -16,6 +16,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from aedrova.agents import run_request, toolchain
 from aedrova.agents.context import authorize
 from aedrova.agents.runtime import PRIVATE_HOME_PATHS
+from aedrova.desktop.jobs import owns_signals
 from aedrova.desktop.projects import binding
 from aedrova.runner import policy
 from aedrova.runner.controller import RunController
@@ -35,6 +36,7 @@ class Signals(QObject):
     done = Signal(object)
 
 
+@owns_signals()
 class Job(QRunnable):
     def __init__(self, work):
         super().__init__()

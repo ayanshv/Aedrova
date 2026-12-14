@@ -12,7 +12,7 @@ from shiboken6 import isValid
 
 from aedrova.desktop.agent_stream import ActivityRow
 from aedrova.desktop.dialogs import button, label
-from aedrova.desktop.jobs import deliver
+from aedrova.desktop.jobs import deliver, owns_signals
 from aedrova.dots.tasks import TERMINAL, task_gone
 
 POLL_INTERVAL = 2000
@@ -122,6 +122,7 @@ class CallSignals(QObject):
     result = Signal(object)
 
 
+@owns_signals()
 class Call(QRunnable):
     def __init__(self, operation):
         super().__init__()

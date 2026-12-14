@@ -5,12 +5,14 @@ import threading
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
 from aedrova.agents import step_plan
+from aedrova.desktop.jobs import owns_signals
 
 
 class StepPlanSignals(QObject):
     ready = Signal(object)
 
 
+@owns_signals()
 class StepPlanJob(QRunnable):
     def __init__(self, access, task, flow, cancelled):
         super().__init__()

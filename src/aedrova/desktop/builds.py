@@ -56,7 +56,7 @@ from aedrova.desktop.conversation import markdown_html
 from aedrova.desktop.dialog_frame import actions, frame
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.first_time import build_finished
-from aedrova.desktop.jobs import deliver
+from aedrova.desktop.jobs import deliver, owns_signals
 from aedrova.desktop.materials import system_font
 from aedrova.desktop.response_actions import CHOICE_MARKER
 from aedrova.identity.service import ReadInterrupted
@@ -72,6 +72,7 @@ class Signals(QObject):
     finished = Signal(object)
 
 
+@owns_signals()
 class ContextJob(QRunnable):
     def __init__(
         self,
@@ -350,6 +351,7 @@ def resumed_branch(session):
     )
 
 
+@owns_signals()
 class BuildJob(QRunnable):
     def __init__(
         self, context, repository, task, provider, plan, project=None, approved="", baseline=""

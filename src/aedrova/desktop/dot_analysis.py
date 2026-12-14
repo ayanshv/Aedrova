@@ -23,10 +23,11 @@ from aedrova.agents.replies import needs_sources, small_talk, workspace_recap
 from aedrova.agents.runtime import RESPONSE_STYLE, LocalRunner, readable_error
 from aedrova.desktop import documents
 from aedrova.desktop.builds import Signals
-from aedrova.desktop.jobs import deliver
+from aedrova.desktop.jobs import deliver, owns_signals
 from aedrova.dots.client import client, recheck, retrieve
 
 
+@owns_signals()
 class QueryJob(QRunnable):
     def __init__(
         self,
