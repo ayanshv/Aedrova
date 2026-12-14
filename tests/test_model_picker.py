@@ -797,3 +797,121 @@ def test_current_row_is_grey_only_under_the_pointer_or_keys(qtbot):
     assert rows.lit(hovered)
     qtbot.keyClick(panel.models, Qt.Key.Key_Down)
     assert rows.lit(selected)  # the arrow keys still show where they are
+
+
+def sized_picker(qtbot, tmp_path):
+    from PySide6.QtCore import QSettings
+
+    from aedrova.desktop.model_defaults import DEFAULT_MODELS
+
+    picker = model_picker.ModelPicker()
+    qtbot.addWidget(picker)
+    picker.preferences = (
+        QSettings(str(tmp_path / "models.ini"), QSettings.Format.IniFormat),
+        "scope/",
+    )
+    picker.set_catalog(DEFAULT_MODELS)
+    picker.show()
+    picker.showPopup()
+    return picker, picker.panel
+
+
+def test_panel_height_follows_how_many_models_a_provider_has(qtbot, tmp_path):
+    from aedrova.desktop.model_panel import LIST_MIN_HEIGHT, PANEL_MAX_HEIGHT
+
+    picker, panel = sized_picker(qtbot, tmp_path)
+    providers = panel.height()
+    assert providers <= PANEL_MAX_HEIGHT
+    panel.open_vendor("Anthropic")
+    four = panel.height()
+    panel.open_vendor("OpenAI")
+    three = panel.height()
+    panel.open_vendor("xAI")
+    one = panel.height()
+    assert providers > four > three > one
+    # Short lists show every row without scrolling, and the footer sits right under them.
+    panel.open_vendor("OpenAI")
+    assert panel.models.verticalScrollBar().maximum() == 0
+    assert panel.models.height() >= panel.list_height()
+    assert panel.detail.geometry().top() - panel.models.geometry().bottom() < 24
+    # A single model still gets breathing room.
+    panel.open_vendor("xAI")
+    assert panel.models.height() == LIST_MIN_HEIGHT
+    panel.close()
+
+
+def test_a_long_list_scrolls_inside_the_maximum_height(qtbot, tmp_path):
+    from aedrova.desktop.model_panel import PANEL_MAX_HEIGHT
+
+    picker, panel = sized_picker(qtbot, tmp_path)
+    height = panel.fit(400, 360)  # a short window: the provider list no longer fits
+    panel.setFixedHeight(height)
+    assert height <= 360 + 40
+    assert panel.models.verticalScrollBar().maximum() > 0
+    assert panel.fit(400, 5000) <= PANEL_MAX_HEIGHT
+    panel.close()
+
+
+def test_typing_a_search_keeps_the_panel_still(qtbot, tmp_path):
+    picker, panel = sized_picker(qtbot, tmp_path)
+    panel.open_vendor("xAI")
+    short = panel.height()
+    panel.search.setText("g")
+    searching = panel.height()
+    assert searching > short
+    for text in ("gp", "gpt", "gpt-6"):
+        panel.search.setText(text)
+        assert panel.height() == searching
+    panel.search.clear()  # back to the provider it was in, at that provider's size
+    assert panel.vendor == "xAI" and panel.height() == short
+    panel.close()
+
+
+def test_favorite_star_only_where_favorites_are_listed(qtbot, tmp_path):
+    picker, panel = sized_picker(qtbot, tmp_path)
+    assert not panel.favorite.isVisible()
+    panel.open_vendor("OpenAI")
+    for row in range(panel.models.count()):
+        panel.models.setCurrentRow(row)
+        assert not panel.favorite.isVisible()
+    panel.close()
+    # One provider: the flat list with Recent and Favorites, where a star means something.
+    picker.set_catalog([dict(id="or-sol", label="Sol", vendor="OpenAI", provider="codex")])
+    picker.showPopup()
+    panel.models.setCurrentRow(2)
+    assert panel.favorite.isVisible()
+    panel.close()
+
+
+def test_switching_views_repaints_once_with_the_new_size(qtbot, tmp_path):
+    picker, panel = sized_picker(qtbot, tmp_path)
+    panel.open_vendor("xAI")
+    seen = []
+    original = panel.setGeometry
+
+    def record(*args):
+        # Painting stays off while the panel takes its new size and place.
+        seen.append(panel.updatesEnabled())
+        original(*args)
+
+    panel.setGeometry = record
+    panel.open_vendor(None)
+    assert seen == [False]
+    assert panel.updatesEnabled()
+    assert panel.height() == panel.fit(400, 5000)
+    panel.close()
+
+
+def test_pressing_all_providers_keeps_the_footer_until_the_view_changes(qtbot, tmp_path):
+    from PySide6.QtTest import QTest
+
+    picker, panel = sized_picker(qtbot, tmp_path)
+    panel.open_vendor("OpenAI")
+    footer = panel.detail.text()
+    assert footer
+    back = panel.models.visualItemRect(panel.models.item(0)).center()
+    QTest.mousePress(panel.models.viewport(), Qt.MouseButton.LeftButton, pos=back)
+    assert panel.vendor == "OpenAI" and panel.detail.text() == footer
+    QTest.mouseRelease(panel.models.viewport(), Qt.MouseButton.LeftButton, pos=back)
+    assert panel.vendor is None
+    panel.close()

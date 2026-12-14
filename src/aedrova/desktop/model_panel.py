@@ -34,6 +34,10 @@ AUTO_LINE = "Picks the right model for each task"
 AUTO_TIP = "Matches each task to a suitable model, balancing capability, speed and AI allowance."
 MANUAL = "Or choose a model"
 AUTO_HEIGHT, MODEL_HEIGHT, STEP_HEIGHT = 56, 46, 34
+# The panel grows with its list up to this height, then the list scrolls.
+PANEL_MAX_HEIGHT = 600
+# Room for a back row and about two models, so a one-model provider never looks cramped.
+LIST_MIN_HEIGHT = STEP_HEIGHT + 2 * MODEL_HEIGHT + 12
 
 MARKS = dict(
     zip(
@@ -652,6 +656,15 @@ class ModelPanel(QFrame):
         return counts
 
     def open_vendor(self, vendor):
+        # The rows, the footer and the panel's size change together: nothing paints until the
+        # new view is in place, so the old footer never vanishes before the panel moves.
+        self.setUpdatesEnabled(False)
+        try:
+            self.switch_vendor(vendor)
+        finally:
+            self.setUpdatesEnabled(True)
+
+    def switch_vendor(self, vendor):
         self.vendor = vendor
         self.search.clear()
         self.filter("")
@@ -661,6 +674,34 @@ class ModelPanel(QFrame):
                 if self.models.item(i).data(VENDOR) == getattr(self, "left", None):
                     self.models.setCurrentRow(i)
         self.left = vendor
+        if self.isVisible():
+            self.picker.place_panel()
+
+    def list_height(self):
+        """The height the current rows need, without scrolling."""
+        models = self.models
+        rows = sum(models.sizeHintForRow(i) for i in range(models.count()))
+        return rows + 2 * models.spacing() * models.count() + 2 * models.frameWidth() + 4
+
+    def fit(self, width, ceiling):
+        """The panel height for its rows: short lists stay short, long ones scroll in ceiling.
+
+        Sets the list's height and returns the panel's; the caller resizes and moves the panel
+        in one step.
+        """
+        self.models.setFixedHeight(LIST_MIN_HEIGHT)
+        self.setFixedWidth(width)
+        layout = self.layout()
+        layout.invalidate()
+        layout.activate()
+        chrome = layout.totalHeightForWidth(width) - LIST_MIN_HEIGHT
+        room = max(LIST_MIN_HEIGHT, min(PANEL_MAX_HEIGHT, ceiling) - chrome)
+        # A search keeps the full height, so results never land in a short provider's panel.
+        wanted = room if getattr(self, "searching", False) else self.list_height()
+        self.models.setFixedHeight(max(LIST_MIN_HEIGHT, min(wanted, room)))
+        layout.invalidate()
+        layout.activate()
+        return layout.totalHeightForWidth(width)
 
     def step_item(self, text, kind, vendor=None):
         item = QListWidgetItem(text, self.models)
@@ -670,6 +711,20 @@ class ModelPanel(QFrame):
         return item
 
     def filter(self, query):
+        searching = bool(query.strip())
+        changed = searching != getattr(self, "searching", False)
+        self.searching = searching
+        self.show_rows(query)
+        # Resize when a search starts or ends, never per keystroke, so the panel holds still
+        # while someone types.
+        if changed and self.isVisible():
+            self.setUpdatesEnabled(False)
+            try:
+                self.picker.place_panel()
+            finally:
+                self.setUpdatesEnabled(True)
+
+    def show_rows(self, query):
         self.models.wheel_remainder = 0
         self.models.keyed = False
         self.models.scrollToTop()
@@ -686,6 +741,7 @@ class ModelPanel(QFrame):
 
     def providers(self, vendors):
         # Each row already says how many models it has; the providers get the room instead.
+        self.flat = False
         self.detail.hide()
         self.auto_item()
         self.header(MANUAL)
@@ -724,6 +780,9 @@ class ModelPanel(QFrame):
         from aedrova.desktop.model_picker import USAGE_TIPS, usage_level
 
         self.detail.show()
+        # Recent and Favorites sections only appear in the flat list of a one-provider catalog,
+        # so starring is offered only there.
+        self.flat = not query.strip() and not only
         if only:
             self.step_item("All providers", "back")
         needle = query.strip().casefold()
@@ -791,7 +850,10 @@ class ModelPanel(QFrame):
             return
         if item.data(KIND):
             vendor = item.data(VENDOR)
-            self.detail.setText(f"{item.toolTip()} from {vendor}" if vendor else "")
+            # The back row says nothing of its own, so the footer keeps the model's text while
+            # the row is pressed and the view is about to change.
+            if vendor:
+                self.detail.setText(f"{item.toolTip()} from {vendor}")
             for control in (self.apply, self.favorite):
                 control.hide()
             return
@@ -799,7 +861,9 @@ class ModelPanel(QFrame):
         if index is None:
             return
         row = self.picker.rows[index]
-        self.favorite.setVisible(bool(index and self.picker.preferences))
+        self.favorite.setVisible(
+            bool(index and self.picker.preferences and getattr(self, "flat", False))
+        )
         self.favorite.setText("★" if row.get("id") in self.picker.read_list("Favorites") else "☆")
         text = row.get(
             "description", row.get("label", "Choose a model automatically for this task.")
