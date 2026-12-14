@@ -451,16 +451,19 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QPushButton#AttachmentReveal {{ color: {t.muted}; background: transparent; border: none;
         padding: 0; min-height: 0; font-size: 13px; text-decoration: underline; }}
     QPushButton#AttachmentReveal:hover {{ color: {t.text}; }}
-    QPushButton#AttachmentRemove {{ color: #FFFFFF; background: rgba(0, 0, 0, 140);
-        border: none; border-radius: 12px; padding: 0; min-height: 0; min-width: 0;
-        font-size: 14px; font-weight: 600; }}
-    QPushButton#AttachmentRemove:hover {{ background: rgba(0, 0, 0, 200); }}
-    QFrame#AttachmentImageCard QPushButton#AttachmentRemove {{ color: #FFFFFF; padding: 0;
-        text-align: center; }}
-    QFrame#AttachmentTextCard QPushButton#AttachmentRemove {{ color: {t.muted};
-        background: transparent; }}
-    QFrame#AttachmentTextCard QPushButton#AttachmentRemove:hover {{ color: {t.text};
-        background: {t.hover if white else t.border}; }}
+    QPushButton#AttachmentRemove {{ border: none; background: transparent; padding: 0;
+        min-width: 24px; max-width: 24px; min-height: 24px; max-height: 24px;
+        qproperty-rest: rgba(0, 0, 0, 140); qproperty-fill: rgba(0, 0, 0, 200);
+        qproperty-mark: #FFFFFF; }}
+    QFrame#AttachmentTextCard QPushButton#AttachmentRemove {{ qproperty-rest: transparent;
+        qproperty-fill: {t.hover if white else t.border}; qproperty-mark: {t.muted}; }}
+    QFrame#EditBanner {{ background: transparent; border: none; }}
+    QFrame#EditBanner QLabel#EditTitle {{ color: {t.text}; font-size: 12px; font-weight: 600; }}
+    QFrame#EditBanner QLabel#EditHint {{ color: {t.muted}; font-size: 12px; font-weight: 500; }}
+    QFrame#EditBanner QPushButton#EditCancel {{ color: {t.muted}; background: transparent;
+        border: none; border-radius: 8px; padding: 0 6px; min-height: 0; font-size: 12px;
+        font-weight: 500; }}
+    QFrame#EditBanner QPushButton#EditCancel:hover {{ color: {t.text}; background: {t.hover}; }}
     QLabel#ComposerCue {{ color: {t.muted}; font-size: 12px; font-weight: 500; padding-left: 8px; }}
     QWidget#WorkspaceTools QPushButton {{ padding: 5px 9px; font-size: 12px; min-height: 22px; }}
     QLabel#SpaceSymbol {{ color: {t.link}; font-size: 20px; }}
@@ -584,10 +587,10 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QListWidget#Switcher {{ background: transparent; border: none; }}
     QListWidget#Switcher::item {{ padding: 14px; border-radius: 8px; }}
     QListWidget#Switcher::item:selected {{ background: {t.accent_bg}; color: {t.accent_text}; }}
-    QPlainTextEdit, QTextEdit#BuildResponse {{ background: {t.surface};
+    QPlainTextEdit, QTextEdit#BuildResponse, QTextEdit#ComposerEditor {{ background: {t.surface};
         border: 1px solid {t.border}; border-radius: 8px;
         padding: 8px; selection-background-color: {t.accent_bg}; {placeholder} }}
-    QPlainTextEdit#ComposerEditor, QPlainTextEdit#ComposerEditor:focus {{
+    QTextEdit#ComposerEditor, QTextEdit#ComposerEditor:focus {{
         background: transparent; border: 1px solid transparent; }}
     QPlainTextEdit#BuildRequest {{ border: 1px solid {t.border};
         background: {t.surface}; border-radius: 8px; padding: 12px; }}
