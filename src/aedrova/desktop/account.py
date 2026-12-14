@@ -50,6 +50,7 @@ from aedrova.desktop.dialogs import (
     inset_group,
     label,
 )
+from aedrova.desktop.jobs import owns_signals
 from aedrova.desktop.login_preview import (
     LoginPreview,
     LoginStage,
@@ -82,6 +83,7 @@ class ResultSignals(QObject):
     finished = Signal(object, bool)
 
 
+@owns_signals()
 class AccountJob(QRunnable):
     def __init__(self, operation):
         super().__init__()

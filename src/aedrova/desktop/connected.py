@@ -206,7 +206,11 @@ class ConnectedDashboard(QObject):
             self.shortcuts.append(shortcut)
         window.dm_list.setToolTip("Start a direct message: ⌘⇧M")
         app = QApplication.instance()
-        app.installEventFilter(self)
+        # Through the registry, so the filter is lifted while a web page exists: an
+        # application-wide Python filter that sees WebEngine's objects crashes the app.
+        from aedrova.desktop.appfilters import install as install_filter
+
+        install_filter(self, self.activity_tick)
         app.applicationStateChanged.connect(self.application_state_changed)
         window.messages.thread_requested.connect(lambda _: QTimer.singleShot(0, self.refresh))
 
@@ -225,6 +229,11 @@ class ConnectedDashboard(QObject):
                     parent = self.window.thread_id if view is self.window.thread_messages else None
                     QTimer.singleShot(0, lambda p=parent: self.load_older(p))
         return False
+
+    def activity_tick(self):
+        """While filters are lifted, an active window still counts as someone being here."""
+        if self.active and self.window.isActiveWindow():
+            self.note_activity()
 
     def application_state_changed(self, state):
         if self.active:

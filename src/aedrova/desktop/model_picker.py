@@ -1,12 +1,15 @@
 """The composer displays models offered by the signed-in workspace's gateway."""
 
+import json
+
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QSizePolicy
 
 from aedrova.agents.managed import ManagedClient, application_ai_origin
 from aedrova.desktop.controls import ChoiceBox
-from aedrova.desktop.jobs import deliver
+from aedrova.desktop.jobs import deliver, owns_signals
+from aedrova.desktop.model_defaults import DEFAULT_MODELS
 
 AUTO = ("codex", "auto")
 USAGE_WARNING = "This model uses more of your seat’s AI allowance."
@@ -17,9 +20,79 @@ AUTO_HINT = (
     "It only picks models your workspace allows."
 )
 
+# The catalog's output rate below which a model counts as Low usage. Rates come from the
+# workspace catalog (the server's model registry); without one a model is never called Low.
+LOW_USAGE_RATE = 3_000_000
+USAGE_TIPS = {
+    "Low": "Low usage · Each request uses little of your seat’s AI allowance.",
+    "Standard": "Standard usage · A typical share of your seat’s AI allowance per request.",
+    "High": "High usage · Each request uses more of your seat’s AI allowance.",
+}
+
+
+def high_usage(row):
+    family = str(row.get("id", "")).casefold().replace(".", "-").split("-")
+    return row.get("high_usage") is True or "astra" in family or "fable" in family
+
+
+def usage_level(row):
+    """Low, Standard or High, from the catalog's own flag and rates."""
+    if high_usage(row):
+        return "High"
+    rate = row.get("output_rate")
+    if isinstance(rate, (int, float)) and not isinstance(rate, bool) and rate < LOW_USAGE_RATE:
+        return "Low"
+    return "Standard"
+
 
 class ModelPicker(ChoiceBox):
     fit_popup_labels = True
+    _effort = None
+    rows = ()
+
+    @property
+    def effort(self):
+        return self._effort
+
+    @effort.setter
+    def effort(self, level):
+        self._effort = level
+        self._describe()
+        self.updateGeometry()
+        self.update()
+        self.sync_chip()
+
+    def remembered_effort(self, index):
+        """The level last picked for this model, if the model still offers it."""
+        if not 0 < index < len(self.rows):
+            return None
+        row = self.rows[index]
+        key = "Effort/" + str(row.get("id", ""))
+        if self.preferences:
+            settings, prefix = self.preferences
+            level = settings.value(prefix + key, "") or None
+        else:
+            level = getattr(self, "_efforts", {}).get(key)
+        return level if level in row.get("reasoning_efforts", []) else None
+
+    def remember_effort(self, index, level):
+        if not 0 < index < len(self.rows):
+            return
+        key = "Effort/" + str(self.rows[index].get("id", ""))
+        if self.preferences:
+            settings, prefix = self.preferences
+            settings.setValue(prefix + key, level or "")
+        else:
+            self.__dict__.setdefault("_efforts", {})[key] = level
+
+    def label_text(self, metrics=None, available=None):
+        """The model's name; its effort shows on the effort chip beside it."""
+        name = self.currentText().split(" · ")[0]
+        if metrics is None or available is None:
+            return name
+        if self.currentIndex() == 0 and metrics.horizontalAdvance(name) > available:
+            return "Auto"
+        return metrics.elidedText(name, Qt.TextElideMode.ElideRight, available)
 
     def __init__(self):
         super().__init__()
@@ -34,9 +107,33 @@ class ModelPicker(ChoiceBox):
         self.setMinimumContentsLength(13)
         self.setMinimumHeight(30)
         self.setFixedHeight(30)
+        from aedrova.desktop.effort_chip import EffortChip
+
+        # The layout that holds the picker places this chip right after it.
+        self.chip = EffortChip(self)
         self.currentIndexChanged.connect(self._update_usage_hint)
         self.activated.connect(self._show_usage_warning)
         self.set_catalog([])
+
+    def changeEvent(self, event):  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == event.Type.EnabledChange:
+            self.sync_chip()
+
+    def sync_chip(self):
+        from shiboken6 import isValid
+
+        chip = getattr(self, "chip", None)
+        if chip is not None and isValid(chip):  # gone first when its window closes
+            chip.sync()
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self.sync_chip()
+
+    def hideEvent(self, event):  # noqa: N802
+        super().hideEvent(event)
+        self.sync_chip()
 
     def read_list(self, name):
         if not self.preferences:
@@ -56,6 +153,12 @@ class ModelPicker(ChoiceBox):
         previous = self.currentData()
         old_effort = getattr(self, "effort", None)
         self.effort = None
+        # Never an empty picker: the workspace's last catalog, or our built-in models.
+        self.fallback = not rows and not auto_only
+        if rows and not auto_only:
+            self.write_list("catalog", [json.dumps(row) for row in rows])
+        elif self.fallback:
+            rows = self.saved_catalog() or DEFAULT_MODELS
         rows = (
             []
             if auto_only
@@ -80,7 +183,7 @@ class ModelPicker(ChoiceBox):
         for row in rows:
             self._add_model(row["label"], (row["provider"], row["id"]), row.get("high_usage"))
         self.setCurrentIndex(max(0, self._index(previous)))
-        self.setVisible(bool(rows) or auto_only)
+        self.show()  # always offered, even before the workspace catalog arrives
         parent = self.parentWidget()
         if parent and parent.objectName() == "Composer" and hasattr(parent, "send"):
             parent.update_mention_label()
@@ -88,10 +191,24 @@ class ModelPicker(ChoiceBox):
         self._update_usage_hint()
         if old_effort in self.rows[self.currentIndex()].get("reasoning_efforts", []):
             self.effort = old_effort
+        self.sync_chip()
+
+    def label_font(self):
+        font = self.font()
+        font.setPixelSize(13)
+        font.setWeight(font.Weight.Medium)
+        return font
 
     def sizeHint(self):  # noqa: N802
-        text = self.currentText().split(" · ")[0]
-        return QSize(min(216, self.fontMetrics().horizontalAdvance(text) + 62), 30)
+        # Measured with the font the label is drawn in: 9px before the mark, the mark and its
+        # gap, the label, then the chevron's 23px, so the grey box hugs its contents.
+        from PySide6.QtGui import QFontMetrics
+
+        from aedrova.desktop.model_panel import colors, model_icon
+
+        text = QFontMetrics(self.label_font()).horizontalAdvance(self.label_text())
+        gap = 22 if not model_icon(self, self.currentIndex(), colors(self)).isNull() else 0
+        return QSize(min(248, 9 + gap + text + 23 + 1), 30)
 
     def minimumSizeHint(self):  # noqa: N802
         return QSize(36, 30)
@@ -109,19 +226,13 @@ class ModelPicker(ChoiceBox):
             painter.drawRoundedRect(self.rect(), 8, 8)
         color = t.secondary if self.isEnabled() else t.muted
         painter.setPen(QColor(color))
-        font = self.font()
-        font.setPixelSize(13)
-        font.setWeight(font.Weight.Medium)
-        painter.setFont(font)
+        painter.setFont(self.label_font())
         mark = model_icon(self, self.currentIndex(), t)
         gap = 22 if not mark.isNull() else 0
         available = self.width() - 32 - gap
-        label = self.currentText().split(" · ")[0]
         metrics = painter.fontMetrics()
-        if self.currentIndex() == 0 and metrics.horizontalAdvance(label) > available:
-            label = "Auto"
         if available >= metrics.horizontalAdvance("Auto"):
-            text = metrics.elidedText(label, Qt.TextElideMode.ElideRight, available)
+            text = self.label_text(metrics, available)
             x = self.width() - 23 - metrics.horizontalAdvance(text)
             mark.paint(painter, x - gap, 7, 16, 16)
             painter.drawText(
@@ -149,10 +260,11 @@ class ModelPicker(ChoiceBox):
             self.panel = ModelPanel(self)
         panel = self.panel
         panel.restyle()
+        panel.vendor = None  # it always opens on the providers
         panel.search.clear()
         panel.filter("")
         screen = self.screen().availableGeometry()
-        panel.resize(min(400, screen.width()), min(476, screen.height()))
+        panel.resize(min(400, screen.width()), min(600, screen.height()))
         anchor = self.mapToGlobal(self.rect().topRight())
         x = max(
             screen.left(), min(anchor.x() + 20 - panel.width(), screen.right() - panel.width() + 1)
@@ -177,15 +289,21 @@ class ModelPicker(ChoiceBox):
         tips = getattr(QApplication.instance(), "aedrova_tooltips", None)
         if tips and tips.owner is self:
             tips.hide()
-        self.effort = None
+        self.effort = self.remembered_effort(self.currentIndex())
+
+    def _describe(self):
+        if not self.count():
+            return
         warning = self.currentData(Qt.ItemDataRole.ToolTipRole)
-        self.updateGeometry()
         if self.currentIndex() == 0:
             hint = self.rows[0]["description"]
             self.setAccessibleDescription(hint)
             self.setToolTip(hint)
             return
-        self.setAccessibleDescription(warning or self.currentText())
+        from aedrova.desktop.model_panel import LEVEL_NAMES
+
+        level = f" Reasoning effort: {LEVEL_NAMES.get(self.effort)}." if self.effort else ""
+        self.setAccessibleDescription((warning or self.currentText()) + level)
         self.setToolTip(
             warning
             or (
@@ -226,9 +344,25 @@ class ModelPicker(ChoiceBox):
         self.setCurrentIndex(index)
         self.effort = model[2] if len(model) > 2 else None
 
+    def saved_catalog(self):
+        rows = []
+        for item in self.read_list("catalog"):
+            try:
+                row = json.loads(item)
+            except (TypeError, ValueError):
+                return []
+            if not isinstance(row, dict) or not all(
+                isinstance(row.get(key), str) and row[key] for key in ("id", "label", "provider")
+            ):
+                return []
+            rows.append(row)
+        return rows
+
     def selection(self):
         if self.isHidden():
             return None
+        if getattr(self, "fallback", False) and self.currentIndex() == 0:
+            return None  # Auto before the catalog arrives: let the server choose
         return (*self.currentData(), self.effort) if self.effort else self.currentData()
 
 
@@ -236,6 +370,7 @@ class CatalogSignal(QObject):
     ready = Signal(object)
 
 
+@owns_signals("signal")
 class CatalogJob(QRunnable):
     def __init__(self, origin, service, workspace):
         super().__init__()
@@ -292,6 +427,11 @@ def sync(window, *, force=False):
         window.model_catalog = []
         window.model_auto_only = False
         for composer in (window.composer, window.thread_composer):
+            if scope and getattr(window, "settings", None):
+                composer.models.preferences = (
+                    window.settings,
+                    f"modelPicker/{scope[2]}/{scope[3]}/",
+                )
             composer.models.set_catalog([])
     if not scope:
         return

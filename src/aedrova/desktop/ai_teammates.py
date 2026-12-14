@@ -31,7 +31,7 @@ from aedrova.desktop.connector_panel import ConnectorPanel
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.design_system import FlowActions, MasterDetail
 from aedrova.desktop.dialogs import button, label
-from aedrova.desktop.jobs import deliver
+from aedrova.desktop.jobs import deliver, owns_signals
 from aedrova.teammates.model import (
     COLORS,
     EFFORT,
@@ -138,6 +138,7 @@ class RoleSignals(QObject):
     finished = Signal(object)
 
 
+@owns_signals()
 class RoleJob(QRunnable):
     def __init__(self, role, provider):
         super().__init__()

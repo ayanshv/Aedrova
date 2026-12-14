@@ -13,13 +13,14 @@ from PySide6.QtWidgets import (
 from aedrova.desktop.controls import AppDialog, ChoiceBox
 from aedrova.desktop.design_system import FlowActions
 from aedrova.desktop.dialogs import button, label
-from aedrova.desktop.jobs import deliver
+from aedrova.desktop.jobs import deliver, owns_signals
 
 
 class ReviewSignals(QObject):
     result = Signal(object)
 
 
+@owns_signals()
 class ReviewJob(QRunnable):
     def __init__(self, operation, *, error=None):
         super().__init__()

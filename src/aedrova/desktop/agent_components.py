@@ -48,6 +48,7 @@ from shiboken6 import isValid
 
 from aedrova.agents import narration
 from aedrova.desktop import motion
+from aedrova.desktop.jobs import owns_signals
 from aedrova.desktop.working_spot import WorkingSpot
 
 COUNT_MS = 500  # a finished build is rare enough to take its time
@@ -1549,6 +1550,7 @@ class ShotsStrip(QFrame):
             motion.fade_in(self) if reduced_motion() else motion.rise_in(self)
 
 
+@owns_signals()
 class GitAction(QRunnable):
     """One approved git step, run off the interface thread."""
 

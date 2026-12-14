@@ -22,7 +22,7 @@ from aedrova.agents.runtime import readable_error
 from aedrova.delivery.github import GitHub, repository_name
 from aedrova.desktop.controls import AppDialog, CodingProviderChoice, choose_project
 from aedrova.desktop.dialogs import button, label
-from aedrova.desktop.jobs import deliver
+from aedrova.desktop.jobs import deliver, owns_signals
 
 log = logging.getLogger(__name__)
 
@@ -211,6 +211,7 @@ class JobSignals(QObject):
     finished = Signal(object)
 
 
+@owns_signals()
 class Job(QRunnable):
     def __init__(self, operation):
         super().__init__()
