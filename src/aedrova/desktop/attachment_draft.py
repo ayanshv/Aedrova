@@ -8,8 +8,8 @@ import re
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSize, Qt, Signal
-from PySide6.QtGui import QFontMetrics, QPixmap
+from PySide6.QtCore import Property, QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -88,14 +88,67 @@ class ElidedLabel(QLabel):
 
 
 class RemoveButton(QPushButton):
+    """A round remove button: a centred cross, and a circle behind it on hover or focus.
+
+    Painted by hand so the circle is truly round and the cross sits in its exact centre; the
+    stylesheet sets the colours through the rest, fill and mark properties.
+    """
+
     def __init__(self, parent):
-        super().__init__("×", parent)
+        super().__init__(parent)
         self.setObjectName("AttachmentRemove")
         self.setFixedSize(24, 24)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setToolTip("Remove attachment")
         self.setAccessibleName("Remove attachment")
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self._rest = QColor(0, 0, 0, 0)
+        self._fill = QColor(0, 0, 0, 24)
+        self._mark = QColor("#6B6B6B")
+
+    def _get_rest(self):
+        return self._rest
+
+    def _set_rest(self, color):
+        self._rest = QColor(color)
+        self.update()
+
+    def _get_fill(self):
+        return self._fill
+
+    def _set_fill(self, color):
+        self._fill = QColor(color)
+        self.update()
+
+    def _get_mark(self):
+        return self._mark
+
+    def _set_mark(self, color):
+        self._mark = QColor(color)
+        self.update()
+
+    rest = Property(QColor, _get_rest, _set_rest)
+    fill = Property(QColor, _get_fill, _set_fill)
+    mark = Property(QColor, _get_mark, _set_mark)
+
+    def paintEvent(self, _event):  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        lit = self.underMouse() or self.hasFocus() or self.isDown()
+        circle = self._fill if lit else self._rest
+        centre = QRectF(self.rect()).center()
+        side = min(self.width(), self.height())
+        if circle.alpha():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(circle)
+            painter.drawEllipse(centre, side / 2, side / 2)
+        pen = QPen(self._mark, 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        arm = 4.0
+        painter.drawLine(centre + QPointF(-arm, -arm), centre + QPointF(arm, arm))
+        painter.drawLine(centre + QPointF(arm, -arm), centre + QPointF(-arm, arm))
 
 
 class ImageCard(QFrame):
@@ -172,7 +225,7 @@ class FileCard(QFrame):
             words.addWidget(kind)
         row.addLayout(words)
         self.remove = RemoveButton(self)
-        row.addWidget(self.remove, alignment=Qt.AlignmentFlag.AlignTop)
+        row.addWidget(self.remove, alignment=Qt.AlignmentFlag.AlignVCenter)
         self.setFixedSize(12 + 52 + 14 + TITLE_WIDTH + 14 + 24 + 10, 76)
 
 

@@ -263,20 +263,34 @@ class ModelPicker(ChoiceBox):
         panel.vendor = None  # it always opens on the providers
         panel.search.clear()
         panel.filter("")
-        screen = self.screen().availableGeometry()
-        panel.resize(min(400, screen.width()), min(600, screen.height()))
-        anchor = self.mapToGlobal(self.rect().topRight())
-        x = max(
-            screen.left(), min(anchor.x() + 20 - panel.width(), screen.right() - panel.width() + 1)
-        )
-        y = anchor.y() - panel.height() + 17
-        if y < screen.top():
-            y = min(anchor.y() + self.height() - 10, screen.bottom() - panel.height() + 1)
-        panel.move(x, y)
+        self.place_panel()
         panel.show()
         if panel.models.currentItem():
             panel.models.scrollToItem(panel.models.currentItem())
         panel.search.setFocus()
+
+    def place_panel(self):
+        """Size the panel to what it lists, then hang it above the picker (below if no room).
+
+        Called when it opens and when it moves between the providers and one provider, so the
+        edge beside the picker stays put while the far edge follows the content.
+        """
+        panel = self.panel
+        screen = self.screen().availableGeometry()
+        anchor = self.mapToGlobal(self.rect().topRight())
+        above = anchor.y() + 17 - screen.top()
+        below = screen.bottom() - (anchor.y() + self.height() - 10)
+        width = min(400, screen.width())
+        height = panel.fit(width, max(above, below, 0))
+        x = max(screen.left(), min(anchor.x() + 20 - width, screen.right() - width + 1))
+        y = anchor.y() - height + 17
+        if y < screen.top():
+            y = min(anchor.y() + self.height() - 10, screen.bottom() - height + 1)
+        # One geometry change, so the panel never shows at its new size in its old place.
+        panel.setMinimumSize(0, 0)
+        panel.setMaximumSize(16777215, 16777215)
+        panel.setGeometry(x, y, width, height)
+        panel.setFixedSize(width, height)
 
     def _add_model(self, label, model, high_usage=False):
         family = model[1].casefold().split("-")

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -301,7 +302,7 @@ class Localizer(QObject):
                 if widget.objectName() in ("MessageTimestamp", "AgentCommandOutput"):
                     continue
 
-                if isinstance(widget, (QLineEdit, QPlainTextEdit)):
+                if isinstance(widget, (QLineEdit, QPlainTextEdit, QTextEdit)):
                     self.apply_value(widget, "placeholderText", "setPlaceholderText")
                 elif isinstance(widget, (QLabel, QAbstractButton, QAction)):
                     if isinstance(widget, QLabel) and (
