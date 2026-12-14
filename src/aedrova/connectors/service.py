@@ -6,7 +6,7 @@ import json
 import re
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 CATALOG = {
@@ -248,3 +248,56 @@ def evidence(user, workspace, teammate, *, vault=None, fetch=None, cancelled=lam
     if cancelled():
         raise InterruptedError("Cancelled")
     return "\n".join(json.dumps(r, ensure_ascii=False) for r in records)
+
+
+# Workspace connections on Aedrova's service: one connection per workspace, shared by the
+# Buds whose role fits it. ``api`` is an authenticated Bud client.
+
+GUEST = "Guests can't manage workspace tools."
+BROWSER_RESOURCE = "browser"
+BROWSER_HOURS = 2160  # browser tools hold no secret; the longest lifetime the service allows
+
+
+def workspace_path(workspace, *parts):
+    return "/".join(
+        ["/api/workspaces", quote(str(workspace), safe="")]
+        + [quote(str(part), safe="") for part in parts]
+    )
+
+
+def workspace_connections(api, workspace):
+    """Every connection in the workspace, each with ``can_disconnect`` for the signed-in member."""
+    return api.request(workspace_path(workspace, "connections"))["items"]
+
+
+def connect_browser_tool(api, workspace, provider):
+    """Add a tool a Bud opens in the person's own browser: no password, token or sign-in."""
+    body = {
+        "provider": provider,
+        "resource": BROWSER_RESOURCE,
+        "credential": "",
+        "hours": BROWSER_HOURS,
+    }
+    return api.request(workspace_path(workspace, "connections"), body)
+
+
+def disconnect_workspace_connection(api, workspace, connection):
+    return api.request(workspace_path(workspace, "connections", connection), method="DELETE")
+
+
+def switch_bud_tool(api, workspace, dot, provider, off):
+    """Switch a workspace tool off (or back on) for one Bud only."""
+    return api.request(
+        workspace_path(workspace, "buds", dot, "tools", provider), {"off": bool(off)}, method="PUT"
+    )
+
+
+def bud_tools_off(api, workspace, dot):
+    """The workspace tools one Bud has switched off for itself, as the service has them.
+
+    None when the answer is not a list of provider ids."""
+    value = api.request(workspace_path(workspace, "buds", dot, "tools"))
+    off = value.get("off") if isinstance(value, dict) else None
+    if not isinstance(off, list) or not all(isinstance(p, str) for p in off):
+        return None
+    return off

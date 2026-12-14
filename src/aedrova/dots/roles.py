@@ -20,8 +20,6 @@ ROLES = {
             "stripe",
             "search",
             "llm",
-            "instagram",
-            "tiktok",
             "google_drive",
         ),
     ),
@@ -35,8 +33,6 @@ NAMES = {
     "figma": "Figma",
     "notion": "Notion",
     "google_drive": "Google Drive",
-    "instagram": "Instagram",
-    "tiktok": "TikTok",
     "meta_ads": "Meta Ads",
     "google_analytics": "Google Analytics",
     "posthog": "PostHog",
@@ -45,6 +41,7 @@ NAMES = {
     "google_sheets": "Google Sheets",
     "llm": "AI model",
     "search": "Web search",
+    "linear": "Linear",
 }
 
 
@@ -71,6 +68,30 @@ def role_for(text):
 def recommendation_set(role):
     _, core, additional = ROLES[role if role in ROLES else "builder"]
     return tuple(dict.fromkeys((*core, *additional)))
+
+
+def role_groups(role, providers):
+    """Split catalog entries into (recommended, also works, uses your browser) for a role key.
+
+    The server catalog says which roles each tool serves (``roles``: role → recommended).
+    Entries from an older server without ``roles`` use the local sets above. Entries that do
+    not fit the role are left out."""
+    _, core, additional = ROLES[role if role in ROLES else "builder"]
+    recommended, also, browser = [], [], []
+    for provider in providers:
+        roles = provider.get("roles")
+        if isinstance(roles, dict):
+            if role not in roles:
+                continue
+            if provider.get("kind") == "browser":
+                browser.append(provider)
+            else:
+                (recommended if roles[role] else also).append(provider)
+        elif provider["id"] in core:
+            recommended.append(provider)
+        elif provider["id"] in additional:
+            also.append(provider)
+    return recommended, also, browser
 
 
 def stored_role(role, purpose):
@@ -137,8 +158,6 @@ SOURCE_SCOPE = {
     "figma": "file structure: the top pages and their frames, not images",
     "notion": "one shared page and its first 20 blocks, not nested pages",
     "stripe": "account balance only; no customer data",
-    "instagram": "the professional profile and recent posts",
-    "tiktok": "the authorized profile and recent public videos",
     "search": "live web research on its saved topic, with sources",
     "buffer": "the connected organization and its social channels",
 }

@@ -11,8 +11,6 @@ PROVIDERS = {
     "stripe": ("stripe", "Stripe"),
     "vercel": ("vercel", "Vercel"),
     "buffer": ("buffer", "Buffer"),
-    "instagram": ("instagram", "Instagram"),
-    "tiktok": ("tiktok", "TikTok"),
     "browser": ("search", "the browser"),
     "search": ("search", "web search"),
 }

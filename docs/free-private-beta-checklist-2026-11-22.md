@@ -68,6 +68,16 @@ installer itself was not re-tested. The owner confirmed that contact@aedrova.com
 | Meetings | Partial | The meeting health check returned 503 earlier. Either fix it or turn meetings off for the first cohort. |
 | First-run permission prompts on a clean Mac | Open | Microphone, camera and screen, and the setup step that explains them. |
 
+## Connectors
+
+Added December 14, 2026. The owner made these three items launch gates.
+
+| Item | Status | Notes |
+|---|---|---|
+| ★ GitHub writes work on staging | Open | The owner granted the GitHub App Pull requests and Contents read and write and Checks read on December 14. Needs: turn the GitHub write switch on in staging only, connect a test repository, and have a Bud open a pull request and then merge it. Production stays off until this passes. |
+| ★ Connector work lands on the beta branch | Open | Desktop PR #50 targets `main`, but the beta build comes from `codex/engineering-staging`. Needs: merge the connector branch into engineering-staging, resolve conflicts, fix the two failing tests there (model panel corner radius and the app event filter) and run the full suite. |
+| ★ Linear and Supabase checked against live accounts | Owner | Both stay off (`AEDROVA_LINEAR_MCP`, `AEDROVA_SUPABASE_MCP`) because their pinned server settings come from public docs. Needs: the owner signs in to both, the settings are confirmed against the live servers, both are turned on in staging, and Supabase is reconnected afterwards. |
+
 ## 6. Support and learning
 
 | Item | Status | Notes |

@@ -9,7 +9,7 @@ from test_bud_connectors import gallery as _gallery
 connector_gallery = _gallery
 
 
-@pytest.mark.parametrize("provider_id", ["github", "figma", "notion", "stripe", "tiktok"])
+@pytest.mark.parametrize("provider_id", ["github", "figma", "notion", "stripe", "buffer"])
 def test_disconnected_detail_has_one_connection_action_and_no_inputs(
     connector_gallery, provider_id
 ):
@@ -26,7 +26,7 @@ def test_disconnected_detail_has_one_connection_action_and_no_inputs(
     assert actions[0].text() == "" and not actions[0].icon().isNull()
     assert actions[0].toolTip() == "All connectors"
     assert not dialog.legacy_setup.isVisible()
-    assert "24 hours" in dialog.access_note.text()
+    assert "30 days" in dialog.access_note.text()
 
 
 def test_unconfigured_provider_is_honest_without_manual_setup_fallback(connector_gallery):

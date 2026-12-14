@@ -15,7 +15,7 @@ from PySide6.QtGui import QDesktopServices
 from aedrova.agents.managed import connector_origin
 from aedrova.dots.client import client
 
-CONNECTION_HOURS = 24
+CONNECTION_HOURS = 30 * 24  # 30 days; the owner chose this on 2026-12-14
 WAIT_SECONDS = 600
 EXPIRED = "Sign-in expired. Try again."
 UNFINISHED = "Sign-in did not finish. Try again."
@@ -72,9 +72,12 @@ class BudOAuth(QObject):
             "workspace": self.workspace,
             "dot": bud_id,
             "provider": provider["id"],
-            "resource": "me" if provider["id"] == "tiktok" else "",
+            "resource": "",
             "hours": CONNECTION_HOURS,
         }
+        if not bud_id:
+            # A workspace connection made outside any Bud; the dot only picks where to return.
+            del body["dot"]
 
         def started(value):
             if self.attempt is not attempt:
