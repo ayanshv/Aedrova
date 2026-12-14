@@ -62,6 +62,13 @@ def icon(name, color):
         p.drawLine(5, 8, 8, 10)
         p.drawLine(8, 10, 5, 12)
         p.drawLine(10, 12, 14, 12)
+    elif name == "scan":
+        # Four corner brackets around two lines of text: an attached document.
+        for x, y, dx, dy in ((3, 3, 1, 1), (17, 3, -1, 1), (3, 17, 1, -1), (17, 17, -1, -1)):
+            p.drawLine(x, y, x + 3.5 * dx, y)
+            p.drawLine(x, y, x, y + 3.5 * dy)
+        p.drawLine(7, 8.5, 13, 8.5)
+        p.drawLine(7, 11.5, 11, 11.5)
     elif name == "file_changes":
         p.drawRoundedRect(QRectF(4, 2.5, 12, 15), 2, 2)
         p.drawLine(7, 7, 13, 7)

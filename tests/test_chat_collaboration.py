@@ -192,6 +192,9 @@ def test_dropped_files_preserve_thread_destination(qtbot, tmp_path):
     path.write_text("a")
     window.thread_id = "root"
     window.collaboration.drop_files([str(path)], window.thread_messages)
+    upload.assert_not_called()  # a dropped file waits on the composer until Send
+    assert [card.path.name for card, _ in window.thread_composer.attachment_drafts] == ["a.txt"]
+    window.thread_composer._submit()
     upload.assert_called_once_with(str(path), parent="root")
 
 

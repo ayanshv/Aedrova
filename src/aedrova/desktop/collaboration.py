@@ -437,11 +437,8 @@ class Collaboration(QObject):
                 lambda _index, c=composer: change(window, c.permissions.currentData())
             )
             composer.editor.textChanged.connect(lambda c=composer: self.typing(c))
-            composer.editor.files_dropped.connect(
-                lambda paths, c=composer: self.drop_files(
-                    paths, window.thread_messages if c.thread else window.messages
-                )
-            )
+            # Dropped, pasted and chosen files wait on the composer until Send.
+            composer.publisher = lambda path, c=composer: self.draft_publisher(path, c)
             more = button("", "More message tools", "icon")
             more.setFixedSize(30, 29)
             more.setToolTip("More message tools")
@@ -1151,20 +1148,21 @@ class Collaboration(QObject):
         else:
             self.window.notify("Sign in to upload files securely.")
 
-    def drop_files(self, paths, view):
+    def draft_publisher(self, path, composer):
         connected = self.connected()
         if not connected:
             self.window.notify("Sign in to upload files securely.")
-            return
+            return None
+        return connected.draft_publisher(path, self.window.thread_id if composer.thread else None)
+
+    def drop_files(self, paths, view):
+        """Files dropped on a conversation wait on its composer, like pasted ones."""
         if len(paths) > 10:
             self.window.notify("Drop up to 10 files at a time. Each file can be up to 10 MB.")
             return
-        for path in paths:
-            if Path(path).is_file():
-                connected.upload(
-                    path,
-                    parent=self.window.thread_id if view is self.window.thread_messages else None,
-                )
+        thread = view is self.window.thread_messages
+        composer = self.window.thread_composer if thread else self.window.composer
+        composer.stage_files(paths)
 
     def dictation_scope(self, composer):
         connected = self.connected()

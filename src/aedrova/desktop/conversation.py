@@ -4,6 +4,7 @@ import re
 from collections import OrderedDict
 from datetime import datetime
 from math import ceil, pi, sin
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
@@ -2144,6 +2145,7 @@ class MessageView(QListView):
 
 
 LOADING_TEXT = "Loading conversation…"
+MESSAGE_LIMIT = 10_000  # longer text travels as an attached Markdown file
 
 
 class MessageEditor(QPlainTextEdit):
@@ -2171,6 +2173,17 @@ class MessageEditor(QPlainTextEdit):
     focus_changed = Signal(bool)
     completion = None
     completion_active = None
+    paste_handler = None
+
+    def canInsertFromMimeData(self, source):  # noqa: N802
+        files = source.hasUrls() and all(u.isLocalFile() for u in source.urls())
+        return files or source.hasImage() or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source):  # noqa: N802
+        """Images, files and very long text become attachments instead of typed text."""
+        if self.paste_handler and self.paste_handler(source):
+            return
+        super().insertFromMimeData(source)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -2326,6 +2339,8 @@ class Composer(QFrame):
         self.send.clicked.connect(self._submit)
         self.editor.submitted.connect(self._submit)
         self.editor.textChanged.connect(self._changed)
+        self.editor.paste_handler = self.paste
+        self.editor.files_dropped.connect(self.stage_files)
         bottom.addWidget(self.send)
         layout.addLayout(bottom)
         from aedrova.desktop.icons import assign
@@ -2633,26 +2648,99 @@ class Composer(QFrame):
                 control.setEnabled(True)
         self._changed()
 
+    publisher = None  # path -> the function that sends it on Send, or None to refuse it
+    revealing = False  # the person chose to see long text in the field; leave it there
+    moving = False
+
+    def paste(self, mime):
+        """Stage pasted files, images and over-long text. True when the paste was taken."""
+        if self.locked:
+            return False
+        if mime.hasUrls() and mime.urls() and all(u.isLocalFile() for u in mime.urls()):
+            self.stage_files([u.toLocalFile() for u in mime.urls()])
+            return True
+        if mime.hasImage():
+            from PySide6.QtGui import QImage
+
+            from aedrova.desktop.attachment_draft import image_file
+
+            image = QImage(mime.imageData())
+            if not image.isNull():
+                self.stage_files([image_file(image)])
+                return True
+        if mime.hasText() and len(mime.text().strip()) > MESSAGE_LIMIT:
+            self.stage_text(mime.text())
+            return True
+        return False
+
+    def stage_files(self, paths):
+        from aedrova.desktop.attachment_draft import stage
+
+        for path in paths:
+            if not Path(path).is_file():
+                continue
+            publish = self.publisher(path) if self.publisher else (lambda: None)
+            if publish is not None:
+                stage(self, path, publish)
+
+    def stage_text(self, text):
+        from aedrova.desktop.attachment_draft import markdown_file, stage
+
+        path = markdown_file(text)
+        publish = self.publisher(path) if self.publisher else (lambda: None)
+        if publish is None:
+            return None
+        card = stage(self, path, publish, text=text)
+        if card is not None:
+            card.revealed.connect(lambda words, c=card: self.reveal_text(c, words))
+        return card
+
+    def reveal_text(self, card, text):
+        """Put a long-text card back in the field, where it stays as text."""
+        card.discard()
+        self.revealing = True
+        cursor = self.editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if self.editor.toPlainText().strip():
+            cursor.insertText("\n")
+        cursor.insertText(text)
+        self.editor.setTextCursor(cursor)
+        self.editor.setFocus()
+
     def _changed(self):
-        self.update_suggestion()
         text = self.editor.toPlainText().strip()
+        if len(text) <= MESSAGE_LIMIT:
+            self.revealing = False
+        elif not self.revealing and not self.locked and not self.moving:
+            self.moving = True  # staging the card calls back here before the field is cleared
+            try:
+                staged = self.stage_text(self.editor.toPlainText()) is not None
+            finally:
+                self.moving = False
+            if staged:
+                self.editor.clear()  # calls back here with an empty field
+                return
+        self.update_suggestion()
         self.send.setEnabled(
             not self.locked
             and (bool(text) or bool(getattr(self, "attachment_drafts", [])))
-            and len(text) <= 10_000
+            and len(text) <= MESSAGE_LIMIT
         )
-        self.message_limit.setVisible(len(text) > 10_000)
+        self.message_limit.setVisible(len(text) > MESSAGE_LIMIT)
 
     def _submit(self):
         if self.locked:
             return
-        for card, publish in list(getattr(self, "attachment_drafts", [])):
-            publish()
-            card.deleteLater()
-        self.attachment_drafts = []
-        self._changed()
         text = self.submission_text()
-        if text and len(text) <= 10_000:
+        if len(text) > MESSAGE_LIMIT:
+            return
+        from aedrova.desktop.attachment_draft import clear
+
+        for _card, publish in list(getattr(self, "attachment_drafts", [])):
+            publish()
+        clear(self)
+        self._changed()
+        if text:
             if hasattr(self, "dictation"):
                 self.dictation.cancel()
             self.submission = (text, self.editor.document().revision())
