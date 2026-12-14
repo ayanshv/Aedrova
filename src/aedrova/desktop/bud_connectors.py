@@ -99,7 +99,7 @@ BROWSER_COPY = "Your Bud uses {name} in your browser while Aedrova is open. You 
 CONNECTED = "Connected for the workspace"
 ACCESS_NOTE = (
     "You choose what to share on the provider’s consent screen. "
-    "Access lasts up to 24 hours; provider limits may end it sooner."
+    "Access lasts up to 30 days; provider limits may end it sooner."
 )
 
 GLYPHS = {
@@ -114,7 +114,7 @@ GLYPHS = {
 }
 
 
-CONNECTION_HOURS = 24
+CONNECTION_HOURS = 30 * 24  # 30 days; the owner chose this on 2026-12-14
 
 
 def is_browser(provider):

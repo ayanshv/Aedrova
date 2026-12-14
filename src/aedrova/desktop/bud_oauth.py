@@ -15,7 +15,7 @@ from PySide6.QtGui import QDesktopServices
 from aedrova.agents.managed import connector_origin
 from aedrova.dots.client import client
 
-CONNECTION_HOURS = 24
+CONNECTION_HOURS = 30 * 24  # 30 days; the owner chose this on 2026-12-14
 WAIT_SECONDS = 600
 EXPIRED = "Sign-in expired. Try again."
 UNFINISHED = "Sign-in did not finish. Try again."
