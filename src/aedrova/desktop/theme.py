@@ -264,7 +264,7 @@ def google_card_styles(t):
     QLabel#GoogleCardSettled {{ font-size: 12.5px; }}
     QPushButton#GoogleCardAction {{ background: transparent; border: 1px solid transparent;
         color: {g["docs"]}; font-size: 12.5px; font-weight: 500; padding: 6px 8px;
-        border-radius: 6px; min-height: 0; }}
+        border-radius: 8px; min-height: 0; }}
     QPushButton#GoogleCardAction[app="slides"] {{ color: {g["slides"]}; }}
     QPushButton#GoogleCardAction:hover {{ background: {hair}; }}
     QPushButton#GoogleCardAction:focus {{ border-color: {ring}; }}
