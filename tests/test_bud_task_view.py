@@ -1,5 +1,7 @@
 """Google file cards in a Bud task's view: finished steps and approvals."""
 
+import threading
+
 import pytest
 from PySide6.QtWidgets import QLabel
 
@@ -39,12 +41,15 @@ class FakeTasks:
     def __init__(self):
         self.decisions, self.previews = [], []
         self.fail = 0
+        self.gate = None  # a decide waits here when set, as a slow network would
 
     def get(self, task_id):
         return detail("running")
 
     def decide(self, approval_id, approve):
         self.decisions.append((approval_id, approve))
+        if self.gate is not None:
+            self.gate.wait(5)
         if self.fail:
             self.fail -= 1
             raise RuntimeError("Couldn’t send your answer. Try again.")
@@ -190,19 +195,70 @@ def test_failed_card_decision_keeps_the_buttons_usable(qtbot, make):
     tasks = FakeTasks()
     tasks.fail = 1
     view = make(tasks)
-    view.apply(detail("awaiting_approval", approval=approval(doc_card())))
-    view.approval_view.allow.click()
+    view.apply(detail("awaiting_approval", approval=approval(doc_card(excerpt=None))))
+    card = view.approval_view
+    qtbot.waitUntil(lambda: len(tasks.previews) == 1)  # the page image, loaded once
+    loads = len(tasks.previews)
+    card.allow.click()
     qtbot.waitUntil(lambda: not view.deciding)
     assert view.note.text() == "Couldn’t send your answer. Try again."
     assert not view.note.isHidden()
-    card = view.approval_view
-    assert card is not None and not card.settled
-    assert not card.foot.isHidden() and card.allow.isEnabled()
-    assert len(cards(view)) == 1  # the settled-looking card was replaced, not added to
+    # The same card asks again: no rebuild, no new preview load, buttons usable.
+    assert view.approval_view is card and not card.settled
+    assert card.verdict_row.isHidden() and not card.foot.isHidden()
+    assert card.allow.isEnabled() and card.not_now.isEnabled()
+    assert len(tasks.previews) == loads
     card.allow.click()
     qtbot.waitUntil(lambda: len(tasks.decisions) == 2 and not view.deciding)
     assert tasks.decisions[-1] == ("a1", True)
     assert card.settled and view.step_cards == [card]
+
+
+def test_card_waits_for_the_answer_before_settling(qtbot, make):
+    tasks = FakeTasks()
+    tasks.gate = threading.Event()
+    view = make(tasks)
+    view.apply(detail("awaiting_approval", approval=approval(doc_card())))
+    card = view.approval_view
+    card.allow.click()
+    assert view.deciding and not card.settled
+    assert not card.allow.isEnabled() and not card.not_now.isEnabled()
+    tasks.gate.set()
+    qtbot.waitUntil(lambda: not view.deciding)
+    assert card.settled and card.settled_text.text() == "You allowed the edit to Launch plan."
+
+
+@pytest.mark.parametrize("second", ["allow", "not_now"])
+def test_a_card_sends_one_decision(qtbot, make, second):
+    tasks = FakeTasks()
+    tasks.gate = threading.Event()
+    view = make(tasks)
+    view.apply(detail("awaiting_approval", approval=approval(doc_card())))
+    card = view.approval_view
+    card.allow.click()
+    getattr(card, second).click()
+    tasks.gate.set()
+    qtbot.waitUntil(lambda: not view.deciding)
+    qtbot.wait(20)
+    assert tasks.decisions == [("a1", True)]
+
+
+def test_card_retired_while_its_answer_is_pending_leaves_no_line(qtbot, make):
+    tasks = FakeTasks()
+    tasks.gate, tasks.fail = threading.Event(), 1
+    view = make(tasks)
+    view.apply(detail("awaiting_approval", approval=approval(doc_card())))
+    card = view.approval_view
+    card.allow.click()
+    view.apply(detail("running"))  # a poll: the approval is no longer pending
+    assert view.approval_view is None and view.step_cards == []
+    tasks.gate.set()
+    qtbot.waitUntil(lambda: not view.deciding)
+    qtbot.wait(20)
+    assert view.step_cards == [] and view.approval_view is None
+    live = [c for c in cards(view) if c.isVisible()]
+    assert live == []
+    assert not any(c.settled for c in cards(view))
 
 
 def test_a_new_approval_replaces_an_undecided_card(make):
@@ -235,6 +291,9 @@ def test_card_opens_only_google_docs_links(make, monkeypatch):
     ):
         card.open_requested.emit(bad)
     assert opened == [URL]
+    # What opens is the address as checked, not the raw text.
+    card.open_requested.emit("HTTPS://docs.google.com/document/d/f1/edit")
+    assert opened[-1] == URL
 
 
 def test_card_height_changes_reach_the_chat(qtbot, make):

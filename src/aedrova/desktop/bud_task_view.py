@@ -105,16 +105,19 @@ def handoff_request(handoff, heading):
 
 
 def google_link(url):
-    """Only a Google Docs, Slides or Sheets address opens from a card; the card's url is data."""
+    """The address to open when it is a Google Docs, Slides or Sheets one, else None.
+
+    Only such an address opens from a card; the card's url is data from the website."""
     try:
         parts = urlsplit(str(url or ""))
-        return (
+        ok = (
             parts.scheme == "https"
             and parts.hostname == "docs.google.com"
             and not (parts.username or parts.password or parts.port)
         )
     except ValueError:
-        return False
+        return None
+    return parts.geturl() if ok else None
 
 
 def card_of(value):
@@ -420,21 +423,12 @@ class BudTaskView(QWidget):
         if view is not self.approval_view:
             return
         if not self.decide(approve, card=view):
-            self.restore_card()
-
-    def restore_card(self):
-        """The answer didn't go through: put back an undecided card so the person can retry."""
-        view, approval = self.approval_view, self.approval
-        if view is None or not approval or not view.settled:
-            return
-        self.drop_card()
-        card = card_of(approval)
-        if card is not None:
-            self.show_card(approval, card)
+            view.reopen()
 
     def retire_card(self):
-        """The approval is no longer pending. A card decided here stays as a quiet line among
-        the steps; one answered elsewhere leaves."""
+        """The approval is no longer pending. A card whose answer was accepted here stays as a
+        quiet line among the steps; one still waiting on its answer, or answered elsewhere,
+        leaves."""
         view = self.approval_view
         if view is None:
             return
@@ -455,8 +449,9 @@ class BudTaskView(QWidget):
             self.layout_changed.emit()
 
     def open_file(self, url):
-        if google_link(url):
-            webbrowser.open(url)
+        link = google_link(url)
+        if link:
+            webbrowser.open(link)
 
     def show_parts(self, children):
         """One row per delegated part with its state, at most four, updated as polls arrive."""
@@ -526,11 +521,11 @@ class BudTaskView(QWidget):
                 self.note.show()
                 self.approve.setEnabled(True)
                 self.decline.setEnabled(True)
-                if card is not None and card is self.approval_view:
-                    self.restore_card()
+                if card is not None and card is self.approval_view and isValid(card):
+                    card.reopen()  # a card retired meanwhile stays gone
                 return
             self.note.hide()
-            if card is not None and isValid(card):
+            if card is not None and card is self.approval_view and isValid(card):
                 card.settle(approve)
             value = result["value"] or {}
             if (value.get("task") or {}).get("id", self.task["id"]) != self.task["id"]:

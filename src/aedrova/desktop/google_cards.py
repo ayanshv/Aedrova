@@ -565,7 +565,7 @@ class GoogleFileCard(QFrame):
     def loaded(self, call, slide, result):
         if call in self.calls:
             self.calls.remove(call)
-        if not isValid(self) or self.unavailable or self.resolved and self.approval:
+        if not isValid(self) or self.unavailable or self.settled:
             return
         if slide != self.wanted:
             return  # a newer choice on the strip replaced this one
@@ -606,10 +606,22 @@ class GoogleFileCard(QFrame):
         self.meta.setText(UNAVAILABLE)
 
     def decide(self, approved):
+        """Ask once: the buttons wait while the answer is sent. Whoever holds the card settles it
+        once the answer is accepted, or reopens it if it isn't."""
         if self.resolved:
             return
-        self.settle(approved)
+        self.resolved = True
+        self.allow.setEnabled(False)
+        self.not_now.setEnabled(False)
         self.decided.emit(bool(approved))
+
+    def reopen(self):
+        """The answer didn't go through: the same card asks again, as it was."""
+        if not self.approval or self.settled:
+            return
+        self.resolved = False
+        self.allow.setEnabled(True)
+        self.not_now.setEnabled(True)
 
     def settle(self, approved):
         """Shrink to one quiet line naming the decision. Only the first decision counts."""

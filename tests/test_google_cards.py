@@ -239,6 +239,10 @@ def test_allow_edit_decides_and_settles_to_one_line(qtbot, host):
     with qtbot.waitSignal(widget.decided) as signal:
         visible_button(widget, "Allow edit").click()
     assert signal.args == [True]
+    # The card waits for the answer to be accepted: still whole, buttons held.
+    assert not widget.settled and widget.row.isVisible()
+    assert not widget.allow.isEnabled() and not widget.not_now.isEnabled()
+    widget.settle(True)
     assert widget.settled_text.text() == "You allowed the edit to Pricing notes."
     assert widget.settled_text.isVisible()
     assert not widget.well.isVisible() and not widget.row.isVisible()
@@ -251,10 +255,30 @@ def test_not_now_decides_no_and_says_so(qtbot, host):
     with qtbot.waitSignal(widget.decided) as signal:
         visible_button(widget, "Not now").click()
     assert signal.args == [False]
+    widget.settle(False)
     assert widget.settled_text.text() == "You didn’t allow the edit to Shared workspaces, Q1."
     # Only the first decision counts.
     widget.settle(True)
     assert widget.settled_text.text() == "You didn’t allow the edit to Shared workspaces, Q1."
+
+
+def test_one_decision_until_reopened(qtbot, host):
+    widget = host({**DOC, "kind": "proposed", "heading": "Beta limits", "excerpt": EXCERPT},
+                  approval=True)  # fmt: skip
+    answers = []
+    widget.decided.connect(answers.append)
+    widget.allow.click()
+    widget.allow.click()
+    widget.not_now.click()
+    assert answers == [True]
+    widget.reopen()  # the answer didn't go through
+    assert widget.allow.isEnabled() and widget.not_now.isEnabled()
+    assert widget.row.isVisible() and widget.foot.isVisible()
+    widget.not_now.click()
+    assert answers == [True, False]
+    widget.settle(False)
+    widget.reopen()  # a settled card stays settled
+    assert widget.settled and not widget.foot.isVisible()
 
 
 def test_approval_line_names_the_kind_of_file(host):
