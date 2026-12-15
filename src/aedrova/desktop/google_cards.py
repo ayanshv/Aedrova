@@ -6,6 +6,7 @@ drawn from the card's marked lines. Titles and lines come from documents, so eve
 plain text, never rich text.
 """
 
+import html
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QThreadPool, Signal
@@ -36,7 +37,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from aedrova.desktop import motion
-from aedrova.desktop.agent_components import Card, announce
+from aedrova.desktop.agent_components import Card, announce, announce_layout
 from aedrova.desktop.theme import LIGHT, google_colors
 
 ACCENT = LIGHT.accent  # the same in both themes
@@ -90,7 +91,8 @@ class Title(QLabel):
         self.full = text
         self.setObjectName("GoogleCardTitle")
         self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setToolTip(text)
+        # Tooltips guess at rich text; a document's title must show as written.
+        self.setToolTip("<p>" + html.escape(text) + "</p>")
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
     def elide(self):
@@ -323,6 +325,12 @@ class GoogleFileCard(QFrame):
 
     open_requested = Signal(str)
     decided = Signal(bool)
+    changed = Signal()  # its height may have changed, for whoever holds it
+
+    def event(self, event):
+        result = super().event(event)
+        announce_layout(self, event)
+        return result
 
     def __init__(self, card, *, load, bud_name, approval=False, parent=None):
         super().__init__(parent)
@@ -331,8 +339,8 @@ class GoogleFileCard(QFrame):
         self.kind = str(self.card.get("kind") or "new")
         self.load, self.approval = load, bool(approval)
         self.resolved = not self.approval
-        self.unavailable = False
-        self.calls, self.markers, self.changed = [], [], []
+        self.unavailable = self.settled = self.shown_once = False
+        self.calls, self.markers, self.changed_slides = [], [], []
         self.picture = self.drawn = self.stage = self.tag = None
         self.wanted, self.showing = None, None  # the slide asked for, and the one on screen
         self.title_text = " ".join(str(self.card.get("title") or "").split())
@@ -423,8 +431,8 @@ class GoogleFileCard(QFrame):
     def build_deck(self):
         count = self.card.get("slides")
         count = count if isinstance(count, int) and count > 0 else 0
-        self.changed = [n for n in self.card.get("changed") or () if isinstance(n, int)]
-        self.focus = self.changed[0] if self.changed and self.kind != "new" else 1
+        self.changed_slides = [n for n in self.card.get("changed") or () if isinstance(n, int)]
+        self.focus = self.changed_slides[0] if self.changed_slides and self.kind != "new" else 1
         well = Well((12, 12, 12, 12))
         self.stage = Stage()
         self.tag = self.stage.tag
@@ -450,7 +458,7 @@ class GoogleFileCard(QFrame):
             self.stage.stack.addWidget(frame)
             self.stage.stack.setCurrentWidget(frame)
             self.showing = self.focus
-        self.tag.setVisible(self.focus in self.changed)
+        self.tag.setVisible(self.focus in self.changed_slides)
         well.box.addWidget(self.stage)
         if count > 1:
             strip = QHBoxLayout()
@@ -459,7 +467,7 @@ class GoogleFileCard(QFrame):
             if count > MARKERS:
                 start = max(1, min(self.focus - 3, count - MARKERS + 1))
             for number in range(start, min(count, start + MARKERS - 1) + 1):
-                marker = Marker(number, number in self.changed)
+                marker = Marker(number, number in self.changed_slides)
                 marker.setChecked(number == self.focus)
                 marker.clicked.connect(lambda _=False, n=number: self.choose(n))
                 self.markers.append(marker)
@@ -568,7 +576,7 @@ class GoogleFileCard(QFrame):
             self.showing = slide
             if self.stage is not None:
                 self.stage.stack.setCurrentWidget(self.picture)
-                self.tag.setVisible(slide in self.changed and self.kind != "new")
+                self.tag.setVisible(slide in self.changed_slides and self.kind != "new")
             return
         if self.showing is None and not self.picture.has_image():
             self.well.hide()  # nothing to show: the file row alone, at the same size
@@ -579,7 +587,7 @@ class GoogleFileCard(QFrame):
     def choose(self, number):
         for marker in self.markers:
             marker.setChecked(marker.number == number)
-        if self.drawn is not None and self.stage is not None and number in self.changed:
+        if self.drawn is not None and self.stage is not None and number in self.changed_slides:
             self.wanted = self.showing = number
             self.stage.stack.setCurrentIndex(1)
             self.tag.show()
@@ -605,7 +613,7 @@ class GoogleFileCard(QFrame):
 
     def settle(self, approved):
         """Shrink to one quiet line naming the decision. Only the first decision counts."""
-        if not self.approval or getattr(self, "settled", False):
+        if not self.approval or self.settled:
             return
         self.settled = self.resolved = True
         for part in (self.ask, self.well, self.row, self.foot):
@@ -615,7 +623,7 @@ class GoogleFileCard(QFrame):
         line = (
             f"You allowed the edit to {title}."
             if approved
-            else f"You didn't allow the edit to {title}."
+            else f"You didn’t allow the edit to {title}."
         )
         self.verdict.approved = bool(approved)
         self.settled_text.setText(line)
@@ -628,7 +636,7 @@ class GoogleFileCard(QFrame):
         self.updateGeometry()
 
     def showEvent(self, event):  # noqa: N802
-        first = not getattr(self, "shown_once", False)
+        first = not self.shown_once
         self.shown_once = True
         super().showEvent(event)
         if first:

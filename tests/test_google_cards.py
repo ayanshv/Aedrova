@@ -251,10 +251,10 @@ def test_not_now_decides_no_and_says_so(qtbot, host):
     with qtbot.waitSignal(widget.decided) as signal:
         visible_button(widget, "Not now").click()
     assert signal.args == [False]
-    assert widget.settled_text.text() == "You didn't allow the edit to Shared workspaces, Q1."
+    assert widget.settled_text.text() == "You didn’t allow the edit to Shared workspaces, Q1."
     # Only the first decision counts.
     widget.settle(True)
-    assert widget.settled_text.text() == "You didn't allow the edit to Shared workspaces, Q1."
+    assert widget.settled_text.text() == "You didn’t allow the edit to Shared workspaces, Q1."
 
 
 def test_approval_line_names_the_kind_of_file(host):
@@ -285,7 +285,7 @@ def test_open_asks_for_googles_link(qtbot, host):
 
 
 def test_document_text_is_never_rich_text(host):
-    title = "<b>Plan</b> & <i>notes</i>"
+    title = "<b>Plan</b> & <img src=x>"
     excerpt = [{"text": "<img src=x> line", "mark": "added"}]
     widget = host({**DOC, "title": title, "kind": "edited", "heading": "<h1>H</h1>",
                    "excerpt": excerpt})  # fmt: skip
@@ -293,6 +293,8 @@ def test_document_text_is_never_rich_text(host):
         if label.text():
             assert label.textFormat() == Qt.TextFormat.PlainText, label.objectName()
     assert widget.title.full == title
+    assert "<b>" not in widget.title.toolTip() and "<img" not in widget.title.toolTip()
+    assert "&lt;b&gt;Plan&lt;/b&gt;" in widget.title.toolTip()
 
 
 def test_unavailable_file_shows_the_row_alone_and_loads_nothing(qtbot, host):
@@ -309,7 +311,7 @@ def test_unavailable_file_shows_the_row_alone_and_loads_nothing(qtbot, host):
 def test_long_titles_elide_with_the_full_title_kept(host):
     widget = host({**DOC, "kind": "edited", "title": "A very long title " * 12})
     assert widget.title.text().endswith("…")
-    assert widget.title.toolTip() == ("A very long title " * 12).strip()
+    assert ("A very long title " * 12).strip() in widget.title.toolTip()
 
 
 def test_a_long_change_scrolls_inside_the_card_with_a_fade_until_the_end(qtbot, host):
@@ -339,3 +341,23 @@ def test_a_slide_that_fails_to_load_keeps_the_one_on_screen(qtbot, host):
     qtbot.waitUntil(lambda: loader.calls == [("deck1", 3), ("deck1", 1)])
     qtbot.waitUntil(lambda: [m.number for m in widget.markers if m.isChecked()] == [3])
     assert widget.well.isVisible()
+
+
+def test_a_failed_image_tells_the_holder_the_height_changed(qtbot, host):
+    widget = host({**DOC, "kind": "new"}, loader=Loader(result=None))
+    with qtbot.waitSignal(widget.changed, timeout=2000):
+        qtbot.waitUntil(lambda: not widget.well.isVisible())
+
+
+def test_settling_tells_the_holder_the_height_changed(qtbot, host):
+    widget = host({**DOC, "kind": "proposed", "excerpt": EXCERPT}, approval=True)
+    qtbot.wait(20)
+    with qtbot.waitSignal(widget.changed, timeout=2000):
+        widget.settle(True)
+
+
+def test_marking_unavailable_tells_the_holder_the_height_changed(qtbot, host):
+    widget = host({**DOC, "kind": "edited", "excerpt": EXCERPT})
+    qtbot.wait(20)
+    with qtbot.waitSignal(widget.changed, timeout=2000):
+        widget.mark_unavailable()
