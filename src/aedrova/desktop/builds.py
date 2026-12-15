@@ -686,6 +686,10 @@ class BuildJob(QRunnable):
                     self.model_choice
                 ):
                     routing = {"task_kind": build_kind(self.task)}
+                if self.plan and self.standalone and not routing:
+                    # The plan for a new project runs as a reply. Without a kind the service
+                    # would treat it as conversation and answer at its lightest effort.
+                    routing = {"task_kind": "engineering"}
                 self.runner.managed = self.managed_client.begin(
                     self.context.workspace_id,
                     self.provider,

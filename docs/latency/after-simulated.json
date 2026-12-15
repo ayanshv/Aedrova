@@ -1,0 +1,231 @@
+{
+  "mode": "simulated",
+  "assumptions": {
+    "supabase_round_trip_ms": 48,
+    "aedrova_server_work_ms": 162,
+    "new_connection_ms": 165,
+    "model_first_token_ms": 800,
+    "reply_words": 40,
+    "ms_per_word": 15,
+    "workspace_channels": 30,
+    "chat_checklist_model_call": false
+  },
+  "scenarios": {
+    "greeting": {
+      "first_progress_ms": {
+        "p50": 0,
+        "p95": 2
+      },
+      "run_ready_ms": {
+        "p50": 173,
+        "p95": 412
+      },
+      "first_words_ms": {
+        "p50": 1153,
+        "p95": 1595
+      },
+      "finished_ms": {
+        "p50": 2157,
+        "p95": 2607
+      },
+      "supabase_calls": 6,
+      "supabase_peak_parallel": 1,
+      "model_calls": 1,
+      "model_purposes": [
+        "reply"
+      ],
+      "efforts_requested": [
+        "None"
+      ],
+      "task_kind": "general",
+      "new_connections": 0,
+      "outcome": "text"
+    },
+    "factual": {
+      "first_progress_ms": {
+        "p50": 1,
+        "p95": 2
+      },
+      "run_ready_ms": {
+        "p50": 174,
+        "p95": 175
+      },
+      "first_words_ms": {
+        "p50": 1154,
+        "p95": 1161
+      },
+      "finished_ms": {
+        "p50": 2167,
+        "p95": 2178
+      },
+      "supabase_calls": 6,
+      "supabase_peak_parallel": 1,
+      "model_calls": 1,
+      "model_purposes": [
+        "reply"
+      ],
+      "efforts_requested": [
+        "None"
+      ],
+      "task_kind": "general",
+      "new_connections": 0,
+      "outcome": "text"
+    },
+    "workspace": {
+      "first_progress_ms": {
+        "p50": 0,
+        "p95": 1
+      },
+      "run_ready_ms": {
+        "p50": 1531,
+        "p95": 1542
+      },
+      "first_words_ms": {
+        "p50": 2515,
+        "p95": 2531
+      },
+      "finished_ms": {
+        "p50": 3700,
+        "p95": 3746
+      },
+      "supabase_calls": 138,
+      "supabase_peak_parallel": 8,
+      "model_calls": 1,
+      "model_purposes": [
+        "reply"
+      ],
+      "efforts_requested": [
+        "None"
+      ],
+      "task_kind": "context",
+      "new_connections": 0,
+      "outcome": "text"
+    },
+    "summary": {
+      "first_progress_ms": {
+        "p50": 0,
+        "p95": 0
+      },
+      "run_ready_ms": {
+        "p50": 1521,
+        "p95": 1528
+      },
+      "first_words_ms": {
+        "p50": 3851,
+        "p95": 3879
+      },
+      "finished_ms": {
+        "p50": 5175,
+        "p95": 5243
+      },
+      "supabase_calls": 138,
+      "supabase_peak_parallel": 8,
+      "model_calls": 2,
+      "model_purposes": [
+        "tool_router",
+        "reply"
+      ],
+      "efforts_requested": [
+        "None",
+        "low"
+      ],
+      "task_kind": "context",
+      "new_connections": 0,
+      "outcome": "text"
+    },
+    "research": {
+      "first_progress_ms": {
+        "p50": 0,
+        "p95": 1
+      },
+      "run_ready_ms": {
+        "p50": 1504,
+        "p95": 1531
+      },
+      "first_words_ms": {
+        "p50": 3832,
+        "p95": 3844
+      },
+      "finished_ms": {
+        "p50": 5172,
+        "p95": 5219
+      },
+      "supabase_calls": 138,
+      "supabase_peak_parallel": 8,
+      "model_calls": 2,
+      "model_purposes": [
+        "tool_router",
+        "reply"
+      ],
+      "efforts_requested": [
+        "None",
+        "low"
+      ],
+      "task_kind": "research",
+      "new_connections": 0,
+      "outcome": "text"
+    },
+    "connected_app": {
+      "first_progress_ms": {
+        "p50": 0,
+        "p95": 0
+      },
+      "run_ready_ms": {
+        "p50": 1512,
+        "p95": 1535
+      },
+      "first_words_ms": {
+        "p50": 4018,
+        "p95": 4033
+      },
+      "finished_ms": {
+        "p50": 5340,
+        "p95": 5360
+      },
+      "supabase_calls": 138,
+      "supabase_peak_parallel": 8,
+      "model_calls": 2,
+      "model_purposes": [
+        "tool_router",
+        "reply"
+      ],
+      "efforts_requested": [
+        "None",
+        "low"
+      ],
+      "task_kind": "research",
+      "new_connections": 0,
+      "outcome": "text"
+    },
+    "build": {
+      "first_progress_ms": {
+        "p50": 0,
+        "p95": 1
+      },
+      "run_ready_ms": {
+        "p50": 174,
+        "p95": 175
+      },
+      "first_words_ms": {
+        "p50": 1342,
+        "p95": 1355
+      },
+      "finished_ms": {
+        "p50": 1342,
+        "p95": 1355
+      },
+      "supabase_calls": 6,
+      "supabase_peak_parallel": 1,
+      "model_calls": 1,
+      "model_purposes": [
+        "reply"
+      ],
+      "efforts_requested": [
+        "None"
+      ],
+      "task_kind": "general",
+      "new_connections": 0,
+      "outcome": "build"
+    }
+  }
+}

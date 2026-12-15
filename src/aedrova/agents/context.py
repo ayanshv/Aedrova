@@ -4,6 +4,9 @@ import json
 import re
 import time
 from dataclasses import dataclass
+from functools import partial
+
+from aedrova.agents.parallel import run_all
 
 MAX_CONTEXT_BYTES = 8 * 1024 * 1024
 TEXT_EXTENSIONS = {
@@ -98,12 +101,13 @@ def gather(
     channels = authorize(snapshot, workspace, user)
     revisions = {}
     if hasattr(service, "context_revision"):
-        for channel in sorted(channels):
-            if cancelled():
-                raise InterruptedError("Cancelled")
-            if time.monotonic() - started > 180:
-                raise TimeoutError("Context retrieval timed out. Retry with a narrower request.")
-            revisions[channel] = service.context_revision(channel)
+        if cancelled():
+            raise InterruptedError("Cancelled")
+        ordered = sorted(channels)
+        values = run_all(service, [partial(service.context_revision, c) for c in ordered])
+        revisions = dict(zip(ordered, values, strict=True))
+        if time.monotonic() - started > 180:
+            raise TimeoutError("Context retrieval timed out. Retry with a narrower request.")
     preference = next(
         (p for p in snapshot.get("agent_preferences", []) if p["workspace_id"] == workspace), {}
     )
@@ -142,10 +146,10 @@ def gather(
             dict.fromkeys((row["channel_id"], row.get("parent_id") or row["id"]) for row in ranked)
         )[:12]
         if hasattr(service, "thread_context"):
-            for channel, parent in roots:
-                if cancelled():
-                    raise InterruptedError("Cancelled")
-                rows = service.thread_context(channel, parent)
+            if cancelled():
+                raise InterruptedError("Cancelled")
+            threads = run_all(service, [partial(service.thread_context, *root) for root in roots])
+            for (channel, parent), rows in zip(roots, threads, strict=True):
                 if len(rows) > 21 or any(
                     row["channel_id"] != channel
                     or (row["id"] != parent and row.get("parent_id") != parent)
@@ -161,18 +165,25 @@ def gather(
                 ([preferred_channel] if preferred_channel in channels else []) + recent_channels
             )
         )[:32]
-        for channel in recent_channels:
-            if cancelled():
-                raise InterruptedError("Cancelled")
-            if time.monotonic() - started > 180:
-                raise TimeoutError("Context retrieval timed out. Retry with a narrower request.")
-            deep = channel == preferred_channel and hasattr(service, "channel_history")
-            rows = (
-                service.channel_history(channel, CURRENT_CHANNEL_MESSAGES)
-                if deep
-                else service.recent_context(channel)
-            )
-            if len(rows) > (CURRENT_CHANNEL_MESSAGES if deep else RECENT_MESSAGES) or any(
+        if cancelled():
+            raise InterruptedError("Cancelled")
+
+        def deep(channel):
+            return channel == preferred_channel and hasattr(service, "channel_history")
+
+        recent = run_all(
+            service,
+            [
+                partial(service.channel_history, channel, CURRENT_CHANNEL_MESSAGES)
+                if deep(channel)
+                else partial(service.recent_context, channel)
+                for channel in recent_channels
+            ],
+        )
+        if time.monotonic() - started > 180:
+            raise TimeoutError("Context retrieval timed out. Retry with a narrower request.")
+        for channel, rows in zip(recent_channels, recent, strict=True):
+            if len(rows) > (CURRENT_CHANNEL_MESSAGES if deep(channel) else RECENT_MESSAGES) or any(
                 row["channel_id"] != channel for row in rows
             ):
                 raise PermissionError("Recent evidence has invalid channel scope.")
@@ -180,18 +191,27 @@ def gather(
             selected_channels.add(channel)
         if hasattr(service, "meeting_note_messages") and hasattr(service, "thread_context"):
             # Reviewed meeting notes are always in scope for the channels being read.
-            for channel in sorted(selected_channels):
-                if cancelled():
-                    raise InterruptedError("Cancelled")
-                for note in service.meeting_note_messages(channel)[:3]:
-                    rows = service.thread_context(channel, note)
-                    if len(rows) > 21 or any(
-                        row["channel_id"] != channel
-                        or (row["id"] != note and row.get("parent_id") != note)
-                        for row in rows
-                    ):
-                        raise PermissionError("Meeting notes evidence has invalid scope.")
-                    candidates.update({row["id"]: row for row in rows if row["id"] == note})
+            if cancelled():
+                raise InterruptedError("Cancelled")
+            noted = sorted(selected_channels)
+            notes = [
+                (channel, note)
+                for channel, found in zip(
+                    noted,
+                    run_all(service, [partial(service.meeting_note_messages, c) for c in noted]),
+                    strict=True,
+                )
+                for note in found[:3]
+            ]
+            note_threads = run_all(service, [partial(service.thread_context, *n) for n in notes])
+            for (channel, note), rows in zip(notes, note_threads, strict=True):
+                if len(rows) > 21 or any(
+                    row["channel_id"] != channel
+                    or (row["id"] != note and row.get("parent_id") != note)
+                    for row in rows
+                ):
+                    raise PermissionError("Meeting notes evidence has invalid scope.")
+                candidates.update({row["id"]: row for row in rows if row["id"] == note})
         add(
             {
                 "coverage": {
@@ -211,9 +231,29 @@ def gather(
         )
 
     slack_history = getattr(service, "slack_history", None) if include_slack else None
+    read_memory = (
+        getattr(service, "memory_context", service.memory_list)
+        if hasattr(service, "memory_list")
+        else None
+    )
+    # These sources do not depend on each other: read them together, then use them in order.
+    reads = {}
+    if slack_history is not None:
+        reads["slack"] = partial(slack_history, workspace, search if bounded else query)
+    if read_memory is not None:
+        progress("Reading source-backed product memory…")
+        reads["memory"] = partial(read_memory, workspace)
+    if hasattr(service, "shared_agent_work"):
+        progress("Looking for shared Aedrova and Bud work…")
+        reads["shared"] = partial(service.shared_agent_work, workspace)
+    if hasattr(service, "build_reviews"):
+        reads["builds"] = partial(service.build_reviews, workspace)
+    if cancelled():
+        raise InterruptedError("Cancelled")
+    fetched = dict(zip(reads, run_all(service, reads.values()), strict=True))
     imported = []
     if slack_history is not None:
-        imported = slack_history(workspace, search if bounded else query)
+        imported = fetched["slack"]
         for row in imported:
             add(
                 {
@@ -232,9 +272,7 @@ def gather(
     if hasattr(service, "memory_list"):
         from aedrova.memory.model import snapshot_record
 
-        progress("Reading source-backed product memory…")
-        read_memory = getattr(service, "memory_context", service.memory_list)
-        memory_snapshot = snapshot_record(read_memory(workspace), workspace, channels)
+        memory_snapshot = snapshot_record(fetched["memory"], workspace, channels)
         if memory_snapshot["product_memory_snapshot"]["truncated"]:
             raise ValueError(
                 "Product memory exceeds 200 entries. Retire obsolete entries "
@@ -245,8 +283,7 @@ def gather(
     if hasattr(service, "shared_agent_work"):
         from aedrova.agents.shared_work import record
 
-        progress("Looking for shared Aedrova and Bud work…")
-        shared = service.shared_agent_work(workspace)
+        shared = fetched["shared"]
         if shared.get("setup_required"):
             progress("Shared agent context needs its database update; using existing evidence…")
         rows = shared["items"]
@@ -261,7 +298,7 @@ def gather(
     if hasattr(service, "build_reviews"):
         from aedrova.agents.shared_work import build_record
 
-        shared_builds = service.build_reviews(workspace)
+        shared_builds = fetched["builds"]
         builds = shared_builds["items"][:10]
         if builds:
             progress("Reading shared build reviews and delivery receipts…")
@@ -269,6 +306,31 @@ def gather(
             add(build_record(row, workspace, channels))
 
     meeting_evidence = {}
+    meetings = getattr(service, "meeting_context_enabled", False) is True
+
+    def channel_rows(channel):
+        return sorted(
+            (row for row in candidates.values() if row["channel_id"] == channel),
+            key=lambda row: row["sequence"],
+        )
+
+    # With indexed search every channel's reads are known up front: fetch them together.
+    prefetched = {}
+    if bounded:
+        reads = {}
+        for channel in sorted(selected_channels & channels):
+            if hasattr(service, "context_decisions"):
+                reads[channel, "decisions"] = partial(service.recent_decisions, channel)
+            if meetings:
+                reads[channel, "meetings"] = partial(service.meeting_context, channel)
+            rows = channel_rows(channel)
+            if rows:
+                reads[channel, "attachments"] = partial(
+                    service.attachments_for, [row["id"] for row in rows]
+                )
+        if cancelled():
+            raise InterruptedError("Cancelled")
+        prefetched = dict(zip(reads, run_all(service, reads.values()), strict=True))
     for channel in sorted(snapshot["channels"], key=lambda c: c["id"]):
         if channel["id"] not in channels:
             continue
@@ -277,7 +339,7 @@ def gather(
             continue
         if hasattr(service, "context_decisions"):
             decisions = (
-                service.recent_decisions(channel["id"])
+                prefetched[channel["id"], "decisions"]
                 if bounded
                 else service.context_decisions(channel["id"])
             )
@@ -285,8 +347,12 @@ def gather(
                 if decision["channel_id"] != channel["id"]:
                     raise PermissionError("Decision scope changed. Refresh context.")
                 add({"decision": decision})
-        if getattr(service, "meeting_context_enabled", False) is True:
-            rows = service.meeting_context(channel["id"])
+        if meetings:
+            rows = (
+                prefetched[channel["id"], "meetings"]
+                if bounded
+                else service.meeting_context(channel["id"])
+            )
             if len(rows) > 50 or any(
                 row.get("channel_id") != channel["id"]
                 or row.get("ai_allowed") is not True
@@ -308,10 +374,7 @@ def gather(
             if time.monotonic() - started > 180:
                 raise TimeoutError("Context retrieval timed out. Check your connection and retry.")
             rows = (
-                sorted(
-                    (row for row in candidates.values() if row["channel_id"] == channel["id"]),
-                    key=lambda row: row["sequence"],
-                )
+                channel_rows(channel["id"])
                 if bounded
                 else service.context_page(channel["id"], after=cursor)
             )
@@ -323,7 +386,11 @@ def gather(
                 cursor = row["sequence"]
                 add({"message": row})
                 count += 1
-            attachments = service.attachments_for([r["id"] for r in rows])
+            attachments = (
+                prefetched[channel["id"], "attachments"]
+                if bounded
+                else service.attachments_for([r["id"] for r in rows])
+            )
             if len(attachments) >= 1000:
                 raise ValueError("Attachment inventory may be truncated. No partial context used.")
             for attachment in sorted(attachments, key=lambda item: item["id"]):
@@ -353,27 +420,35 @@ def gather(
                 add(entry)
             if bounded:
                 break
-    current = authorize(inventory(), workspace, user)
+    # The freshness checks below are independent reads too: run them together, then judge
+    # them in the original order so the reported reason never depends on timing.
+    if cancelled():
+        raise InterruptedError("Cancelled")
+    checks = {"inventory": inventory}
+    for channel in revisions:
+        checks["revision", channel] = partial(service.context_revision, channel)
+    for channel in meeting_evidence:
+        checks["meeting", channel] = partial(service.meeting_context, channel)
+    if memory_snapshot is not None:
+        checks["memory"] = partial(read_memory, workspace)
+    fresh = dict(zip(checks, run_all(service, checks.values()), strict=True))
+    current = authorize(fresh["inventory"], workspace, user)
     if cancelled():
         raise InterruptedError("Cancelled")
     if str(service.user.id) != user:
         raise PermissionError("The signed-in account changed during retrieval.")
     if channels != current:
         raise PermissionError("Channel access changed while gathering context. Please retry.")
+    if time.monotonic() - started > 180:
+        raise TimeoutError("Context retrieval timed out. Retry with a narrower request.")
     for channel, revision in revisions.items():
-        if cancelled():
-            raise InterruptedError("Cancelled")
-        if time.monotonic() - started > 180:
-            raise TimeoutError("Context retrieval timed out. Retry with a narrower request.")
-        if service.context_revision(channel) != revision:
+        if fresh["revision", channel] != revision:
             raise ValueError("Workspace evidence changed during retrieval. Refresh and try again.")
     for channel, rows in meeting_evidence.items():
-        if cancelled():
-            raise InterruptedError("Cancelled")
-        if service.meeting_context(channel) != rows:
+        if fresh["meeting", channel] != rows:
             raise ValueError("Meeting consent or retention changed. Refresh context and retry.")
     if memory_snapshot is not None:
-        fresh_memory = snapshot_record(read_memory(workspace), workspace, current)
+        fresh_memory = snapshot_record(fresh["memory"], workspace, current)
         if fresh_memory != memory_snapshot:
             raise ValueError("Product memory changed during retrieval. Refresh and retry.")
     total = count + len(imported)

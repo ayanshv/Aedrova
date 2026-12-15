@@ -214,7 +214,10 @@ def test_managed_answer_streams_once_without_runtime_or_tools(monkeypatch, tmp_p
     body = json.loads(request.content)
     assert body["tools"] == [] and body["store"] is False and body["stream"] is True
     assert body["max_output_tokens"] == 1024
-    assert body["reasoning"] == {"effort": "low"}
+    # A reply leaves effort to the service, which applies the person's choice or Auto's.
+    assert "reasoning" not in body
+    runner.answer("codex", tmp_path, "Pick tools", effort="low")
+    assert json.loads(requests[-1].content)["reasoning"] == {"effort": "low"}
     assert request.headers["authorization"] == "Bearer scoped-run-token"
     assert request.url.path == "/gateway/codex/v1/responses"
 
