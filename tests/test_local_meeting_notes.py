@@ -337,8 +337,9 @@ def test_notes_prompt_asks_for_specifics_and_carries_the_title():
     access = SimpleNamespace(provider="codex", model="gpt-5.5", limits={}, base_url="x", token="t")
     _, body = reply_request(access, prompt, effort="medium")
     assert body["reasoning"] == {"effort": "medium"}
+    # Without an explicit effort the service applies the run's own (Auto's or the person's).
     _, quick = reply_request(access, prompt)
-    assert quick["reasoning"] == {"effort": "low"}
+    assert "reasoning" not in quick
 
 
 def test_ai_notes_always_close_their_run_so_chat_is_not_blocked(monkeypatch):
@@ -350,7 +351,8 @@ def test_ai_notes_always_close_their_run_so_chat_is_not_blocked(monkeypatch):
         def __init__(self, origin, token):
             pass
 
-        def begin(self, workspace, provider, request_id):
+        def begin(self, workspace, provider, request_id, **options):
+            assert options == {"task_kind": "context"}
             return SimpleNamespace(provider=provider)
 
         def close(self):

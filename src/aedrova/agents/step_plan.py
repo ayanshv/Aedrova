@@ -13,6 +13,7 @@ from aedrova.security.credentials import credential_rules
 LONGEST = 70  # a checklist row, not a paragraph
 RUNAWAY = 20  # only a guard against a runaway answer; real plans are far shorter
 TIMEOUT = 20
+MAX_OUTPUT_TOKENS = 400  # a short list; a longer answer only keeps the run's turn busy
 
 CHAT = (
     "List the steps you will take to answer this request, in order, as the checklist a "
@@ -71,6 +72,7 @@ def steps_for(access, request, flow, cancelled):
             timeout=TIMEOUT,
             effort="low",
             wait_for_turn=False,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
         )
         return parse_steps(text)
     except Exception:

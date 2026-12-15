@@ -229,8 +229,13 @@ def retrieve(api, context, task, runner, provider, project, emit, *, bud_id=None
         original_emit = runner.emit
         try:
             runner.emit = lambda _event: None
-            answer = getattr(runner, "answer", runner.run)
-            selected = calls_from_model(answer(provider, project, prompt, plan=True), connected)
+            if getattr(runner, "managed", None) and hasattr(runner, "answer"):
+                # Picking at most three tools is a short structured choice, not a reply:
+                # it does not need the run's full reasoning effort.
+                output = runner.answer(provider, project, prompt, plan=True, effort="low")
+            else:
+                output = getattr(runner, "answer", runner.run)(provider, project, prompt, plan=True)
+            selected = calls_from_model(output, connected)
         finally:
             runner.emit = original_emit
             runner.command_results = []

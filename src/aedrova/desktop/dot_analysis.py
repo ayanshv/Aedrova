@@ -16,10 +16,10 @@ from PySide6.QtCore import (
     QTimer,
 )
 
-from aedrova.agents import decision
+from aedrova.agents import decision, latency
 from aedrova.agents.context import WorkspaceContext, authorize, gather
 from aedrova.agents.managed import ManagedClient, application_ai_origin
-from aedrova.agents.replies import needs_sources, small_talk, workspace_recap
+from aedrova.agents.replies import needs_sources, reply_kind, small_talk, workspace_recap
 from aedrova.agents.runtime import RESPONSE_STYLE, LocalRunner, readable_error
 from aedrova.desktop import documents
 from aedrova.desktop.builds import Signals
@@ -75,6 +75,7 @@ class QueryJob(QRunnable):
             or include_workspace
         )
         self.recap = workspace_recap(source_question)
+        self.kind = reply_kind(source_question, sources=self.sources, bud=bool(self.bud))
         self.private_history = private_history
         self.can_build = can_build and private_history is None
         self.include_workspace = include_workspace
@@ -104,14 +105,38 @@ class QueryJob(QRunnable):
             else self.signals.progress.emit
         )
         self.runner = LocalRunner(report)
+        self.trace = latency.Trace(self.kind)
 
     def _stream(self, text):
         """Show the reply as it arrives, but never the build marker."""
         if not (self.can_build and decision.may_be_marker(text)):
+            if text.strip():
+                self.trace.mark("first_words")
             self.signals.reply.emit(text)
+
+    def _begin(self, managed):
+        """Open this reply's run. It needs nothing from the workspace reads, so it runs
+        while they happen."""
+        return managed.begin(
+            self.workspace,
+            self.provider,
+            str(uuid4()),
+            self.runner.cancelled,
+            task_kind=self.kind,  # sets Auto's tier and effort; a picked model keeps its own
+            **(
+                {
+                    "model": self.model[1],
+                    **({"effort": self.model[2]} if len(self.model) > 2 else {}),
+                }
+                if self.model
+                else {}
+            ),
+        )
 
     def run(self):
         managed = None
+        starting = None
+        outcome = None
         try:
             from aedrova.security.credentials import credential_rules
 
@@ -152,6 +177,20 @@ class QueryJob(QRunnable):
                         ],
                     }
                 )
+            from aedrova.agents.replies import greeting_reply
+
+            greeting = greeting_reply(self.task) if not self.bud else None
+            origin = application_ai_origin() if not greeting else ""
+            if origin:
+                _, _, token, _ = self.service.realtime_credentials()
+                managed = ManagedClient(origin, token)
+                from aedrova.desktop import model_progress
+
+                if model_progress.is_auto(self.model):
+                    self.signals.progress.emit(model_progress.CHOOSING)
+                starting = latency.Background(self._begin, managed)
+            elif not greeting and self.model and self.model[1] != "auto":
+                raise ValueError("The selected model requires workspace Included AI access.")
             if (private and not self.include_workspace) or not self.sources or self.local_only:
                 user = str(self.service.user.id)
                 inventory = getattr(
@@ -173,49 +212,28 @@ class QueryJob(QRunnable):
                         preferred_channel=self.channel,
                         include_slack=True,
                     )
+            self.trace.mark("context")
 
-            from aedrova.agents.replies import greeting_reply
-
-            greeting = greeting_reply(self.task) if not self.bud else None
             if greeting:
                 if self.runner.cancelled.is_set():
                     from aedrova.agents.runtime import BuildCancelled
 
                     raise BuildCancelled()
                 authorize(inventory(self.workspace), self.workspace, user)
-                self.signals.finished.emit({"text": greeting})
+                outcome = {"text": greeting}
                 return
             use_connectors = self.sources and not self.local_only and not workspace_recap_only
             api = client(self.service) if self.bud or use_connectors else None
-            origin = application_ai_origin()
-            if origin:
-                _, _, token, _ = self.service.realtime_credentials()
-                managed = ManagedClient(origin, token)
+            if starting:
                 from aedrova.desktop import model_progress
 
-                if model_progress.is_auto(self.model):
-                    self.signals.progress.emit(model_progress.CHOOSING)
-                self.runner.managed = managed.begin(
-                    self.workspace,
-                    self.provider,
-                    str(uuid4()),
-                    self.runner.cancelled,
-                    **(
-                        {
-                            "model": self.model[1],
-                            **({"effort": self.model[2]} if len(self.model) > 2 else {}),
-                            "task_kind": "research" if self.sources else "general",
-                        }
-                        if self.model
-                        else {}
-                    ),
-                )
+                self.runner.managed = starting.result()
+                self.trace.mark("run_ready")
                 self.provider = self.runner.managed.provider
                 access = self.runner.managed
+                self.trace.model = access.model
                 self.signals.progress.emit(model_progress.selection_result(self.model, access))
                 self.signals.access.emit(self.runner.managed)
-            elif self.model and self.model[1] != "auto":
-                raise ValueError("The selected model requires workspace Included AI access.")
             with TemporaryDirectory(prefix="aedrova-dot-analysis-") as directory:
                 project = Path(directory)
                 if use_connectors:
@@ -378,14 +396,18 @@ class QueryJob(QRunnable):
                 self.signals.progress.emit(
                     "Writing a response using the web…" if web else "Writing a response…"
                 )
+                self.trace.mark("asked")
+                # Sourced replies stream too. Their citations are still checked once the reply
+                # is complete; a reply that fails the check replaces what was shown.
                 result = self.runner.answer(
                     self.provider,
                     project,
                     prompt,
                     context=context.text,
                     web=web,
-                    emit=self._stream if not self.sources else None,
+                    emit=self._stream,
                 )
+                self.trace.mark("answered")
                 building = self.can_build and decision.chose_to_build(result)
                 app_action = (
                     decision.chose_app_action(result)
@@ -446,12 +468,18 @@ class QueryJob(QRunnable):
             outcome = {"text": text, "error": True}
         finally:
             self.service.close_context()
+            if starting:
+                starting.wait()  # a run that opened while context failed must still be closed
+            # The reply is complete: show it now, and give the run back right after.
+            if outcome is not None:
+                self.trace.mark("delivered")
+                deliver(self.signals.finished, outcome)
             if managed:
                 try:
                     managed.close()
                 except RuntimeError:
                     pass
-        deliver(self.signals.finished, outcome)
+            self.trace.finish(error=bool(outcome is None or outcome.get("error")))
 
 
 def start_analysis(window, task, *, bud=None, on_build=None, model=None):
@@ -545,16 +573,9 @@ def start_analysis(window, task, *, bud=None, on_build=None, model=None):
         window.agent_feed.character_config = bud_avatar
         window.dot_query = job
         job.runner.cancelled = cancelled
-        from aedrova.desktop.step_plans import request_steps
-
-        # Steps named for this request replace the generic ones as soon as they are written.
-        # They use this request's own run: opening a second one took the workspace's only slot
-        # and refused the request itself.
-        job.signals.access.connect(
-            lambda access: request_steps(
-                window, task, "chat", access, cancelled, current=lambda: window.dot_query is job
-            )
-        )
+        # Chat replies keep the standard steps. A checklist written by the model was a second
+        # model call on this run, and the run takes one call at a time, so the reply itself
+        # waited for it. Builds still get a written checklist (see builds.py).
         window.account_dialog.session_closed.connect(job.runner.cancel)
         window.activity_channel = channel
         origin = getattr(window, "agent_request_origin", None)
