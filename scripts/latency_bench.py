@@ -20,6 +20,11 @@ Two modes:
       AEDROVA_BENCH_ORIGIN=https://aedrova.com AEDROVA_BENCH_WORKSPACE=<workspace id> \\
       AEDROVA_BENCH_TOKEN=<access token> uv run python scripts/latency_bench.py --live
 
+      Or let it borrow the Aedrova app's saved sign-in (quit Aedrova first). The token stays
+      inside this process and is never printed. Without a workspace it lists yours and stops:
+
+      uv run python scripts/latency_bench.py --live --app-session [--workspace <id>]
+
 Results print as a table and are written as JSON next to --out, so two runs can be compared.
 """
 
@@ -541,13 +546,69 @@ LIVE = [
 ]
 
 
+@contextmanager
+def app_session():
+    """The Aedrova app's saved sign-in, refreshed and saved back exactly as the app does.
+
+    The app holds a lock while it runs, and a refresh here rotates the saved sign-in, so this
+    refuses to run while the app is open rather than signing it out.
+    """
+    from PySide6.QtCore import QCoreApplication, QLockFile, QSettings, QStandardPaths
+
+    from aedrova.identity.service import Connection, IdentityService
+    from aedrova.identity.session_vault import SessionVault
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    app.setApplicationName("Aedrova")
+    app.setOrganizationName("Aedrova")
+    connection = Connection.for_application()
+    vault = SessionVault.for_connection(connection) if connection else None
+    if vault is None:
+        raise SystemExit("No saved Aedrova sign-in on this computer.")
+    location = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
+    lock = QLockFile(str(location / f"session-{vault.scope}.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(0):
+        raise SystemExit("Quit Aedrova first: it is using the saved sign-in.")
+    try:
+        slot = QSettings("Aedrova", "Desktop").value(f"sessionSlot/{vault.scope}", "", type=str)
+        if len(slot) != 32:
+            raise SystemExit("Aedrova has no saved sign-in. Open it and sign in once.")
+        service = IdentityService(connection)
+        user, _saved = service.restore_session(vault, slot)
+        if user is None:
+            raise SystemExit("The saved sign-in has expired. Open Aedrova and sign in again.")
+        yield service
+    finally:
+        lock.unlock()
+
+
 def live(args):
+    if args.app_session:
+        with app_session() as service:
+            if not args.workspace:
+                for row in service.snapshot()["workspaces"]:
+                    print(row["id"], row.get("name", ""))
+                raise SystemExit("Run again with --workspace <id> from the list above.")
+            token = service.client.auth.get_session().access_token
+            return timed_live(
+                args,
+                os.environ.get("AEDROVA_BENCH_ORIGIN", "https://aedrova.com"),
+                args.workspace,
+                token,
+            )
+    return timed_live(
+        args,
+        os.environ["AEDROVA_BENCH_ORIGIN"],
+        args.workspace or os.environ["AEDROVA_BENCH_WORKSPACE"],
+        os.environ["AEDROVA_BENCH_TOKEN"],
+    )
+
+
+def timed_live(args, origin, workspace, access_token):
     from aedrova.agents.managed import ManagedClient
     from aedrova.agents.replies import reply
 
-    origin = os.environ["AEDROVA_BENCH_ORIGIN"]
-    workspace = os.environ["AEDROVA_BENCH_WORKSPACE"]
-    access_token = os.environ["AEDROVA_BENCH_TOKEN"]
     report = {"mode": "live", "origin": origin, "scenarios": {}}
     for name, kind, prompt in LIVE:
         rows = []
@@ -613,6 +674,8 @@ def show(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--app-session", action="store_true")
+    parser.add_argument("--workspace", default="")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--out", default="")
     # Defaults: measured from a home connection on 2026-12-14 (see docs/agent-latency.md),
