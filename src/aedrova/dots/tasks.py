@@ -1,5 +1,7 @@
 """Bud tasks run on the server: assign one, follow it, stop it and answer its approvals."""
 
+import base64
+import binascii
 import time
 from urllib.parse import urlencode
 from uuid import UUID
@@ -10,6 +12,7 @@ POLL_TIMEOUT = 20
 CREATE_TIMEOUT = 25
 
 
+PREVIEW_MIMES = frozenset({"image/png", "image/jpeg"})
 GONE = frozenset({401, 403, 404})
 FEATURES = "bud_tasks_enabled"  # key in the per-account catalog cache
 OFF_RECHECK = 600  # seconds a "tasks are off" answer is trusted before asking again
@@ -83,3 +86,46 @@ class TaskClient:
     def decide(self, approval_id, approve):
         path = "/api/buds/approvals/" + _id(approval_id)
         return self.api.request(path, {"approve": approve is True})
+
+    def preview_image(self, workspace, file_id, slide=None):
+        """A picked Google file (or one slide of it) as image bytes, None on any failure."""
+        try:
+            fields = {"workspace": _id(workspace), "file": str(file_id)}
+            if slide is not None:
+                fields["slide"] = int(slide)
+            result = self.api.request(
+                "/api/buds/google/preview?" + urlencode(fields), timeout=POLL_TIMEOUT
+            )
+            if not isinstance(result, dict) or result.get("mime") not in PREVIEW_MIMES:
+                return None
+            data = result.get("data")
+            if not isinstance(data, str):
+                return None
+            return base64.b64decode(data, validate=True) or None
+        except (Exception, binascii.Error):
+            return None
+
+    def google_files(self, workspace):
+        """The files this workspace has picked for its Buds; empty when they cannot be read."""
+        try:
+            query = urlencode({"workspace": _id(workspace)})
+            result = self.api.request("/api/buds/google/files?" + query, timeout=POLL_TIMEOUT)
+        except Exception:
+            return []
+        items = result.get("files") if isinstance(result, dict) else None
+        return [item for item in items or () if isinstance(item, dict)]
+
+    def google_status(self, workspace):
+        """Google connection, picking rights and saved folder, None when they cannot be read."""
+        try:
+            query = urlencode({"workspace": _id(workspace)})
+            result = self.api.request("/api/buds/google/status?" + query, timeout=POLL_TIMEOUT)
+        except Exception:
+            return None
+        return result if isinstance(result, dict) else None
+
+    def google_picker_url(self, workspace, mode="files"):
+        """The page the browser opens to pick Google files or the shared folder."""
+        mode = "folder" if mode == "folder" else "files"
+        query = urlencode({"workspace": _id(workspace), "mode": mode})
+        return self.api.origin.rstrip("/") + "/buds/google/picker?" + query

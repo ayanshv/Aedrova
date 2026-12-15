@@ -176,3 +176,68 @@ def test_listing_finds_tasks_for_one_bud():
     assert parse_qs(parts.query) == {"workspace": [workspace], "dot": [dot]}
     with pytest.raises(ValueError):
         TaskClient(api).listing("../x", dot)
+
+
+class GoogleApi:
+    origin = "https://aedrova.example"
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.calls = []
+
+    def request(self, path, body=None, **kwargs):
+        self.calls.append((path, body))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+def test_preview_image_decodes_the_picture_and_asks_for_one_slide():
+    import base64
+
+    workspace = str(uuid4())
+    png = b"\x89PNG\r\n\x1a\nbytes"
+    api = GoogleApi({"mime": "image/png", "data": base64.b64encode(png).decode()})
+    assert TaskClient(api).preview_image(workspace, "f 1", 3) == png
+    assert api.calls == [(f"/api/buds/google/preview?workspace={workspace}&file=f+1&slide=3", None)]
+    TaskClient(api).preview_image(workspace, "f1")
+    assert "slide" not in api.calls[-1][0]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        RuntimeError("offline"),
+        {"mime": "image/gif", "data": "AAAA"},
+        {"mime": "image/png", "data": "!!not base64!!"},
+        {"mime": "image/png"},
+        ["nope"],
+    ],
+)
+def test_preview_image_is_none_on_any_failure(answer):
+    assert TaskClient(GoogleApi(answer)).preview_image(str(uuid4()), "f") is None
+
+
+def test_preview_image_is_none_for_a_bad_workspace():
+    assert TaskClient(GoogleApi({})).preview_image("nope", "f") is None
+
+
+def test_google_files_and_status():
+    workspace = str(uuid4())
+    api = GoogleApi({"files": [{"file_id": "a"}, "junk"]})
+    assert TaskClient(api).google_files(workspace) == [{"file_id": "a"}]
+    assert api.calls == [("/api/buds/google/files?workspace=" + workspace, None)]
+    assert TaskClient(GoogleApi(RuntimeError("x"))).google_files(workspace) == []
+    status = {"connected": True}
+    assert TaskClient(GoogleApi(status)).google_status(workspace) == status
+    assert TaskClient(GoogleApi(RuntimeError("x"))).google_status(workspace) is None
+    assert TaskClient(GoogleApi(["x"])).google_status(workspace) is None
+
+
+def test_google_picker_url():
+    workspace = str(uuid4())
+    tasks = TaskClient(GoogleApi({}))
+    base = "https://aedrova.example/buds/google/picker?workspace=" + workspace
+    assert tasks.google_picker_url(workspace) == base + "&mode=files"
+    assert tasks.google_picker_url(workspace, "folder") == base + "&mode=folder"
+    assert tasks.google_picker_url(workspace, "other") == base + "&mode=files"
