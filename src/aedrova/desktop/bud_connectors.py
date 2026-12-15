@@ -4,8 +4,8 @@ import re
 import time
 from urllib.parse import urlencode, urlparse
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt, QThreadPool, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QFontMetrics
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from aedrova.agents.managed import ServiceRefused, connector_origin
 from aedrova.connectors.service import (
@@ -35,6 +36,7 @@ from aedrova.desktop.dialogs import button, icon_button, label
 from aedrova.desktop.dots import DotDialog
 from aedrova.dots.client import client
 from aedrova.dots.roles import ROLES, role_for, role_groups
+from aedrova.dots.tasks import POLL_TIMEOUT, TaskClient
 
 HELP = {
     "buffer": "Sign in to Buffer. Personal API keys are not accepted.",
@@ -162,6 +164,24 @@ def normalize_resource(provider, value):
     raise ValueError("Use a link to the selected provider’s resource, or its resource ID.")
 
 
+def google_state(api, workspace):
+    """What the Google row may offer: the website's status plus both picker links.
+
+    None while the website has Google switched off or Google is not connected."""
+    features = api.request("/api/buds/features", timeout=POLL_TIMEOUT)
+    if not isinstance(features, dict) or features.get("google_docs") is not True:
+        return None
+    tasks = TaskClient(api)
+    status = tasks.google_status(workspace)
+    if not status or status.get("connected") is not True:
+        return None
+    return {
+        **status,
+        "files_url": tasks.google_picker_url(workspace, "files"),
+        "folder_url": tasks.google_picker_url(workspace, "folder"),
+    }
+
+
 class ConnectorsDialog(AppDialog):
     run = DotDialog.run
 
@@ -185,6 +205,9 @@ class ConnectorsDialog(AppDialog):
         self.workspace_items, self.guest, self.pending_switch = None, False, None
         self.oauth_state, self.oauth_deadline = "", 0
         self.oauth_attempt = None
+        # Google's add-files actions: read off the GUI thread, never shown on a failure.
+        self.google, self.google_box, self.google_calls = None, None, []
+        self.google_latest = None
         self.oauth_timer = QTimer(self)
         self.oauth_timer.setInterval(3000)
         self.oauth_timer.timeout.connect(self.poll_oauth)
@@ -1047,6 +1070,93 @@ class ConnectorsDialog(AppDialog):
             wrapper = QWidget(self.existing)
             wrapper.setLayout(row)
             self.existing_layout.addWidget(wrapper)
+            if connection["provider"] == "google" and connection["status"] == "Connected":
+                self.google_box = QWidget(self.existing)
+                self.existing_layout.addWidget(self.google_box)
+                self.show_google()
+                self.load_google()
+
+    def load_google(self):
+        """Ask the website, off the GUI thread, what this person may do with Google files."""
+        from aedrova.desktop.bud_task_view import Call
+
+        service, workspace = self.window.account_dialog.service, self.workspace
+        call = Call(lambda: google_state(client(service), workspace))
+        self.google_calls.append(call)
+        self.google_latest = call
+
+        def loaded(result):
+            if call in self.google_calls:
+                self.google_calls.remove(call)
+            if not isValid(self) or self.google_latest is not call:
+                return  # closed, or a newer request answers instead
+            self.google = result.get("value")  # any failure keeps the row as it is
+            self.show_google()
+
+        call.signals.result.connect(loaded)
+        QThreadPool.globalInstance().start(call)
+
+    def google_owner(self):
+        """The member who connected Google, by name, or by Google email when not listed."""
+        state = self.google
+        user = str(state.get("connector_user") or "")
+        name = next(
+            (
+                entry.get("display_name") or ""
+                for entry in self.window.account_dialog.snapshot.get("directory", [])
+                if entry.get("workspace_id") == self.workspace and str(entry.get("user_id")) == user
+            ),
+            "",
+        )
+        return name.strip() or str(state.get("connector_email") or "").strip()
+
+    def show_google(self):
+        """Fill the Google row's actions from the last answer; nothing at all without one."""
+        box = self.google_box
+        if box is None or not isValid(box):
+            return
+        layout = box.layout() or QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        while layout.count():
+            old = layout.takeAt(0).widget()
+            if old:
+                old.hide()
+                old.setParent(None)
+                old.deleteLater()
+        state = self.google
+        owner = "" if not state or state.get("can_pick") is True else self.google_owner()
+        if not state or (state.get("can_pick") is not True and not owner):
+            box.hide()
+            return
+        if owner:
+            ask = label("Ask " + owner + " to add files from Google.", "muted", wrap=True)
+            ask.setTextFormat(Qt.TextFormat.PlainText)
+            layout.addWidget(ask)
+            box.show()
+            return
+        content = QWidget(box)
+        actions = QHBoxLayout(content)
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(8)
+        add = button("Add files from Google")
+        add.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(state["files_url"])))
+        actions.addWidget(add)
+        folder = state.get("folder")
+        name = str(folder.get("name") or "").strip() if isinstance(folder, dict) else ""
+        if name:
+            text = "Bud folder: " + name
+            # A long folder name keeps its start and end; the tooltip has all of it.
+            shown = QFontMetrics(self.font()).elidedText(text, Qt.TextElideMode.ElideMiddle, 320)
+            pick = button(shown, accessible=text)
+            if shown != text:
+                pick.setToolTip(text)
+        else:
+            pick = button("Pick a folder for Bud files")
+        pick.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(state["folder_url"])))
+        actions.addWidget(pick)
+        actions.addStretch()
+        layout.addWidget(content)
+        box.show()
 
     def stop_oauth(self):
         self.oauth_timer.stop()

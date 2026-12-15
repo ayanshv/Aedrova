@@ -530,14 +530,24 @@ def workspace(qtbot, tmp_path, monkeypatch):
             can_disconnect=False,
         )
     ]
-    state = {"error": None, "off": {}}
+    state = {"error": None, "off": {}, "features": {"tasks": True}, "google": None}
     sent = []
 
     class API:
+        origin = "https://aedrova.test"
+
         def request(self, path, body=None, **kwargs):
             method = kwargs.get("method") or ("GET" if body is None else "POST")
             if path == "/api/buds/connectors":
                 return {"providers": deepcopy(providers)}
+            if path == "/api/buds/features":
+                return deepcopy(state["features"])
+            if path.startswith("/api/buds/google/status?"):
+                if isinstance(state["google"], Exception):
+                    raise state["google"]
+                if state["google"] is None:
+                    raise ServiceRefused("Not Found", 404)
+                return deepcopy(state["google"])
             if path.startswith("/api/dots?"):
                 return {"items": deepcopy(rows)}
             if method == "GET" and path.endswith("/connections"):
@@ -839,3 +849,126 @@ def test_adding_a_browser_tool_does_not_claim_verified_access(workspace):
     assert dialog.status.text() == (
         "Added. Your Bud will use it in your browser while Aedrova is open."
     )
+
+
+# Google: add files and pick the Bud folder from the workspace connection row.
+
+GOOGLE_STATUS = {
+    "connected": True,
+    "connector_user": "u",
+    "connector_email": "me@example.com",
+    "can_pick": True,
+    "folder": {"id": "folder-1", "name": "Team docs"},
+}
+
+
+@pytest.fixture
+def google(workspace, monkeypatch):
+    workspace.providers.append(
+        entry("google", "Google Docs, Slides and Sheets", "native", {"product": True})
+    )
+    workspace.items.append(
+        dict(
+            id="connection-google",
+            provider="google",
+            resource="me@example.com",
+            status="Connected",
+            kind="oauth",
+            version="connection-google",
+            connected_by_me=True,
+            can_disconnect=True,
+        )
+    )
+    workspace.state["features"] = {"tasks": True, "google_docs": True}
+    workspace.state["google"] = deepcopy(GOOGLE_STATUS)
+    opened = []
+    monkeypatch.setattr(
+        "aedrova.desktop.bud_connectors.QDesktopServices.openUrl",
+        lambda url: opened.append(url.toString()) or True,
+    )
+    # The shared fixture's workspace id is "w"; the task client only takes UUIDs.
+    monkeypatch.setattr("aedrova.dots.tasks._id", str)
+    workspace.opened = opened
+    return workspace
+
+
+def open_google(workspace):
+    dialog = workspace.dialog
+    dialog.refresh()
+    dialog.open_provider(next(p for p in workspace.providers if p["id"] == "google"))
+    workspace.qtbot.waitUntil(lambda: not dialog.google_calls)
+    return dialog
+
+
+def google_buttons(dialog):
+    from PySide6.QtWidgets import QPushButton
+
+    return {
+        b.text(): b
+        for b in dialog.existing.findChildren(QPushButton)
+        if b.text() != "Disconnect" and not b.isHidden()
+    }
+
+
+def google_texts(dialog):
+    from PySide6.QtWidgets import QLabel
+
+    return [w.text() for w in dialog.existing.findChildren(QLabel) if not w.isHidden()]
+
+
+def test_the_connector_adds_files_and_changes_the_bud_folder(google):
+    dialog = open_google(google)
+    buttons = google_buttons(dialog)
+    assert set(buttons) == {"Add files from Google", "Bud folder: Team docs"}
+    buttons["Add files from Google"].click()
+    buttons["Bud folder: Team docs"].click()
+    query = "workspace=" + dialog.workspace
+    assert google.opened == [
+        "https://aedrova.test/buds/google/picker?" + query + "&mode=files",
+        "https://aedrova.test/buds/google/picker?" + query + "&mode=folder",
+    ]
+    assert not any(t.startswith("Ask ") for t in google_texts(dialog))
+
+
+def test_an_admin_without_a_folder_is_asked_to_pick_one(google):
+    google.state["google"].update(connector_user="someone-else", folder=None)
+    dialog = open_google(google)
+    assert set(google_buttons(dialog)) == {"Add files from Google", "Pick a folder for Bud files"}
+    google_buttons(dialog)["Pick a folder for Bud files"].click()
+    assert google.opened[-1].endswith("&mode=folder")
+
+
+def test_a_member_is_told_who_can_add_files(google):
+    google.state["google"].update(connector_user="u2", can_pick=False)
+    snapshot = google.window.account_dialog.snapshot
+    snapshot["directory"] = [
+        {"workspace_id": "other", "user_id": "u2", "display_name": "Someone Else"},
+        {"workspace_id": "w", "user_id": "u2", "display_name": "Maya Chen"},
+    ]
+    dialog = open_google(google)
+    assert google_buttons(dialog) == {}
+    assert "Ask Maya Chen to add files from Google." in google_texts(dialog)
+    # Someone the workspace no longer lists is named by their Google email.
+    snapshot["directory"] = []
+    dialog = open_google(google)
+    assert "Ask me@example.com to add files from Google." in google_texts(dialog)
+    assert google.opened == []
+
+
+@pytest.mark.parametrize(
+    "features, status",
+    [
+        ({"tasks": True, "google_docs": False}, GOOGLE_STATUS),  # the feature is off
+        ({"tasks": True}, GOOGLE_STATUS),  # a website from before Google
+        ({"tasks": True, "google_docs": True}, None),  # status route 404
+        ({"tasks": True, "google_docs": True}, ServiceRefused("Down", 503)),
+        ({"tasks": True, "google_docs": True}, dict(GOOGLE_STATUS, connected=False)),
+    ],
+)
+def test_nothing_google_shows_when_off_or_unreadable(google, features, status):
+    google.state["features"] = features
+    google.state["google"] = deepcopy(status) if isinstance(status, dict) else status
+    dialog = open_google(google)
+    assert google_buttons(dialog) == {}
+    assert not any("Google" in t for t in google_texts(dialog))
+    assert dialog.status.text() != "Down"  # no error for a row that stays as it was
