@@ -42,7 +42,7 @@ from aedrova.desktop.theme import LIGHT, google_colors
 
 ACCENT = LIGHT.accent  # the same in both themes
 
-# Placeholder icons until the owner approves Google's own.
+# The owner-supplied Google Docs, Slides and Sheets icons.
 ASSETS = Path(__file__).parent / "assets" / "google"
 APPS = {
     "docs": ("Google Docs", "doc"),
