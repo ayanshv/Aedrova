@@ -148,7 +148,9 @@ try {
    'supabase/migrations/202612090001_desktop_notifications.sql',
    'supabase/tests/desktop_notifications.sql',
    'supabase/migrations/202612120001_bud_plan_capacity.sql',
-   'supabase/tests/bud_plan_limits.sql']) {
+   'supabase/tests/bud_plan_limits.sql',
+   'supabase/migrations/202612160001_bud_channel_tasks.sql',
+   'supabase/tests/bud_channel_tasks.sql']) {
   let sql = fs.readFileSync(file,'utf8');
   // Reproduce the already-activated original function, then verify its additive
   // conflict-response upgrade before running the lifecycle tests.
