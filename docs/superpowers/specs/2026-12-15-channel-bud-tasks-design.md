@@ -1,6 +1,7 @@
 # Bud tasks from a channel mention
 
-Date: December 15, 2026. Status: waiting for the owner's approval. Nothing is built.
+Date: December 15, 2026. Status: approved by the owner on
+December 15, 2026. Nothing is built yet.
 
 ## Why
 
@@ -24,6 +25,7 @@ a file. Real Bud tasks start only from the Bud's private chat. People should not
 - The Bud decides whether a mention is work or a question. No button and no special command.
 - Others in the channel see the status and the result. Only the person who asked and workspace
   admins see proposed changes and can decide.
+- A task's answer is posted to the whole channel, even when it includes text from a connected app.
 - From December 5, unchanged: only the assigner, an owner or an admin approves.
 
 ## Goals
@@ -105,8 +107,8 @@ This is the part that protects people.
 **This changes a rule that exists today.** A channel answer that used a connected app is now shown
 only to the person who asked (`shareable` in `desktop/dot_analysis.py`). With this design, a task's
 answer is posted for everyone in the channel, so text from a connected app can reach them. The
-proposal is to allow it for tasks only, because the person asked for the work in front of the
-channel. Quick answers keep today's rule. The owner must confirm this before the plan is written.
+owner approved this on December 15 for tasks only, because the person asked for the work in front
+of the channel. Quick answers keep today's rule.
 
 ### 4. Showing progress
 
@@ -209,12 +211,6 @@ Live checks need a running Bud worker on staging. There is none today.
 4. Production follows only after Bud tasks themselves are ready there.
 
 Turning the switch off stops new channel tasks. Ones already running finish.
-
-## Waiting for the owner
-
-- May a task's answer, which can include text from a connected app, be posted to everyone in the
-  channel? Recommended: yes, for tasks only. Otherwise the channel gets "Pebble finished" and the
-  person who asked opens the answer privately.
 
 ## My calls, open to correction
 
