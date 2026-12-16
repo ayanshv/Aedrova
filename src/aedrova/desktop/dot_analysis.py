@@ -3,6 +3,7 @@
 import json
 import re
 import threading
+import time
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -26,6 +27,9 @@ from aedrova.desktop.builds import Signals
 from aedrova.desktop.jobs import deliver, owns_signals
 from aedrova.dots.client import client, recheck, retrieve
 
+TASK_RETRIES = 3  # the mention may still be saving when the Bud decides
+TASK_RETRY_SECONDS = 1.0
+
 
 @owns_signals()
 class QueryJob(QRunnable):
@@ -44,9 +48,13 @@ class QueryJob(QRunnable):
         can_build=False,
         running_app=None,
         model=None,
+        prompt_id=None,
+        avatar=None,
     ):
         super().__init__()
         self.running_app = running_app
+        self.prompt_id, self.avatar = prompt_id, avatar or {}
+        self.can_task = False  # decided in run, once the service says channel tasks are on
         self.service, self.workspace, self.channel, self.task, self.provider = (
             service,
             workspace,
@@ -109,7 +117,7 @@ class QueryJob(QRunnable):
 
     def _stream(self, text):
         """Show the reply as it arrives, but never the build marker."""
-        if not (self.can_build and decision.may_be_marker(text)):
+        if not ((self.can_build or self.can_task) and decision.may_be_marker(text)):
             if text.strip():
                 self.trace.mark("first_words")
             self.signals.reply.emit(text)
@@ -133,10 +141,34 @@ class QueryJob(QRunnable):
             ),
         )
 
+    def _start_task(self, api):
+        """Start the Bud's task from the mention. Called once the reply's own run is given
+        back, so the worker is not made to wait for the workspace's only slot."""
+        from aedrova.dots.tasks import TaskClient
+
+        name = self.bud["name"]
+        tasks = TaskClient(api)
+        for attempt in range(TASK_RETRIES + 1):
+            if self.runner.cancelled.is_set():
+                return {"text": "Request stopped.", "error": True}
+            try:
+                return {
+                    "task": tasks.create_channel(
+                        self.workspace, self.bud["id"], self.prompt_id, self.avatar
+                    )
+                }
+            except Exception as error:
+                if getattr(error, "status", None) == 409 and attempt < TASK_RETRIES:
+                    time.sleep(TASK_RETRY_SECONDS)
+                    continue
+                reason = readable_error(error, "Try again in a moment.")
+                return {"text": f"{name} couldn’t start this: {reason}", "error": True}
+
     def run(self):
         managed = None
         starting = None
         outcome = None
+        api = None
         try:
             from aedrova.security.credentials import credential_rules
 
@@ -224,6 +256,10 @@ class QueryJob(QRunnable):
                 return
             use_connectors = self.sources and not self.local_only and not workspace_recap_only
             api = client(self.service) if self.bud or use_connectors else None
+            if self.bud and self.prompt_id and self.private_history is None:
+                from aedrova.dots.tasks import TaskClient
+
+                self.can_task = TaskClient(api).channel_tasks()
             if starting:
                 from aedrova.desktop import model_progress
 
@@ -348,7 +384,13 @@ class QueryJob(QRunnable):
                     "Explain source limits and uncertainty concisely. "
                     + documents.INSTRUCTIONS
                     + " "
-                    + (decision.INSTRUCTIONS if self.can_build else decision.NO_BUILDS)
+                    + (
+                        decision.INSTRUCTIONS
+                        if self.can_build
+                        else decision.TASK_INSTRUCTIONS
+                        if self.can_task
+                        else decision.NO_BUILDS
+                    )
                     + (
                         decision.app_instructions(
                             getattr(self.running_app, "name", ""),
@@ -409,6 +451,7 @@ class QueryJob(QRunnable):
                 )
                 self.trace.mark("answered")
                 building = self.can_build and decision.chose_to_build(result)
+                tasking = self.can_task and decision.chose_task(result)
                 app_action = (
                     decision.chose_app_action(result)
                     if self.can_build and self.connected_folder
@@ -418,11 +461,13 @@ class QueryJob(QRunnable):
                     raise ValueError(
                         "Ask for a shorter reply; this answer exceeded the chat limit."
                     )
-                if self.sources and not building:
+                if self.sources and not (building or tasking):
                     self.signals.progress.emit("Checking reply sources…")
                 # Invented sources are still refused. A plain answer that cites nothing is not:
                 # only research that was asked to use sources has to show them.
-                validate_citations(context, result, require=bool(self.sources) and not building)
+                validate_citations(
+                    context, result, require=bool(self.sources) and not (building or tasking)
+                )
                 recheck(api, context)
                 from aedrova.dots.client import research_source_links
 
@@ -442,11 +487,13 @@ class QueryJob(QRunnable):
             outcome = (
                 {"build": True, "new_project": decision.wants_new_project(result)}
                 if building
+                else {"task": True}
+                if tasking
                 else {"app": app_action}
                 if app_action
                 else {"text": result}
             )
-            if not private and not building and not app_action:
+            if not private and not building and not tasking and not app_action:
                 outcome["source_channels"] = sorted(context.channel_ids or {self.channel})
                 outcome["shareable"] = (
                     not uses_slack
@@ -471,6 +518,15 @@ class QueryJob(QRunnable):
             if starting:
                 starting.wait()  # a run that opened while context failed must still be closed
             # The reply is complete: show it now, and give the run back right after.
+            if outcome is not None and outcome.get("task") is True and not outcome.get("error"):
+                # A task is started only after this reply's own run is given back.
+                if managed:
+                    try:
+                        managed.close()
+                    except RuntimeError:
+                        pass
+                    managed = None
+                outcome = self._start_task(api)
             if outcome is not None:
                 self.trace.mark("delivered")
                 deliver(self.signals.finished, outcome)
@@ -556,6 +612,9 @@ def start_analysis(window, task, *, bud=None, on_build=None, model=None):
             value["service"].close_context()
             return
         project = binding(window).get("folder", "") if not bud else ""
+        origin = getattr(window, "agent_request_origin", None)
+        parent = origin[2] if origin and origin[:2] == (workspace, channel) else None
+        prompt_id = origin[3] if origin and origin[:2] == (workspace, channel) else None
         job = QueryJob(
             value["service"],
             workspace,
@@ -567,6 +626,8 @@ def start_analysis(window, task, *, bud=None, on_build=None, model=None):
             can_build=on_build is not None,
             running_app=getattr(window, "running_app", None),
             model=model,
+            prompt_id=prompt_id,
+            avatar=bud_avatar,
         )
         window.archive_finished_agent()
 
@@ -578,9 +639,6 @@ def start_analysis(window, task, *, bud=None, on_build=None, model=None):
         # waited for it. Builds still get a written checklist (see builds.py).
         window.account_dialog.session_closed.connect(job.runner.cancel)
         window.activity_channel = channel
-        origin = getattr(window, "agent_request_origin", None)
-        parent = origin[2] if origin and origin[:2] == (workspace, channel) else None
-        prompt_id = origin[3] if origin and origin[:2] == (workspace, channel) else None
         phase = "context" if job.sources else "thinking"
         window.connected.report_agent_progress(prompt_id, phase)
         progress_timer = QTimer(window)
@@ -652,6 +710,15 @@ def start_analysis(window, task, *, bud=None, on_build=None, model=None):
                         "text": "I couldn't do that just now. Check the project and ask again.",
                         "error": True,
                     }
+                if isinstance(result.get("task"), dict):
+                    # The Bud started a task. Its progress and answer arrive in the
+                    # conversation from the service, so nothing is posted from here.
+                    window.agent_feed.clear()
+                    window.connected.report_agent_progress(prompt_id, "finished")
+                    refresh = getattr(window.connected, "refresh_channel_tasks", None)
+                    if refresh:
+                        refresh()
+                    return
                 if result.get("build"):
                     # The build uses whatever is on screen, so it must still be this chat.
                     if (window.workspace_id, window.channel_id) == (workspace, channel):

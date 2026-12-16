@@ -15,6 +15,7 @@ CREATE_TIMEOUT = 25
 PREVIEW_MIMES = frozenset({"image/png", "image/jpeg"})
 GONE = frozenset({401, 403, 404})
 FEATURES = "bud_tasks_enabled"  # key in the per-account catalog cache
+CHANNEL_FEATURE = "bud_channel_tasks"
 OFF_RECHECK = 600  # seconds a "tasks are off" answer is trusted before asking again
 
 
@@ -51,8 +52,26 @@ class TaskClient:
         self._cache[FEATURES] = (on, time.monotonic())
         return on
 
+    def channel_tasks(self):
+        """Whether a Bud mentioned in a channel may start a task. Kept like ``enabled``."""
+        cached = self._cache.get(CHANNEL_FEATURE)
+        if cached is not None and (cached[0] or time.monotonic() - cached[1] < OFF_RECHECK):
+            return cached[0]
+        try:
+            features = self.api.request("/api/buds/features", timeout=POLL_TIMEOUT)
+        except Exception:
+            return False
+        on = (
+            isinstance(features, dict)
+            and features.get("tasks") is True
+            and features.get("channel_tasks") is True
+        )
+        self._cache[CHANNEL_FEATURE] = (on, time.monotonic())
+        return on
+
     def forget(self):
         self._cache.pop(FEATURES, None)
+        self._cache.pop(CHANNEL_FEATURE, None)
 
     def call(self, *args, **kwargs):
         """One request to a task-flagged route; a 404 forgets that tasks are on."""
@@ -68,6 +87,11 @@ class TaskClient:
         # Shorter than the chat's 30 second request limit, so a slow service reports its own
         # error rather than the chat's generic one.
         return self.call("/api/buds/tasks", body, timeout=CREATE_TIMEOUT)["task"]
+
+    def create_channel(self, workspace, dot, message, avatar):
+        """Start a task from a channel mention. The server reads the message itself."""
+        body = {"workspace": workspace, "dot": dot, "message": message, "avatar": avatar or {}}
+        return self.call("/api/buds/tasks/channel", body, timeout=CREATE_TIMEOUT)["task"]
 
     def listing(self, workspace, dot):
         """This person's newest tasks for one Bud, each with the question (reply_to) it answers."""
