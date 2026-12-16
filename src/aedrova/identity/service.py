@@ -8,6 +8,7 @@ import re
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import local
 from urllib.parse import urlparse
@@ -1071,6 +1072,28 @@ class IdentityService:
                 .select("author_id,parent_id,phase")
                 .eq("channel_id", channel)
                 .order("expires_at", desc=True)
+                .limit(12)
+                .execute()
+                .data
+            )
+        except Exception as error:
+            if getattr(error, "code", None) == "PGRST205":
+                return []
+            raise
+
+    def bud_channel_tasks(self, channel):
+        """Tasks Buds started in this channel that are open or changed in the last 15 minutes.
+
+        What this account may read is the database's decision (the table's read rule)."""
+        self._authenticated()
+        cutoff = (datetime.now(UTC) - timedelta(minutes=15)).isoformat()
+        try:
+            return (
+                self.client.table("bud_channel_tasks")
+                .select("*")
+                .eq("channel_id", channel)
+                .or_("state.in.(queued,working,needs_approval,needs_app),updated_at.gte." + cutoff)
+                .order("updated_at", desc=True)
                 .limit(12)
                 .execute()
                 .data

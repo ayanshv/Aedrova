@@ -5,6 +5,7 @@ state line only changes when the server reports a different state.
 """
 
 import webbrowser
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
@@ -23,6 +24,18 @@ LOST = "Couldn’t follow this task."
 WAITING = "waiting_for_children"
 MAX_PARTS = 4
 NAME_LIMIT = 40
+NOT_STARTED_AFTER = 60  # seconds a task may sit unclaimed before the line says so
+
+
+def waited_seconds(created_at, now=None):
+    """Seconds since an ISO time, 0 when it is missing or unreadable."""
+    try:
+        then = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
+    except ValueError:
+        return 0
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=UTC)
+    return max(0, int(((now or datetime.now(UTC)) - then).total_seconds()))
 
 
 def retry_delay(interval, failures):
@@ -30,8 +43,10 @@ def retry_delay(interval, failures):
     return min(interval * 2**failures, MAX_BACKOFF)
 
 
-def state_text(state, error=None):
+def state_text(state, error=None, *, waited=0, bud=""):
     reason = " ".join(str(error or "").split())
+    if state == "assigned" and waited >= NOT_STARTED_AFTER:
+        return (bud + " has not started yet") if bud else "Has not started yet"
     if state in ("assigned", "planning", "running"):
         return "Working on it"
     if state == "waiting_for_app":
@@ -176,6 +191,7 @@ class BudTaskView(QWidget):
         self.tasks, self.task, self.bud = tasks, dict(task), dict(bud)
         self.workspace = workspace or self.task.get("workspace") or self.bud.get("workspace_id")
         self.interval = interval
+        self.only_when_visible = False  # a view in the message area polls only while shown
         self.state = None
         self.terminal = False
         self.settled = False
@@ -279,6 +295,9 @@ class BudTaskView(QWidget):
     def poll(self):
         if self.closed or self.settled:
             return
+        if self.only_when_visible and not self.isVisible():
+            self.timer.start(self.interval)  # nobody is looking: ask again later, ask nothing now
+            return
         task_id = self.task["id"]
         self.run(lambda: self.tasks.get(task_id), self.polled)
 
@@ -366,8 +385,10 @@ class BudTaskView(QWidget):
         if state != self.state:
             self.state = state
             if state != WAITING or not isinstance(children, list):
-                self.state_line.setText(state_text(state, self.task.get("error")))
+                self.state_line.setText(self.state_copy(state))
             self.changed.emit(state)
+        elif state == "assigned":
+            self.state_line.setText(self.state_copy(state))  # the minute may have passed
         if state == "waiting_for_app":
             self.state_line.setText(
                 "Using the browser" if self.task.get("device_online") else state_text(state)
@@ -380,6 +401,14 @@ class BudTaskView(QWidget):
         if state in TERMINAL or state == "blocked":
             # Slice 1: a blocked task needs the person, so following stops here too.
             self.settle()
+
+    def state_copy(self, state):
+        return state_text(
+            state,
+            self.task.get("error"),
+            waited=waited_seconds(self.task.get("created_at")),
+            bud=self.bud.get("name", ""),
+        )
 
     def make_card(self, card, bud_name, *, approval=False):
         tasks, workspace = self.tasks, self.workspace

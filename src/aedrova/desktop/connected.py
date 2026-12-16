@@ -618,6 +618,8 @@ class ConnectedDashboard(QObject):
                 snapshot["chat"] = service.chat_inventory(workspace_id, section="recent")
                 if channel_id in allowed and hasattr(service, "chat_agent_progress"):
                     snapshot["chat"]["agent_progress"] = service.chat_agent_progress(channel_id)
+                if channel_id in allowed and hasattr(service, "bud_channel_tasks"):
+                    snapshot["chat"]["bud_tasks"] = service.bud_channel_tasks(channel_id)
                 channel_details = {c["id"]: c for c in snapshot["chat"].get("channels", [])}
                 snapshot["channels"] = [
                     {**c, **channel_details.get(c["id"], {})} for c in snapshot["channels"]

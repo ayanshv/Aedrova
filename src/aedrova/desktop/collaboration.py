@@ -402,6 +402,13 @@ class Collaboration(QObject):
         window.thread_composition.insertWidget(
             0, self.thread_agent_activity, alignment=Qt.AlignmentFlag.AlignLeft
         )
+        from aedrova.desktop.channel_tasks import ChannelTaskStrip
+
+        self.task_strip = ChannelTaskStrip()
+        window.composition.insertWidget(0, self.task_strip)
+        self.thread_task_strip = ChannelTaskStrip()
+        window.thread_composition.insertWidget(0, self.thread_task_strip)
+        self.task_client = None  # (service, TaskClient), rebuilt when the account changes
         self.typing_expiry = QTimer(self)
         self.typing_expiry.setSingleShot(True)
         self.typing_expiry.setInterval(8000)
@@ -772,12 +779,61 @@ class Collaboration(QObject):
         self.peer_agent_activity.setText(peer_progress.get(None, ""))
         thread_progress = peer_progress.get(window.thread_id, "") if window.thread_id else ""
         self.thread_agent_activity.setText(thread_progress)
+        self.sync_task_strips(snapshot, data, user)
         if self.channel_seen != window.channel_id:
             self.manual_unread.clear()
             self.channel_seen = window.channel_id
         if self.pending_link and people:
             link, self.pending_link = self.pending_link, None
             QTimer.singleShot(0, lambda: self.open_link(link))
+
+    def tasks_for(self, service):
+        if not self.task_client or self.task_client[0] is not service:
+            from aedrova.dots.client import client
+            from aedrova.dots.tasks import TaskClient
+
+            try:
+                self.task_client = (service, TaskClient(client(service)))
+            except RuntimeError:  # no shared service here: everyone sees the plain line
+                self.task_client = (service, None)
+        return self.task_client[1]
+
+    def sync_task_strips(self, snapshot, data, user):
+        """Draw this channel's Bud tasks above both message boxes, each in its own place."""
+        window, connected = self.window, self.connected()
+        service = connected.account.service if connected else None
+        rows = [r for r in data.get("bud_tasks", []) if r.get("channel_id") == window.channel_id]
+        if not (user and service and rows):
+            self.task_strip.clear()
+            self.thread_task_strip.clear()
+            return
+        from aedrova.desktop.channel_tasks import ChannelTaskContext
+
+        me = str(user.id)
+        context = ChannelTaskContext(
+            user_id=me,
+            admin=any(
+                m.get("user_id") == me and m.get("role") in ("owner", "admin")
+                for m in snapshot.get("members", [])
+                if m.get("workspace_id") == window.workspace_id
+            ),
+            people={p["user_id"]: p["display_name"] for p in data.get("people", [])},
+            buds={
+                b["id"]: b
+                for b in snapshot.get("dots", [])
+                if b.get("workspace_id") == window.workspace_id
+            },
+            tasks=self.tasks_for(service),
+            workspace=window.workspace_id,
+        )
+        self.task_strip.configure(context)
+        self.task_strip.show_rows(rows)
+        if window.thread_id:
+            self.thread_task_strip.thread = window.thread_id
+            self.thread_task_strip.configure(context)
+            self.thread_task_strip.show_rows(rows)
+        else:
+            self.thread_task_strip.clear()
 
     def render_typing(self):
         user = self.window.current_user()
@@ -840,6 +896,8 @@ class Collaboration(QObject):
         self.typing_label.setText("")
         self.peer_agent_activity.setText("")
         self.thread_agent_activity.setText("")
+        self.task_strip.clear()
+        self.thread_task_strip.clear()
         for composer in (self.window.composer, self.window.thread_composer):
             composer.people = []
             composer.mention_tokens.clear()
