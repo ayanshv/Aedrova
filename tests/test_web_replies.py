@@ -19,6 +19,8 @@ class Access:
         "search the web for the best pasta recipe",
         "give me the latest news about OpenAI",
         "can you google this error",
+        "google the best pasta recipe",
+        "search google for flight prices",
     ],
 )
 def test_websites_and_explicit_web_requests_turn_search_on(question):
@@ -33,6 +35,10 @@ def test_websites_and_explicit_web_requests_turn_search_on(question):
         "summarize the last meeting",
         "fix the bug in checkout.py",
         "hello",
+        '@Pebble create a new google document with the text "hello world"',
+        "add a row to the Google Sheet",
+        "make a google slides deck from this plan",
+        "which google drive folder are we using",
     ],
 )
 def test_ordinary_questions_stay_tool_free(question):
@@ -60,19 +66,25 @@ def test_the_progress_rows_say_the_web_was_used(qtbot):
     assert only_web.find("respond")["label"] == "Replying from the live web"
 
 
-def test_a_service_without_web_search_still_answers(monkeypatch):
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        "Hosted tools are not included in this beta gateway.",
+        "Only local function tools are qualified on this route.",  # OpenRouter models
+    ],
+)
+def test_a_service_without_web_search_still_answers(monkeypatch, refusal):
     import threading
     from types import SimpleNamespace
 
     from aedrova.agents import replies
-    from aedrova.agents.runtime import HOSTED_TOOLS_REFUSED
 
     asked = []
 
     async def respond(access, prompt, cancelled, emit, timeout, web, effort, **_turn):
         asked.append(web)
         if web:
-            raise RuntimeError(HOSTED_TOOLS_REFUSED + " in this beta gateway.")
+            raise RuntimeError(refusal)
         return "Answered without searching."
 
     monkeypatch.setattr(replies, "_reply", respond)
