@@ -11,6 +11,9 @@ import httpx
 from aedrova.agents import edge_safe, turns
 from aedrova.agents.runtime import HOSTED_TOOLS_REFUSED, BuildCancelled
 
+# How the service says a model cannot search: its own models, then those on OpenRouter.
+SEARCH_REFUSALS = (HOSTED_TOOLS_REFUSED, "Only local function tools are qualified")
+
 
 def greeting_reply(question):
     """Only greeting-only text gets an unprivileged, local canned response."""
@@ -57,7 +60,10 @@ def wants_web(question):
     return bool(ADDRESS.search(text)) or bool(
         re.search(
             r"\b(?:search (?:the )?(?:web|internet|online)|look (?:it |this |that )?up online|"
-            r"on the (?:web|internet)|browse|google|latest news|news about|"
+            r"on the (?:web|internet)|browse|latest news|news about|"
+            # "google this", but not the products a Bud works in, such as a Google Doc.
+            r"google(?! (?:docs?|documents?|sheets?|spreadsheets?|slides?|presentations?|"
+            r"drive|files?|folders?|forms?|calendar|meet|workspace|accounts?)\b)|"
             r"current (?:price|news))\b",
             text,
             re.IGNORECASE,
@@ -228,7 +234,7 @@ def reply(
     try:
         return _LOOP.run(_reply(access, prompt, cancelled, emit, timeout, web, effort, **options))
     except RuntimeError as exc:
-        if not (web and str(exc).startswith(HOSTED_TOOLS_REFUSED)):
+        if not (web and str(exc).startswith(SEARCH_REFUSALS)):
             raise
         # The service has no web search: answer without it rather than not at all.
         return _LOOP.run(_reply(access, prompt, cancelled, emit, timeout, False, effort, **options))
