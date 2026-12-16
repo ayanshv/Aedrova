@@ -13,7 +13,7 @@ a file. Real Bud tasks start only from the Bud's private chat. People should not
 
 1. Someone mentions a Bud in a channel or thread, in their own words.
 2. If it is a question, the Bud answers quickly, as it does today.
-3. If it is work, the Bud starts a task. The channel shows one line under the message:
+3. If it is work, the Bud starts a task. The channel shows one line above the message box:
    "Pebble is working on it".
 4. If a step needs a yes, the person who asked and workspace admins see the proposed change with
    **Approve** and **Not now**. Everyone else sees "Waiting for Ayansh to approve".
@@ -134,6 +134,10 @@ polls for it.
 "Has not started yet" matters. On December 15 a private task said "Working on it" for minutes
 while no worker was running. The private chat gets the same wording in this change.
 
+The line sits just above the message box of the conversation the mention was made in, where
+"Agent is thinking…" appears today. The message list draws its rows by hand, so live buttons
+between messages would be fragile.
+
 The person who asked and admins use the existing `BudTaskView`, inside the conversation. It loads
 details from `GET /api/buds/tasks/{id}`, which already refuses everyone else, and refreshes only
 while it is on screen.
@@ -176,12 +180,14 @@ The admin row is a deliberate tightening for channel tasks only.
 - `desktop/connected.py`, `desktop/collaboration.py`, `identity/service.py`: read and draw the
   line and the cards.
 - `desktop/bud_task_view.py`: reuse in a conversation, and the "has not started yet" line.
-- One migration: `bud_channel_tasks`, the `cards` column, and the two functions.
+- One migration: `bud_channel_tasks`, the `cards` column, the `my_agent_replies` view that the app
+  reads replies through, and three functions.
 
 **Website:**
 - `bud_tasks/api.py`, `store.py`: the route, the new fields and the admin rule.
 - `bud_tasks/loop.py`: context limits, lookup limits, the unsent check and the post.
-- `bud_tasks/authority.py`: the two new functions.
+- `bud_tasks/authority.py`: the three new functions.
+- `bud_tasks/channel.py` (new): reading the mention, public states and cards.
 - `config.py`: one switch, `AEDROVA_BUD_CHANNEL_TASKS`, off by default.
 
 ## How it is tested
