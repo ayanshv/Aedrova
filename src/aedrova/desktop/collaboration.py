@@ -780,6 +780,7 @@ class Collaboration(QObject):
         thread_progress = peer_progress.get(window.thread_id, "") if window.thread_id else ""
         self.thread_agent_activity.setText(thread_progress)
         self.sync_task_strips(snapshot, data, user)
+        self.sync_card_loader()
         if self.channel_seen != window.channel_id:
             self.manual_unread.clear()
             self.channel_seen = window.channel_id
@@ -797,6 +798,19 @@ class Collaboration(QObject):
             except RuntimeError:  # no shared service here: everyone sees the plain line
                 self.task_client = (service, None)
         return self.task_client[1]
+
+    def sync_card_loader(self):
+        """File cards in the message lists fetch their previews through the Bud service."""
+        window, connected = self.window, self.connected()
+        service = connected.account.service if connected else None
+        tasks = self.tasks_for(service) if service else None
+        workspace = window.workspace_id
+        loader = (
+            (lambda file_id, slide, t=tasks, w=workspace: t.preview_image(w, file_id, slide))
+            if tasks
+            else None
+        )
+        window.messages.card_loader = window.thread_messages.card_loader = loader
 
     def sync_task_strips(self, snapshot, data, user):
         """Draw this channel's Bud tasks above both message boxes, each in its own place."""

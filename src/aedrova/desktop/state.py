@@ -28,6 +28,7 @@ class Message:
     sender_id: str = ""
     agent: bool = False
     bud_avatar: dict | None = None
+    cards: list = field(default_factory=list)
 
 
 @dataclass

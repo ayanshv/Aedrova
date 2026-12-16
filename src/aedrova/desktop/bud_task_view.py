@@ -135,6 +135,13 @@ def google_link(url):
     return parts.geturl() if ok else None
 
 
+def clean_cards(value, limit=4):
+    """The file cards of a saved reply: only Google addresses, at most four, never an error."""
+    if not isinstance(value, list):
+        return []
+    return [c for c in value if isinstance(c, dict) and google_link(c.get("url"))][:limit]
+
+
 def card_of(value):
     """The Google file card a step or an approval carries, or None for today's text."""
     card = value.get("card") if isinstance(value, dict) else None

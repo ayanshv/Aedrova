@@ -35,6 +35,7 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QPixmap,
+    QRegion,
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
@@ -436,6 +437,34 @@ def choice_card_height(count):
     return count * 45 + 52 + 8
 
 
+# A file card's room before it is built, by app; its real height replaces this once it is.
+CARD_ESTIMATE = {"docs": 270, "sheets": 270, "slides": 340}
+CARD_GAP = 8
+
+
+class CardHolder(QWidget):
+    """Covers a message row, but only the cards in it take the mouse: text stays selectable."""
+
+    def __init__(self, cards, view):
+        super().__init__()
+        self.cards = cards
+        self.setAutoFillBackground(False)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(74, 0, 20, 4)
+        box.setSpacing(CARD_GAP)
+        box.addStretch(1)
+        for card in cards:
+            box.addWidget(card, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self.layout().activate()
+        region = QRegion()
+        for card in self.cards:
+            region += QRegion(card.geometry())
+        self.setMask(region)
+
+
 class MessageDelegate(QStyledItemDelegate):
     def __init__(self, view):
         super().__init__(view)
@@ -609,6 +638,7 @@ class MessageDelegate(QStyledItemDelegate):
         options = self.view.interactive_choices(message)
         if options:
             extra += choice_card_height(len(options))
+        extra += self.view.cards_height(message)
         return QSize(
             width,
             self.body_offset(index) + ceil(document.size().height()) + extra + 10 + reaction_height,
@@ -994,6 +1024,13 @@ class MessageView(QListView):
         self.reply_feedback = {}
         self.reply_copied = set()
         self.answered_choices = set()
+        self.card_loader = (
+            None  # (file_id, slide) -> image bytes, set by the chat that knows the service
+        )
+        self.file_cards = {}  # (message id, index) -> its card, kept so a preview loads once
+        self.card_heights = {}
+        self.card_holders = {}
+        self.verticalScrollBar().valueChanged.connect(lambda *_: self.sync_file_cards())
         self.build_summaries = OrderedDict()
         self.source_messages = []
         self.text_selection = None
@@ -1976,9 +2013,98 @@ class MessageView(QListView):
             or not message.agent
             or message.id == self.agent_message_id
             or message.id in self.answered_choices
+            or message.cards  # the answer's file cards take the row's bottom
         ):
             return ()
         return response_parts(message.body)[1]
+
+    def cards_height(self, message):
+        """Room under a message's text for its file cards, 0 when it has none."""
+        if not message.cards:
+            return 0
+        heights = [
+            self.card_heights.get(
+                (message.id, i), CARD_ESTIMATE.get(str(card.get("app")), CARD_ESTIMATE["docs"])
+            )
+            for i, card in enumerate(message.cards)
+        ]
+        return sum(heights) + CARD_GAP * len(heights) + 4
+
+    def park_file_cards(self):
+        """Take the cards out of their rows before the list is rebuilt, so none is destroyed
+        with its row and none has to load its preview again."""
+        for holder in self.card_holders.values():
+            if isValid(holder):
+                for card in holder.cards:
+                    if isValid(card):
+                        card.setParent(None)
+        self.card_holders.clear()
+
+    def open_card_file(self, url):
+        import webbrowser
+
+        from aedrova.desktop.bud_task_view import google_link
+
+        link = google_link(url)
+        if link:
+            webbrowser.open(link)
+
+    def build_file_card(self, message, index, data):
+        key = (message.id, index)
+        card = self.file_cards.get(key)
+        if card is not None and isValid(card):
+            return card
+        from aedrova.desktop.google_cards import GoogleFileCard
+
+        load = self.card_loader or (lambda *_: None)
+        card = GoogleFileCard(data, load=load, bud_name=message.author)
+        card.open_requested.connect(self.open_card_file)
+        card.changed.connect(lambda k=key, c=card: self.card_resized(k, c))
+        self.file_cards[key] = card
+        return card
+
+    def card_resized(self, key, card):
+        if not isValid(card):
+            return
+        width = max(120, min(440, self.viewport().width() - 94))
+        card.setFixedWidth(width)
+        height = card.layout().totalHeightForWidth(width)
+        height = height if height > 0 else card.sizeHint().height()
+        if self.card_heights.get(key) == height:
+            return
+        self.card_heights[key] = height
+        bar = self.verticalScrollBar()
+        top = self.indexAt(QPoint(self.viewport().width() // 2, 1))
+        anchor = top.data(MESSAGE_ROLE).id if top.isValid() else None
+        offset = self.visualRect(top).top() if top.isValid() else 0
+        self.doItemsLayout()
+        for row, message in enumerate(self.conversation_model.messages):
+            if message.id == anchor:
+                bar.setValue(bar.value() + self.visualRect(self.model().index(row)).top() - offset)
+                break
+
+    def sync_file_cards(self):
+        """Build the cards of the rows on screen, and a screenful beyond it; keep every one."""
+        rows = self.conversation_model.messages
+        if not any(m.cards for m in rows):
+            return
+        reach = self.viewport().height()
+        for row, message in enumerate(rows):
+            if not message.cards or message.id == self.agent_message_id:
+                continue
+            index = self.model().index(row)
+            rect = self.visualRect(index)
+            if rect.bottom() < -reach or rect.top() > self.viewport().height() + reach:
+                continue
+            holder = self.card_holders.get(message.id)
+            if holder is not None and isValid(holder):
+                continue
+            cards = [self.build_file_card(message, i, c) for i, c in enumerate(message.cards)]
+            for i, card in enumerate(cards):
+                self.card_resized((message.id, i), card)
+            holder = CardHolder(cards, self)
+            self.card_holders[message.id] = holder
+            self.setIndexWidget(self.model().index(row), holder)
 
     def sync_choice_card(self):
         rows = self.conversation_model.messages
@@ -2059,6 +2185,7 @@ class MessageView(QListView):
                 for message in arrived:
                     self.animate_sent(message.id)
         else:
+            self.park_file_cards()
             self.conversation_model.replace(rows)
         if self.agent_visible and self.agent_message_id:
             for row, message in enumerate(rows):
@@ -2072,6 +2199,7 @@ class MessageView(QListView):
                     break
         self.sync_choice_card()
         self.doItemsLayout()
+        self.sync_file_cards()
         if at_bottom:
             self.scrollToBottom()
         elif anchor:

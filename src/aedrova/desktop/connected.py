@@ -13,6 +13,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog
 from shiboken6 import isValid
 
+from aedrova.desktop.bud_task_view import clean_cards
 from aedrova.desktop.conversation import MESSAGE_ROLE
 from aedrova.desktop.conversation_picker import choose_conversation
 from aedrova.desktop.state import Channel, DemoStore, Message, Workspace
@@ -131,6 +132,7 @@ def message_tree(rows, user_id, *, directory=None, attachments=None):
             sender_id=row["sender_id"],
             agent=bool(row.get("agent_name")),
             bud_avatar=row.get("_bud_avatar"),
+            cards=clean_cards(row.get("cards")),
         )
     roots = []
     for row in ordered:
