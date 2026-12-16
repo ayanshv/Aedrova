@@ -205,6 +205,74 @@ def aura_styles(t):
     """
 
 
+def google_colors(dark):
+    """Google file cards: a flat grey well, paper, and Google's suggestion marks."""
+    if dark:
+        return {
+            "well": "#2A2A2A", "paper": "#202020", "edge": "#3A3A3A", "ink": "#DADCE0",
+            "heading": "#E8EAED", "added": "#81C995", "removed": "#F28B82",
+            "tag": "#22382A", "tag_ink": "#81C995", "docs": "#8AB4F8", "slides": "#FDD663",
+            "current": "#F4B400",
+        }  # fmt: skip
+    return {
+        "well": "#F1F3F4", "paper": "#FFFFFF", "edge": "#E0E3E7", "ink": "#3C4043",
+        "heading": "#202124", "added": "#188038", "removed": "#D93025",
+        "tag": "#E6F4EA", "tag_ink": "#137333", "docs": "#1A73E8", "slides": "#B06000",
+        "current": "#F4B400",
+    }  # fmt: skip
+
+
+def google_card_styles(t):
+    g = google_colors(t.name == "dark")
+    hair = "#2C2C2C" if t.name == "dark" else "#EEF0F3"
+    tint = QColor(t.accent)
+    ring = f"rgba({tint.red()}, {tint.green()}, {tint.blue()}, 150)"
+    return f"""
+    QFrame#GoogleCard {{ background: {t.bg}; border: 1px solid {t.border};
+        border-radius: 12px; }}
+    QFrame#GoogleCard[settled="true"] {{ background: transparent; border: none; }}
+    QFrame#GoogleCard QLabel {{ background: transparent; }}
+    QFrame#GoogleCardWell {{ background: {g["well"]};
+        border: none; border-radius: 0; }}
+    QFrame#GoogleCardWell[top="true"] {{ border-top-left-radius: 11px;
+        border-top-right-radius: 11px; }}
+    QScrollArea#GoogleCardScroll {{ background: transparent; border: none; }}
+    QScrollArea#GoogleCardScroll > QWidget#qt_scrollarea_viewport {{
+        background: transparent; }}
+    QFrame#GoogleCardPaper {{ background: {g["paper"]}; border: 1px solid {g["edge"]};
+        border-bottom: none; border-top-left-radius: 3px; border-top-right-radius: 3px; }}
+    QFrame#GoogleCardSlide {{ background: {g["paper"]}; border: 1px solid {g["edge"]};
+        border-radius: 4px; }}
+    QLabel#GoogleCardPaperHeading {{ color: {g["heading"]}; font-size: 12px;
+        font-weight: 600; }}
+    QLabel#GoogleCardSlideTitle {{ color: {g["heading"]}; font-size: 14px;
+        font-weight: 500; }}
+    QLabel#GoogleCardLine {{ color: {g["ink"]}; font-size: 11px; }}
+    QLabel#GoogleCardLine[mark="added"] {{ color: {g["added"]}; text-decoration: underline; }}
+    QLabel#GoogleCardLine[mark="removed"] {{ color: {g["removed"]};
+        text-decoration: line-through; }}
+    QFrame#GoogleCard QLabel#GoogleCardTag {{ color: {g["tag_ink"]}; background: {g["tag"]};
+        font-size: 10px;
+        border-radius: 4px; padding: 1px 6px; }}
+    QLabel#GoogleCardCell {{ color: {t.text}; font-size: 12px; }}
+    QLabel#GoogleCardCell[role="head"] {{ color: {t.muted}; font-weight: 600; }}
+    QLabel#GoogleCardCell[role="before"] {{ color: {t.muted}; }}
+    QLabel#GoogleCardTitle {{ color: {t.text}; font-size: 13.5px; font-weight: 600; }}
+    QLabel#GoogleCardMeta {{ color: {t.muted}; font-size: 12px; }}
+    QLabel#GoogleCardHeading {{ color: {t.text}; font-size: 13.5px; font-weight: 600; }}
+    QLabel#GoogleCardWhy, QLabel#GoogleCardSettled {{ color: {t.muted}; font-size: 12px; }}
+    QLabel#GoogleCardSettled {{ font-size: 12.5px; }}
+    QPushButton#GoogleCardAction {{ background: transparent; border: 1px solid transparent;
+        color: {g["docs"]}; font-size: 12.5px; font-weight: 500; padding: 6px 8px;
+        border-radius: 8px; min-height: 0; }}
+    QPushButton#GoogleCardAction[app="slides"] {{ color: {g["slides"]}; }}
+    QPushButton#GoogleCardAction:hover {{ background: {hair}; }}
+    QPushButton#GoogleCardAction:focus {{ border-color: {ring}; }}
+    QFrame#GoogleCardFoot {{ background: transparent; border: none;
+        border-top: 1px solid {hair}; border-radius: 0; }}
+    """
+
+
 def stylesheet(t: Theme, *, reduced_transparency=False):
 
     family = title_font_family()
@@ -686,6 +754,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         background: {t.surface}; padding: 5px; }}
     QListWidget#DotList::item {{ padding: 8px 10px; border: none; border-radius: 8px; }}
     QListWidget#DotList::item:selected {{ background: {t.accent_bg}; color: {t.accent_text}; }}
+    {google_card_styles(t)}
     """ + ("" if reduced_transparency else aura_styles(t))
 
 

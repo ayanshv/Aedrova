@@ -4,6 +4,7 @@ Every line shown here comes from a server state. Nothing animates without one, a
 state line only changes when the server reports a different state.
 """
 
+import webbrowser
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
@@ -12,6 +13,7 @@ from shiboken6 import isValid
 
 from aedrova.desktop.agent_stream import ActivityRow
 from aedrova.desktop.dialogs import button, label
+from aedrova.desktop.google_cards import GoogleFileCard
 from aedrova.desktop.jobs import deliver, owns_signals
 from aedrova.dots.tasks import TERMINAL, task_gone
 
@@ -102,6 +104,28 @@ def handoff_request(handoff, heading):
     return request + "\n\n" + heading + "\n" + context if context else request
 
 
+def google_link(url):
+    """The address to open when it is a Google Docs, Slides or Sheets one, else None.
+
+    Only such an address opens from a card; the card's url is data from the website."""
+    try:
+        parts = urlsplit(str(url or ""))
+        ok = (
+            parts.scheme == "https"
+            and parts.hostname == "docs.google.com"
+            and not (parts.username or parts.password or parts.port)
+        )
+    except ValueError:
+        return None
+    return parts.geturl() if ok else None
+
+
+def card_of(value):
+    """The Google file card a step or an approval carries, or None for today's text."""
+    card = value.get("card") if isinstance(value, dict) else None
+    return card if isinstance(card, dict) and card else None
+
+
 def step_text(step):
     """A finished step's summary, with a web link to what it made when there is one."""
     summary = str(step.get("summary") or step.get("tool") or "").strip()
@@ -144,10 +168,13 @@ class BudTaskView(QWidget):
     # Hand-offs only ask; the chat opens the build dialog or the other Bud's chat, prefilled.
     build_requested = Signal(str)
     ask_requested = Signal(str, str)
+    # A card in the view grew or shrank (an image loaded or failed, an approval settled).
+    layout_changed = Signal()
 
-    def __init__(self, tasks, task, bud, *, interval=POLL_INTERVAL, parent=None):
+    def __init__(self, tasks, task, bud, *, interval=POLL_INTERVAL, workspace=None, parent=None):
         super().__init__(parent)
         self.tasks, self.task, self.bud = tasks, dict(task), dict(bud)
+        self.workspace = workspace or self.task.get("workspace") or self.bud.get("workspace_id")
         self.interval = interval
         self.state = None
         self.terminal = False
@@ -158,6 +185,10 @@ class BudTaskView(QWidget):
         self.deciding = False
         self.calls = []
         self.step_rows, self.shown_steps = [], set()
+        # Google file cards: finished steps' and decided approvals', in the order they came.
+        self.step_cards = []
+        # The pending approval's card, shown in place of the text preview, and its approval id.
+        self.approval_view, self.approval_view_id = None, None
         self.character_config = None
         if self.bud.get("id"):
             from aedrova.desktop.dots import shelf_rows
@@ -200,6 +231,9 @@ class BudTaskView(QWidget):
         holder.setContentsMargins(74, 0, 20, 4)
         holder.addWidget(self.approval_card)
         layout.addLayout(holder)
+        self.approval_cards = QVBoxLayout()
+        self.approval_cards.setContentsMargins(74, 0, 20, 4)
+        layout.addLayout(self.approval_cards)
         self.note = label("", "muted", wrap=True)
         self.note.setContentsMargins(28, 0, 20, 0)
         self.note.hide()
@@ -272,6 +306,7 @@ class BudTaskView(QWidget):
         self.note.hide()
         self.approval = None
         self.approval_card.hide()
+        self.drop_card()
         self.show_parts([])
         self.handoff = None
         self.handoff_button.hide()
@@ -293,6 +328,10 @@ class BudTaskView(QWidget):
             if step.get("state") not in ("done", "failed") or key in self.shown_steps:
                 continue
             self.shown_steps.add(key)
+            card = card_of(step) if step.get("state") == "done" else None
+            if card is not None:
+                self.add_step_card(self.make_card(card, self.bud.get("name", "Bud")))
+                continue
             row = ActivityRow(
                 step_text(step),
                 author=self.bud.get("name", "Bud"),
@@ -304,11 +343,18 @@ class BudTaskView(QWidget):
         state = self.task.get("state")
         if approval_shown(state, approval, self.task.get("id")):
             self.approval = approval
-            self.preview.setText(approval_text(approval, self.task.get("id")))
-            self.approval_card.show()
+            card = card_of(approval)
+            if card is None:
+                self.retire_card()
+                self.preview.setText(approval_text(approval, self.task.get("id")))
+                self.approval_card.show()
+            else:
+                self.approval_card.hide()
+                self.show_card(approval, card)
         else:
             self.approval = None
             self.approval_card.hide()
+            self.retire_card()
         self.approve.setEnabled(not self.deciding)
         self.decline.setEnabled(not self.deciding)
         children = detail.get("children")
@@ -334,6 +380,79 @@ class BudTaskView(QWidget):
         if state in TERMINAL or state == "blocked":
             # Slice 1: a blocked task needs the person, so following stops here too.
             self.settle()
+
+    def make_card(self, card, bud_name, *, approval=False):
+        tasks, workspace = self.tasks, self.workspace
+        view = GoogleFileCard(
+            card,
+            load=lambda file_id, slide: tasks.preview_image(workspace, file_id, slide),
+            bud_name=bud_name,
+            approval=approval,
+        )
+        view.open_requested.connect(self.open_file)
+        view.changed.connect(self.layout_changed)
+        return view
+
+    def add_step_card(self, card):
+        """A card joins the finished steps, at the same indent as a step's row."""
+        self.step_cards.append(card)
+        holder = QWidget()
+        box = QHBoxLayout(holder)
+        box.setContentsMargins(74, 2, 20, 10)
+        box.addWidget(card)
+        box.addStretch(1)
+        self.steps.addWidget(holder)
+        self.layout_changed.emit()
+
+    def show_card(self, approval, card):
+        """The approval's card, built once per approval and kept across polls."""
+        approval_id = approval.get("id")
+        if self.approval_view is not None and self.approval_view_id == approval_id:
+            return
+        self.retire_card()
+        task_id = self.task.get("id")
+        bud_name = self.bud.get("name", "Bud")
+        if part_approval(approval, task_id):
+            bud_name = " ".join(str(approval.get("name") or "").split()) or "A Bud"
+        view = self.make_card(card, bud_name, approval=True)
+        view.decided.connect(lambda approve, v=view: self.card_decided(v, approve))
+        self.approval_view, self.approval_view_id = view, approval_id
+        self.approval_cards.addWidget(view)
+        self.layout_changed.emit()
+
+    def card_decided(self, view, approve):
+        if view is not self.approval_view:
+            return
+        if not self.decide(approve, card=view):
+            view.reopen()
+
+    def retire_card(self):
+        """The approval is no longer pending. A card whose answer was accepted here stays as a
+        quiet line among the steps; one still waiting on its answer, or answered elsewhere,
+        leaves."""
+        view = self.approval_view
+        if view is None:
+            return
+        if not view.settled:
+            self.drop_card()
+            return
+        self.approval_view, self.approval_view_id = None, None
+        self.approval_cards.removeWidget(view)
+        self.add_step_card(view)
+
+    def drop_card(self):
+        view = self.approval_view
+        self.approval_view, self.approval_view_id = None, None
+        if view is not None:
+            self.approval_cards.removeWidget(view)
+            view.hide()
+            view.deleteLater()
+            self.layout_changed.emit()
+
+    def open_file(self, url):
+        link = google_link(url)
+        if link:
+            webbrowser.open(link)
 
     def show_parts(self, children):
         """One row per delegated part with its state, at most four, updated as polls arrive."""
@@ -383,9 +502,11 @@ class BudTaskView(QWidget):
             heading = "From " + self.bud.get("name", "Bud") + ":"
             self.ask_requested.emit(str(handoff["target"]), handoff_request(handoff, heading))
 
-    def decide(self, approve):
+    def decide(self, approve, *, card=None):
+        """Send the person's answer. A Google card settles once the answer is accepted and comes
+        back undecided if it isn't. False when nothing was sent."""
         if not self.approval or self.deciding or self.closed or self.lost:
-            return
+            return False
         approval_id = self.approval["id"]
         self.deciding = True
         self.approve.setEnabled(False)
@@ -401,19 +522,25 @@ class BudTaskView(QWidget):
                 self.note.show()
                 self.approve.setEnabled(True)
                 self.decline.setEnabled(True)
+                if card is not None and card is self.approval_view and isValid(card):
+                    card.reopen()  # a card retired meanwhile stays gone
                 return
             self.note.hide()
+            if card is not None and card is self.approval_view and isValid(card):
+                card.settle(approve)
             value = result["value"] or {}
             if (value.get("task") or {}).get("id", self.task["id"]) != self.task["id"]:
                 # A part's approval answers with the part's detail; refresh this task instead.
                 self.approval = None
                 self.approval_card.hide()
+                self.retire_card()
                 if not self.settled:
                     self.timer.start(0)
                 return
             self.apply(value)
 
         self.run(lambda: self.tasks.decide(approval_id, approve), done)
+        return True
 
     def cancel(self, done=None):
         """Ask the server to stop this task. The line changes once the server says so."""

@@ -69,6 +69,18 @@ installer itself was not re-tested. The owner confirmed that contact@aedrova.com
 | Meetings | Partial | The meeting health check returned 503 earlier. Either fix it or turn meetings off for the first cohort. |
 | First-run permission prompts on a clean Mac | Open | Microphone, camera and screen, and the setup step that explains them. |
 
+## Connectors
+
+Added December 14, 2026. The owner made these three items launch gates.
+
+| Item | Status | Notes |
+|---|---|---|
+| ★ GitHub writes work on staging | Open | The owner granted the GitHub App Pull requests and Contents read and write and Checks read on December 14. Needs: turn the GitHub write switch on in staging only, connect a test repository, and have a Bud open a pull request and then merge it. Production stays off until this passes. |
+| ★ Connector work lands on the beta branch | Open | Desktop PR #50 targets `main`, but the beta build comes from `codex/engineering-staging`. Needs: merge the connector branch into engineering-staging, resolve conflicts, fix the two failing tests there (model panel corner radius and the app event filter) and run the full suite. |
+| ★ Linear and Supabase checked against live accounts | Owner | Both stay off (`AEDROVA_LINEAR_MCP`, `AEDROVA_SUPABASE_MCP`) because their pinned server settings come from public docs. Needs: the owner signs in to both, the settings are confirmed against the live servers, both are turned on in staging, and Supabase is reconnected afterwards. |
+| ★ Google Docs, Slides and Sheets checked live | Owner | Google stays off (`AEDROVA_GOOGLE_DOCS_ENABLED`) until this passes. Needs, on staging with the flag on: connect Google; pick the Bud folder; Product Bud creates a doc and a deck and the cards show real previews; pick an existing doc; the Bud edits it and the approval shows the whole change; decline once, then approve; edit the doc in Google between the card and the yes, and the Bud asks again; append to a sheet with approval, including past the last row of a small sheet; a plain member who opens the Picker is refused; the Picker opened while signed out shows the sign-in page; disconnect, reconnect with another Google account, and the old files are refused. Also confirm live: a new Drive deck starts with one empty slide; the Drive marker update does not move the Docs or Slides revision; Sheets developer metadata works with the `drive.file` scope; a sheet write keeps cell formats and leading quotes; the Picker page loads under its content security policy (style and `gstatic` hosts). Record the results here. Only then turn the flag on in production. |
+| ★ Decide how a section replacement treats formatting | Owner | Decide before the flag goes on in production. Replacing a doc section or updating a slide writes its text again, so links, colors and comments on lines the card marks unchanged are lost. Options: change only the lines that changed, or say on the card that the section's formatting is replaced. |
+
 ## 6. Support and learning
 
 | Item | Status | Notes |

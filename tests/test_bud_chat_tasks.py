@@ -91,6 +91,7 @@ def test_chat_uses_tasks_when_enabled(qtbot, tmp_path, monkeypatch):
     question = history[0]
     assert tasks.created == [("w", dialog.bud["id"], "Open an issue for the crash", question["id"])]
     qtbot.waitUntil(lambda: isinstance(dialog.task_view, BudTaskView))
+    assert dialog.task_view.workspace == "w"  # Google previews load for this workspace
     assert not dialog.stop.isHidden()
     assert not dialog.composer.isEnabled()
     qtbot.waitUntil(lambda: len(dialog.history) == 2 and not dialog.busy, timeout=5000)

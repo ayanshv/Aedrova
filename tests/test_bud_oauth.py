@@ -51,7 +51,7 @@ def test_start_opens_browser_and_waits(flow):
         "dot": "bud-1",
         "provider": "github",
         "resource": "",
-        "hours": 24,
+        "hours": 720,
     }
 
 
@@ -210,3 +210,10 @@ def test_select_waits_for_a_busy_dialog_instead_of_dropping_the_choice(qtbot, mo
         session.select("r1")
         busy["value"] = False
     assert calls == [True]
+
+
+def test_workspace_sign_in_without_a_bud_names_none(flow):
+    session, replies, calls, opened, events, _ = flow
+    session.start(GITHUB, None)
+    assert calls[0][1] == {"workspace": "w", "provider": "github", "resource": "", "hours": 720}
+    assert events == ["waiting"]

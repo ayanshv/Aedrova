@@ -118,7 +118,7 @@ def needs_sources(question):
             r"\b(workspace|chatspace|channels?|messages?|chats?|files?|meetings?|transcripts?|"
             r"project|codebase|folder|repositories|repository|repos?|commits?|deployments?|"
             r"pull requests?|issues?|"
-            r"github|supabase|figma|notion|stripe|instagram|tiktok|vercel|search|"
+            r"github|supabase|figma|notion|stripe|vercel|search|"
             r"research|investigate|investigation|current|today|sources|fact.check|"
             r"revenue|balance|customers?|analytics|metrics|latest|recent|changed|updates?|"
             r"agents?|buds?|knowledge|findings|handoff|shared work|our team|our project|"

@@ -584,10 +584,13 @@ class BudChat(AppDialog):
             self.task_view.stop()
             self.rows.removeWidget(self.task_view)
             self.task_view.deleteLater()
-        view = BudTaskView(self.tasks, task, self.bud, interval=POLL_INTERVAL)
+        view = BudTaskView(
+            self.tasks, task, self.bud, interval=POLL_INTERVAL, workspace=self.workspace
+        )
         self.task_view, self.task_question = view, question["id"]
         view.settled_signal.connect(lambda task, v=view: self.task_settled(v, task))
         view.changed.connect(lambda _state, v=view: self.task_changed(v))
+        view.layout_changed.connect(lambda v=view: self.task_changed(v))
         view.changed.connect(
             lambda state, v=view: bud_task_state(self.host, self.bud, v.task, state)
         )

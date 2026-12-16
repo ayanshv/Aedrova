@@ -91,7 +91,7 @@ class QueryJob(QRunnable):
             and not self.recap
             and not re.search(
                 r"\b(workspace|team|chat|messages?|meetings?|github|notion|figma|stripe|"
-                r"instagram|tiktok|vercel|supabase|slack|archive)\b",
+                r"vercel|supabase|slack|archive)\b",
                 task,
                 re.I,
             )
@@ -150,7 +150,7 @@ class QueryJob(QRunnable):
                 and not private
                 and not self.bud
                 and not re.search(
-                    r"\b(github|notion|figma|stripe|instagram|tiktok|vercel|supabase|"
+                    r"\b(github|notion|figma|stripe|vercel|supabase|"
                     r"connectors?|web|research)\b",
                     self.task,
                     re.I,
