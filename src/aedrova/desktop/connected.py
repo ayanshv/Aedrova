@@ -206,7 +206,11 @@ class ConnectedDashboard(QObject):
             self.shortcuts.append(shortcut)
         window.dm_list.setToolTip("Start a direct message: ⌘⇧M")
         app = QApplication.instance()
-        app.installEventFilter(self)
+        # Through the registry, never on the application: a page's WebEngine objects crash
+        # PySide when an application-wide Python filter is asked to look at them.
+        from aedrova.desktop.appfilters import install
+
+        install(self)
         app.applicationStateChanged.connect(self.application_state_changed)
         window.messages.thread_requested.connect(lambda _: QTimer.singleShot(0, self.refresh))
 
