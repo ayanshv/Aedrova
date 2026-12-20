@@ -206,11 +206,21 @@ class ConnectedDashboard(QObject):
             self.shortcuts.append(shortcut)
         window.dm_list.setToolTip("Start a direct message: ⌘⇧M")
         app = QApplication.instance()
-        # Through the registry, never on the application: a page's WebEngine objects crash
-        # PySide when an application-wide Python filter is asked to look at them.
-        from aedrova.desktop.appfilters import install
-
-        install(self)
+        # Never an application-wide Python filter: PySide dereferences a bad wrapper pointer when
+        # one is asked about an object it cannot wrap. Watch only the objects that matter, and
+        # read the pointer on a timer for movement anywhere else.
+        for target in (
+            window,
+            window.messages.viewport(),
+            window.thread_messages.viewport(),
+            window.composer.editor,
+        ):
+            target.installEventFilter(self)
+        self.pointer = None
+        self.pointer_timer = QTimer(window)
+        self.pointer_timer.setInterval(2000)
+        self.pointer_timer.timeout.connect(self.read_pointer)
+        self.pointer_timer.start()
         app.applicationStateChanged.connect(self.application_state_changed)
         window.messages.thread_requested.connect(lambda _: QTimer.singleShot(0, self.refresh))
 
@@ -229,6 +239,15 @@ class ConnectedDashboard(QObject):
                     parent = self.window.thread_id if view is self.window.thread_messages else None
                     QTimer.singleShot(0, lambda p=parent: self.load_older(p))
         return False
+
+    def read_pointer(self):
+        from PySide6.QtGui import QCursor
+
+        position = QCursor.pos()
+        if position != self.pointer:
+            self.pointer = position
+            if self.active and self.window.isActiveWindow():
+                self.note_activity()
 
     def application_state_changed(self, state):
         if self.active:

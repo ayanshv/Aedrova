@@ -571,3 +571,12 @@ def test_reopening_channel_finds_first_missed_message_before_latest_page(qtbot, 
     qtbot.waitUntil(window.messages.unread_jump.isVisible)
     window.messages.unread_jump.click()
     assert not window.messages.unread_jump.isVisible()
+
+
+def test_the_connected_chat_never_filters_every_event_in_the_application(qtbot, tmp_path):
+    """Application-wide Python filters crashed the app when PySide met an object it could not
+    wrap (three macOS crash reports, one with no page open). Chat watches only its own views."""
+    from aedrova.desktop import appfilters
+
+    window, _service = setup(qtbot, tmp_path)
+    assert window.connected not in appfilters.registry.filters
