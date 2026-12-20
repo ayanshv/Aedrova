@@ -360,6 +360,19 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QPushButton#SidebarRow {{ padding: 7px 10px; border-radius: 8px; font-weight: 500;
         text-align: left; color: {t.secondary}; font-size: 13px; min-height: 20px; }}
     QPushButton#SidebarRow:hover {{ background: {t.hover}; }}
+    QLabel[role='section'] {{ color: {t.secondary}; font-size: 12px; font-weight: 600; }}
+    QLabel[role='muted'] {{ font-size: 13px; }}
+    QPushButton#HeaderGhost {{ background: transparent; border: none; color: {t.secondary};
+        padding: 6px 10px; border-radius: 8px; font-weight: 500; }}
+    QPushButton#HeaderGhost:hover {{ background: {t.hover}; color: {t.text}; }}
+    QDialog#BuildsWindow QListWidget[accountList="true"] {{ background: transparent;
+        border: none; border-top: 1px solid {t.border}; border-radius: 0; padding: 0; }}
+    QDialog#BuildsWindow QListWidget[accountList="true"]::item {{ padding: 10px 4px;
+        border-radius: 0; border-bottom: 1px solid {t.border}; }}
+    QDialog#BuildsWindow QListWidget[accountList="true"]::item:selected {{
+        background: {t.hover}; color: {t.text}; }}
+    QDialog#BuildsWindow QPlainTextEdit {{ background: transparent; border: none;
+        border-top: 1px solid {t.border}; border-radius: 0; padding: 12px 4px; }}
     QFrame#RunCard {{ border: 1px solid {t.border}; border-radius: 8px; background: transparent; }}
     QPushButton#RunCardHead {{ background: transparent; border: none; border-radius: 8px;
         text-align: left; padding: 0; }}

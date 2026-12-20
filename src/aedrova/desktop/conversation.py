@@ -469,7 +469,7 @@ class MessageDelegate(QStyledItemDelegate):
         )
         if key not in self.documents:
             document = SafeDocument()
-            document.setDefaultFont(font(14))
+            document.setDefaultFont(font(15))
             document.setDefaultStyleSheet(
                 "a { color: " + self.theme.link + "; } pre { white-space: pre-wrap; }"
             )
@@ -493,7 +493,7 @@ class MessageDelegate(QStyledItemDelegate):
             if message.agent:
                 from aedrova.desktop.response_document import compose_agent_document
 
-                compose_agent_document(document, autolink_urls(text), font(14))
+                compose_agent_document(document, autolink_urls(text), font(15))
             else:
                 document.setMarkdown(
                     autolink_urls(text), QTextDocument.MarkdownFeature.MarkdownNoHTML
@@ -605,7 +605,7 @@ class MessageDelegate(QStyledItemDelegate):
         return rect.x() + 74
 
     def body_offset(self, index):
-        base = 5 if self.grouped(index) else 14 + QFontMetrics(font(14, True)).height() + 6
+        base = 5 if self.grouped(index) else 14 + QFontMetrics(font(15, True)).height() + 6
         message = index.data(MESSAGE_ROLE)
         return base + self.unread_extra(index) + (10 if message.mine and not message.agent else 0)
 
@@ -671,7 +671,7 @@ class MessageDelegate(QStyledItemDelegate):
         x, y = text_x, rect.y() + offset
         if grouped and hovered:
             painter.setPen(QColor(t.secondary))
-            painter.setFont(font(9))
+            painter.setFont(font(10))
             painter.drawText(
                 QRectF(rect.x() + 6, rect.y() + 5, 62, 18),
                 Qt.AlignmentFlag.AlignCenter,
@@ -713,7 +713,7 @@ class MessageDelegate(QStyledItemDelegate):
                     painter.restore()
                 x += 46
             painter.setPen(QColor(t.text))
-            header_height = QFontMetrics(font(14, True)).height() + 6
+            header_height = QFontMetrics(font(15, True)).height() + 6
             available = max(0, rect.width() - 94)
             badge_width = 76 if message.decision else 0
             delivery = message.delivery
@@ -723,7 +723,7 @@ class MessageDelegate(QStyledItemDelegate):
                 + (" · pinned" if message.pinned else "")
                 + (" · saved" if message.saved else "")
             )
-            time_metrics = QFontMetrics(font(11))
+            time_metrics = QFontMetrics(font(12))
             time_width = min(
                 time_metrics.horizontalAdvance(timestamp) + 2,
                 max(0, int((available - badge_width) * 0.65)),
@@ -731,7 +731,7 @@ class MessageDelegate(QStyledItemDelegate):
             name_width = max(
                 0,
                 min(
-                    QFontMetrics(font(14, True)).horizontalAdvance(
+                    QFontMetrics(font(15, True)).horizontalAdvance(
                         message.author + (" · Agent" if message.agent else "")
                     )
                     + 4,
@@ -741,7 +741,7 @@ class MessageDelegate(QStyledItemDelegate):
             if outgoing:
                 x = rect.x() + rect.width() - 28 - name_width - time_width - badge_width - 12
             line_flags = Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextSingleLine
-            painter.setFont(font(14, True))
+            painter.setFont(font(15, True))
             painter.drawText(
                 QRectF(x, y, name_width, header_height - 6),
                 line_flags,
@@ -751,7 +751,7 @@ class MessageDelegate(QStyledItemDelegate):
                     int(name_width),
                 ),
             )
-            painter.setFont(font(11))
+            painter.setFont(font(12))
             painter.setPen(QColor(t.secondary))
             painter.drawText(
                 QRectF(x + name_width + 12, y, time_width, header_height - 6),
@@ -811,7 +811,7 @@ class MessageDelegate(QStyledItemDelegate):
                 QRectF(x + 12, bottom + 23, 30, 18),
                 ("Ⅱ" if active and playback.get("playing") else "▶") if voice else "FILE",
             )
-            painter.setFont(font(11))
+            painter.setFont(font(12))
             painter.setPen(QColor(t.secondary))
             if voice:
                 from aedrova.desktop.voice_waveform import paint
@@ -1014,6 +1014,7 @@ class MessageView(QListView):
 
     def __init__(self, parent=None, *, allow_threads=True):
         super().__init__(parent)
+        self.side_room = SIDE_ROOM
         self.setViewportMargins(SIDE_ROOM, 0, SIDE_ROOM, 0)  # more air beside the text
         self._scroll_target = None
         self._wheel_remainder = 0.0
@@ -2184,16 +2185,22 @@ class MessageView(QListView):
 
     def anchor_to_bottom(self):
         """A short conversation sits just above the composer, where the eyes and hands are."""
-        model = self.model()
-        available = self.height() - 2 * self.frameWidth()
-        used = 0
-        for row in range(model.rowCount() if model else 0):
-            used += self.sizeHintForRow(row)
-            if used >= available:
-                break
-        top = max(0, available - used - 8) if used else 0
-        if top != self.viewportMargins().top():
-            self.setViewportMargins(SIDE_ROOM, top, SIDE_ROOM, 0)
+        if getattr(self, "anchoring", False):
+            return  # changing the margins resizes the viewport, which lands back here
+        self.anchoring = True
+        try:
+            model = self.model()
+            available = self.height() - 2 * self.frameWidth()
+            used = 0
+            for row in range(model.rowCount() if model else 0):
+                used += self.sizeHintForRow(row)
+                if used >= available:
+                    break
+            top = max(0, available - used - 8) if used else 0
+            if top != self.viewportMargins().top():
+                self.setViewportMargins(self.side_room, top, self.side_room, 0)
+        finally:
+            self.anchoring = False
 
 
 LOADING_TEXT = "Loading conversation…"
@@ -2766,3 +2773,4 @@ class Composer(QFrame):
         self.submission = None
         self.editor.clear()
         QTimer.singleShot(0, self.editor.setFocus)
+

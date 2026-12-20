@@ -52,7 +52,7 @@ class ConversationColumn(QWidget):
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
-        gutter = max(0, (event.size().width() - 828) // 2)
+        gutter = max(0, (event.size().width() - AedrovaWindow.READING_WIDTH) // 2)
         self.layout().setContentsMargins(gutter, 0, gutter, 0)
 
 
@@ -373,6 +373,7 @@ class AedrovaWindow(QMainWindow):
             self.call_buttons[kind] = control
             call_layout.addWidget(control)
         self.thread_picker = button("Threads", "Browse conversation threads", "outline")
+        self.thread_picker.setObjectName("HeaderGhost")
         self.thread_picker.clicked.connect(self.browse_threads)
         header_layout.addWidget(self.thread_picker)
         header_layout.addWidget(self.call_bar)
@@ -467,7 +468,7 @@ class AedrovaWindow(QMainWindow):
         assign(self.pinned, "pin")
         self.pinned.setObjectName("Pinned")
         self.pinned.clicked.connect(self.open_pinned)
-        pinned_area = QHBoxLayout()
+        pinned_area = self.pinned_layout = QHBoxLayout()
         pinned_area.setContentsMargins(44, 4, 44, 0)
         pinned_area.addWidget(self.pinned)
         chat.addLayout(pinned_area)
@@ -484,7 +485,7 @@ class AedrovaWindow(QMainWindow):
         from aedrova.desktop.getting_started import GettingStarted
 
         self.getting_started = GettingStarted(self)
-        guide_row = QHBoxLayout()
+        guide_row = self.guide_row_layout = QHBoxLayout()
         guide_row.setContentsMargins(44, 0, 44, 8)
         guide_row.addWidget(self.getting_started)
         chat.addLayout(guide_row)
@@ -1164,9 +1165,21 @@ class AedrovaWindow(QMainWindow):
             QTimer.singleShot(0, self._adapt_thread)
             compact = self.height() < 760
             self._sync_tools()
+            QTimer.singleShot(0, self.align_reading_column)
             self.conversation_date.setContentsMargins(
                 0, 8 if compact else 12, 0, 6 if compact else 8
             )
+
+    READING_WIDTH = 828  # the conversation column; pages use the same centre line
+
+    def align_reading_column(self):
+        """Pages sit on the conversation's own gutter: 44 when narrow, centred when wide."""
+        from shiboken6 import isValid
+
+        gutter = max(44, (self.pages.width() - self.READING_WIDTH) // 2 + 44)
+        self.page_layouts = [page for page in getattr(self, "page_layouts", []) if isValid(page)]
+        for page in self.page_layouts:
+            page.setContentsMargins(gutter, 28, gutter, 28)
 
     def open_agent_activity(self):
         if getattr(self, "agent_setup_needed", False):
@@ -1765,8 +1778,12 @@ class AedrovaWindow(QMainWindow):
     def _sync_tools(self):
         available = self.width() - (0 if self.sidebar.isHidden() else self.sidebar.width())
         browser = getattr(self, "browser_panel", None)
+        # Conversation is the centre: the page rail opens by itself only on a wide window, or
+        # while a page other than the conversation is showing, so it is never the only way back.
+        wide = available >= 1180 or self.pages.currentIndex() != 0
         automatic = (
             available >= 950
+            and wide
             and self.thread_panel.isHidden()
             and self.review_panel.isHidden()
             and (browser is None or browser.isHidden())
@@ -1776,6 +1793,7 @@ class AedrovaWindow(QMainWindow):
         self.thread_picker.setVisible(not visible)
         self.primary_navigation.setVisible(visible)
         self.tools_toggle.setChecked(visible)
+        QTimer.singleShot(0, self.align_reading_column)
 
     def toggle_sidebar(self):
         self.sidebar.setVisible(not self.sidebar.isVisible())
@@ -2060,11 +2078,12 @@ class AedrovaWindow(QMainWindow):
         content.setObjectName("Chat")
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(28, 24, 28, 28)
-        layout.setSpacing(16)
+        layout.setContentsMargins(44, 28, 44, 28)
+        layout.setSpacing(12)
+        self.page_layouts = getattr(self, "page_layouts", []) + [layout]
         layout.addWidget(label(title, "heading", wrap=True))
         layout.addWidget(label(description, "muted", wrap=True))
-        layout.addSpacing(12)
+        layout.addSpacing(8)
         return scroll, layout
 
     def _card(self, title, description, action_text="", action=None):

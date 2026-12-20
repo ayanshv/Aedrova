@@ -242,6 +242,7 @@ class RunHistory(AppDialog):
         super().__init__(queue.window)
         self.queue = queue
         self.user, self.workspace = queue.identity(), queue.window.workspace_id
+        self.setObjectName("BuildsWindow")
         self.setWindowTitle("Aedrova · Builds")
         self.resize(720, 600)
         layout = QVBoxLayout(self)
