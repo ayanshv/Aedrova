@@ -74,3 +74,16 @@ def test_nothing_installs_an_application_filter_around_the_registry():
         if path.name != "appfilters.py" and direct.search(path.read_text(encoding="utf-8"))
     ]
     assert offenders == []
+
+
+def test_a_real_launch_keeps_every_python_filter_off_the_application(monkeypatch):
+    monkeypatch.delenv("AEDROVA_APP_FILTERS", raising=False)
+    registry = appfilters.Registry()
+    assert appfilters.keep_off_application(registry)
+    watcher = Watcher()
+    registry.install(watcher)
+    app = QApplication.instance()
+    app.sendEvent(app, QEvent(QEvent.Type.User))
+    assert registry.suspended and watcher.seen == 0
+    monkeypatch.setenv("AEDROVA_APP_FILTERS", "1")
+    assert not appfilters.keep_off_application(appfilters.Registry())

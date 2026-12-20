@@ -77,5 +77,21 @@ class Registry(QObject):
 registry = Registry()
 
 
+def keep_off_application(target=None):
+    """Never put a Python filter on the application in a real launch.
+
+    The app imports Qt WebEngine at start, so Chromium's own objects live in the main thread
+    even with no page open, and PySide dereferences a bad pointer when an application filter is
+    asked about one (five macOS crash reports on Dec 20, one with no page open). Features that
+    used these filters run on their timers instead. AEDROVA_APP_FILTERS=1 puts them back.
+    """
+    import os
+
+    if os.environ.get("AEDROVA_APP_FILTERS") == "1":
+        return False
+    (target or registry).hold("stability")
+    return True
+
+
 def install(watcher, tick=None):
     registry.install(watcher, tick)
