@@ -14,6 +14,7 @@ import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 from aedrova.agents import checkpoints, project_map
 from aedrova.browser.bridge import BrowserBridge
@@ -22,6 +23,10 @@ from aedrova.security.credentials import credential_rules
 ACTIONS = {
     "project_map",
     "search",
+    "team_activity",
+    "team_buds",
+    "bud_delegate",
+    "bud_task",
     "read",
     "resources",
     "github",
@@ -83,6 +88,13 @@ class WorkspaceController:
         cache_dir,
         branch_run=None,
         github_api=github_get,
+        refresh=None,
+        bud_client=None,
+        buds=(),
+        delegation_scope=None,
+        assignments=None,
+        save_assignments=None,
+        approve=None,
         emit=lambda _text: None,
     ):
         self.project = Path(project)
@@ -90,6 +102,16 @@ class WorkspaceController:
         self.cache_dir = Path(cache_dir)
         self.branch_run = branch_run
         self.github_api = github_api
+        self.refresh = refresh
+        self.fresh_index = None
+        self.bud_client = bud_client
+        self.buds = {row["id"]: row for row in buds}
+        self.delegation_scope = delegation_scope
+        self.approve = approve
+        self.delegation_lock = threading.Lock()
+        self.assignments = dict(assignments or {})
+        self.save_assignments = save_assignments
+        self.review_lock = threading.Lock()
         self.emit = emit
         self.index = None
         self.lock = threading.Lock()  # one index and one checkpoint action at a time
@@ -101,6 +123,9 @@ class WorkspaceController:
     def shutdown(self):
         self.pool.shutdown(wait=False, cancel_futures=True)
         with self.lock:
+            if self.fresh_index is not None:
+                self.fresh_index.close()
+                self.fresh_index = None
             if self.index is not None:
                 self.index.close()
                 self.index = None
@@ -124,14 +149,178 @@ class WorkspaceController:
             self.index = ContextIndex(self.context)
         return self.index
 
-    def do_search(self, query="", limit=8):
+    def do_team_buds(self):
+        return (
+            NOTICE
+            + "\n"
+            + json.dumps(
+                [
+                    {key: row.get(key, "") for key in ("id", "name", "role")}
+                    for row in self.buds.values()
+                ],
+                ensure_ascii=False,
+            )
+        )
+
+    def pending_assignments(self):
+        with self.review_lock:
+            return [key for key, item in self.assignments.items() if not item["resolved"]]
+
+    def do_bud_delegate(self, bud, request, deliverable="", revision_of=""):
+        if not self.context or not self.bud_client or not self.approve:
+            return "Bud delegation is unavailable in this run."
+        target = self.buds.get(bud)
+        if not target:
+            raise ValueError("Choose a Bud from team_buds.")
+        request = request.strip()
+        if revision_of:
+            parent = self.assignments.get(revision_of)
+            if not parent or parent["bud"] != bud or parent["state"] != "completed":
+                raise ValueError("Read this Bud’s completed result before requesting a revision.")
+            request = f"Revision of {revision_of}\n" + request
+        if deliverable.strip():
+            request += "\nExpected deliverable: " + deliverable.strip()
+        if not 1 <= len(request) <= 4000 or credential_rules(request.encode()):
+            raise ValueError("Describe the task in up to 4,000 characters without credentials.")
+        from aedrova.dots.tasks import TaskClient
+
+        tasks = TaskClient(self.bud_client)
+        if not tasks.enabled():
+            return "Bud tasks are unavailable on this workspace's service."
+        name = str(target.get("name") or target.get("role") or "Bud")
+        if not self.delegation_lock.acquire(blocking=False):
+            return "Another delegation is waiting for approval. Try again after it resolves."
+        try:
+            if not self.approve("DelegateBud", {"bud": name, "request": request}):
+                return "This delegation did not receive approval."
+        finally:
+            self.delegation_lock.release()
+        question = str(
+            uuid5(
+                NAMESPACE_URL,
+                json.dumps([self.context.workspace_id, self.delegation_scope, bud, request]),
+            )
+        )
+        task = tasks.delegate(self.context.workspace_id, bud, request, question)
+        with self.review_lock:
+            fresh = task["id"] not in self.assignments
+            self.assignments.setdefault(
+                task["id"],
+                dict(
+                    bud=bud,
+                    state=task["state"],
+                    resolved=False,
+                    revision_of=revision_of,
+                    read=False,
+                ),
+            )
+            if self.save_assignments:
+                self.save_assignments(self.assignments)
+        if fresh:
+            self.emit(f"Assigned to {name}")
+        return json.dumps(
+            dict(id=task["id"], state=task["state"], owner=bud, revision_of=revision_of)
+        )
+
+    def do_bud_task(self, task, reconciliation=""):
+        if not self.context or not self.bud_client:
+            return "Bud task status is unavailable in this run."
+        from aedrova.dots.tasks import TaskClient
+
+        result = TaskClient(self.bud_client).get(task)
+        row = result["task"]
+        if (
+            row["workspace"] != self.context.workspace_id
+            or row["assigned_by"] != self.context.user_id
+        ):
+            raise PermissionError("That Bud task is outside this run's scope.")
+        with self.review_lock:
+            item = self.assignments.get(task)
+            if item:
+                if row["id"] != task or row["dot"] != item["bud"]:
+                    raise PermissionError("The assigned Bud changed.")
+                previous = (item["state"], item["resolved"])
+                if reconciliation:
+                    if (
+                        not item["read"]
+                        or row["state"] != "completed"
+                        or not row.get("result")
+                        or not 10 <= len(reconciliation.strip()) <= 1200
+                        or credential_rules(reconciliation.encode())
+                    ):
+                        raise ValueError(
+                            "Read the result first. Explain how it affected the build."
+                        )
+                    item["resolved"] = True
+                    parent = item["revision_of"]
+                    while parent:
+                        self.assignments[parent]["resolved"] = True
+                        parent = self.assignments[parent]["revision_of"]
+                item["state"] = row["state"]
+                item["read"] = row["state"] == "completed" and bool(row.get("result"))
+                if self.save_assignments:
+                    self.save_assignments(self.assignments)
+            elif reconciliation:
+                raise ValueError("Only this run’s assignments can be reconciled.")
+        if item and previous != (item["state"], item["resolved"]):
+            target = self.buds.get(item["bud"], {})
+            name = target.get("name") or target.get("role") or "Bud"
+            status = "result reviewed" if item["resolved"] else str(item["state"]).replace("_", " ")
+            self.emit(f"Bud · {name} · {status}")
+        outcome = {key: row.get(key) for key in ("id", "dot", "state", "result", "error")}
+        if item:
+            outcome["resolved"] = item["resolved"]
+            outcome["revision_of"] = item["revision_of"]
+            if reconciliation:
+                outcome["reconciliation"] = reconciliation
+        outcome["steps"] = result.get("steps", [])[-12:]
+        outcome["children"] = result.get("children", [])
+        return NOTICE + "\n" + json.dumps(outcome, ensure_ascii=False)
+
+    def do_team_activity(self, query):
+        if not self.context or not self.bud_client:
+            return "Shared Bud and build activity is unavailable in this run."
+        query = str(query).strip()[:200]
+        if not query:
+            raise ValueError("Say what team activity to search for.")
+        from aedrova.dots.tasks import TaskClient
+
+        try:
+            rows = TaskClient(self.bud_client).search_activity(self.context.workspace_id, query)
+        except Exception as error:
+            status = getattr(error, "status", None)
+            if status in (401, 403):
+                raise PermissionError("Workspace activity access is no longer available.") from None
+            return "The Bud service could not return shared workspace activity."
+        return NOTICE + "\n" + json.dumps(rows, ensure_ascii=False)
+
+    def do_search(self, query="", limit=8, refresh=False):
         query = str(query)[:500]
         if not query.strip():
             raise ValueError("Say what to search for.")
         limit = max(1, min(int(limit), 20))
         self.emit("Searching the workspace for " + json.dumps(query[:80], ensure_ascii=False))
         with self.lock:
-            found = self._index().search(query, limit=limit) if self.context else []
+            if refresh and self.refresh and self.context:
+                from aedrova.agents.retrieval import ContextIndex
+
+                updated = self.refresh(query)
+                if (
+                    updated.user_id != self.context.user_id
+                    or updated.workspace_id != self.context.workspace_id
+                    or updated.channel_ids != self.context.channel_ids
+                ):
+                    raise PermissionError("Workspace access changed. Refresh the build.")
+                new = ContextIndex(updated)
+                if self.fresh_index:
+                    self.fresh_index.close()
+                self.fresh_index = new
+            elif refresh:
+                return (
+                    "Live search unavailable. Use the current evidence or ask for updated context."
+                )
+            index = self.fresh_index if refresh else self._index() if self.context else None
+            found = index.search(query, limit=limit) if index else []
         reference = query.strip().strip("[]")
         if not any(reference in {s.citation, s.message_id} for s in found):
             # Full-text ranking also returns weak matches; keep those that share a word.
@@ -167,6 +356,8 @@ class WorkspaceController:
         reference = str(citation).strip().strip("[]")
         with self.lock:
             sources = list(self._index().sources) if self.context else []
+            if self.fresh_index:
+                sources = list(self.fresh_index.sources) + sources
         match = next((s for s in sources if s.citation == reference), None)
         if match is None:
             return "No source with that citation is in this run's workspace evidence."

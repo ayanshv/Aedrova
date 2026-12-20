@@ -19,19 +19,32 @@ CACHE_SECONDS = 300
 _cache = {"at": 0.0, "value": None}
 
 
-def search_dirs():
+def build_shell_path():
+    """Keep system tools first and exclude arbitrary inherited PATH entries."""
+    system = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"]
+    managed = [str(path) for path in search_dirs(inherit=False) if os.pathsep not in str(path)]
+    return os.pathsep.join(dict.fromkeys(system + managed))
+
+
+def search_dirs(*, inherit=True):
     """Where tools live: the usual PATH, Homebrew, and the common version managers."""
     home = Path.home()
-    candidates = [Path(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    path = os.environ.get("PATH", "") if inherit else ""
+    candidates = [Path(p) for p in path.split(os.pathsep) if p]
     candidates += [Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")]
     candidates += [home / ".volta" / "bin", home / ".cargo" / "bin", home / ".asdf" / "shims"]
-    candidates += [home / ".local" / "share" / "mise" / "shims", home / ".local" / "bin"]
+    candidates += [
+        home / ".local" / "share" / "mise" / "shims",
+        home / ".local" / "bin",
+        home / ".bun" / "bin",
+    ]
     managed = home / ".nvm" / "versions" / "node"
     if managed.is_dir():
         candidates += [folder / "bin" for folder in sorted(managed.iterdir(), reverse=True)]
     fnm = home / ".local" / "share" / "fnm" / "node-versions"
     if fnm.is_dir():
         candidates += [folder / "installation" / "bin" for folder in sorted(fnm.iterdir())]
+    candidates.append(home / ".local" / "share" / "aedrova" / "node" / "bin")
     seen, found = set(), []
     for folder in candidates:
         if folder not in seen and folder.is_dir():

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from build_meeting_helper import build as build_meeting_helper
 from macos_icon import install as install_macos_icon
+from web_engine_bundle import repair as repair_web_engine
 
 from aedrova.agents.managed import application_origin, connector_origin
 from aedrova.agents.runtime import executable
@@ -113,6 +114,8 @@ asset_args.extend(
 for asset in (
     "aedrova.png",
     "aedrova-wordmark.svg",
+    "graphite.svg",
+    "graphite-light.svg",
     "aedrova.icns",
     "google-g.png",
     "google-play.svg",
@@ -141,6 +144,8 @@ asset_args.extend(
         f"{ROOT / 'src/aedrova/desktop/assets/buds'}:aedrova/desktop/assets/buds",
         "--add-data",
         f"{ROOT / 'src/aedrova/desktop/assets/connectors'}:aedrova/desktop/assets/connectors",
+        "--add-data",
+        f"{ROOT / 'src/aedrova/desktop/assets/models'}:aedrova/desktop/assets/models",
     ]
 )
 if connection:
@@ -257,12 +262,17 @@ for sound in (ROOT / "src/aedrova/desktop/assets/sounds").glob("*.wav"):
     shutil.copy2(sound, bundle / "Contents/Resources" / f"Aedrova-{sound.name}")
 with info_path.open("wb") as stream:
     plistlib.dump(info, stream)
+
+fixed_frameworks = repair_web_engine(bundle)
 if identity:
-    from web_engine_bundle import repair as repair_web_engine
     from web_engine_bundle import sign as sign_web_engine
 
-    repair_web_engine(bundle)
     sign_web_engine(bundle, identity, ROOT / "scripts/release-entitlements.plist")
+else:
+    for framework in fixed_frameworks:
+        for helper in framework.rglob("QtWebEngineProcess.app"):
+            subprocess.run(["codesign", "--force", "--sign", "-", str(helper)], check=True)
+        subprocess.run(["codesign", "--force", "--sign", "-", str(framework)], check=True)
 resign = ["codesign", "--force", "--sign", identity or "-"]
 if identity:
     resign.extend(

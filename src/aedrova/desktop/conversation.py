@@ -3,7 +3,7 @@
 import re
 from collections import OrderedDict
 from datetime import datetime
-from math import ceil
+from math import ceil, pi, sin
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
@@ -117,7 +117,7 @@ def font(size=13, bold=False):
 
 
 def paint_unread_line(painter, rect, theme):
-    """A hairline either side of a quiet label, between what you have seen and what you have not."""
+    """Paint a wavy divider above the first missed message."""
     painter.save()
     color = QColor(theme.link)
     hairline = QColor(color)
@@ -129,14 +129,23 @@ def paint_unread_line(painter, rect, theme):
     middle = (left + right) / 2
     y = rect.y() + UNREAD_HEIGHT / 2 + 5
     painter.setPen(QPen(hairline, 1))
-    painter.drawLine(QPointF(left, y), QPointF(middle - width / 2 - 12, y))
-    painter.drawLine(QPointF(middle + width / 2 + 12, y), QPointF(right, y))
+    for start, end in ((left, middle - width / 2 - 12), (middle + width / 2 + 12, right)):
+        if end <= start:
+            continue
+        path = QPainterPath(QPointF(start, y))
+        for offset in range(1, ceil(end - start)):
+            path.lineTo(QPointF(start + offset, y + 2 * sin(offset * pi / 5)))
+        path.lineTo(QPointF(end, y))
+        painter.drawPath(path)
     painter.setPen(color)
     painter.drawText(
         QRectF(middle - width / 2 - 4, y - 11, width + 8, 22), Qt.AlignmentFlag.AlignCenter, label
     )
     painter.restore()
 
+
+# Extra space on each side of the message list, added to the 28px each row already keeps.
+SIDE_ROOM = 16
 
 class ConversationModel(QAbstractListModel):
     def __init__(self, messages=None, parent=None, *, allow_threads=True):
@@ -196,7 +205,8 @@ def reaction_chips(message, width, top):
         size = max(52, QFontMetrics(font(12)).horizontalAdvance(text) + 22)
         if x + size > width - 20 and x > 74:
             x, y = 74, y + 34
-        result.append((QRectF(x, y, size, 28), reaction, text))
+        left = width - 28 - (x - 74) - size if message.mine and not message.agent else x
+        result.append((QRectF(left, y, size, 28), reaction, text))
         x += size + 6
     return result
 
@@ -437,6 +447,8 @@ class MessageDelegate(QStyledItemDelegate):
         self.documents = OrderedDict()
 
     def document(self, message, width):
+        if message.mine and not message.agent:
+            width = min(width, int((width + 94) * 0.72))
         width = max(80, min(880, width))
         display = self.view.display_body(message)
         hint = self.view.translation_hint(message)
@@ -450,6 +462,7 @@ class MessageDelegate(QStyledItemDelegate):
             width,
             self.theme.name,
             message.agent,
+            message.mine,
             rating,
             summary,
             copied,
@@ -584,9 +597,17 @@ class MessageDelegate(QStyledItemDelegate):
                 continue
         return False
 
+    def body_x(self, index, rect, document):
+        """Use the same origin for painting, links, selection and send animations."""
+        message = index.data(MESSAGE_ROLE)
+        if message.mine and not message.agent:
+            return rect.x() + rect.width() - 40 - ceil(document.idealWidth())
+        return rect.x() + 74
+
     def body_offset(self, index):
         base = 5 if self.grouped(index) else 14 + QFontMetrics(font(14, True)).height() + 6
-        return base + self.unread_extra(index)
+        message = index.data(MESSAGE_ROLE)
+        return base + self.unread_extra(index) + (10 if message.mine and not message.agent else 0)
 
     def sizeHint(self, option, index):  # noqa: N802
         message = index.data(MESSAGE_ROLE)
@@ -597,6 +618,8 @@ class MessageDelegate(QStyledItemDelegate):
         extra = (preview_height(message.attachment) if message.attachment else 0) + (
             26 if message.replies and self.view.allow_threads else 0
         )
+        if message.mine and not message.agent:
+            extra += 10
         chips = reaction_chips(message, width, 0)
         reaction_height = int(chips[-1][0].bottom()) + 8 if chips else 0
         options = self.view.interactive_choices(message)
@@ -642,7 +665,10 @@ class MessageDelegate(QStyledItemDelegate):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(focus, 7, 7)
         grouped = self.grouped(index)
-        x, y = rect.x() + 74, rect.y() + offset
+        outgoing = message.mine and not message.agent
+        document = self.document(message, rect.width() - 94)
+        text_x = self.body_x(index, rect, document)
+        x, y = text_x, rect.y() + offset
         if grouped and hovered:
             painter.setPen(QColor(t.secondary))
             painter.setFont(font(9))
@@ -653,36 +679,40 @@ class MessageDelegate(QStyledItemDelegate):
             )
         if not grouped:
             x, y = rect.x() + 28, rect.y() + 14
-            photo = getattr(self.view, "avatar_images", {}).get(
-                getattr(self.view, "avatar_paths", {}).get(message.sender_id)
-            )
-            has_photo = photo is not None and not photo.isNull()
-            painter.setPen(Qt.PenStyle.NoPen)
-            if not message.agent:
-                painter.setBrush(QColor(t.avatars[message.tone % len(t.avatars)]))
-                painter.drawRoundedRect(QRectF(x, y, 34, 34), 12, 12)
-            painter.setPen(QColor(t.text))
-            painter.setFont(font(11, True))
-            if not message.agent and not has_photo:
-                painter.drawText(
-                    QRectF(x, y, 34, 34), Qt.AlignmentFlag.AlignCenter, message.initials
+            if not outgoing:
+                photo = getattr(self.view, "avatar_images", {}).get(
+                    getattr(self.view, "avatar_paths", {}).get(message.sender_id)
                 )
-            if message.agent:
-                bud_avatar = self.view.agent_bud_avatar(message)
-                if bud_avatar:
-                    from aedrova.desktop.ai_teammates import paint_character
+                has_photo = photo is not None and not photo.isNull()
+                painter.setPen(Qt.PenStyle.NoPen)
+                if not message.agent:
+                    painter.setBrush(QColor(t.avatars[message.tone % len(t.avatars)]))
+                    painter.drawRoundedRect(QRectF(x, y, 34, 34), 12, 12)
+                painter.setPen(QColor(t.text))
+                painter.setFont(font(11, True))
+                if not message.agent and not has_photo:
+                    painter.drawText(
+                        QRectF(x, y, 34, 34), Qt.AlignmentFlag.AlignCenter, message.initials
+                    )
+                if message.agent:
+                    bud_avatar = self.view.agent_bud_avatar(message)
+                    if bud_avatar:
+                        from aedrova.desktop.ai_teammates import paint_character
 
-                    paint_character(painter, QRectF(x, rect.y() + 10, 34, 32), bud_avatar)
-                else:
-                    paint_brand_mark(painter, QRectF(x, rect.y() + 10, 34, 34))
-            if not message.agent and has_photo:
-                painter.save()
-                clip = QPainterPath()
-                clip.addRoundedRect(QRectF(x, y, 34, 34), 12, 12)
-                painter.setClipPath(clip)
-                painter.drawPixmap(int(x), int(y), 34, 34, photo)
-                painter.restore()
-            x += 46
+                        paint_character(painter, QRectF(x, rect.y() + 10, 34, 32), bud_avatar)
+                    else:
+                        paint_brand_mark(
+                            painter, QRectF(x, rect.y() + 10, 34, 34), light=t.name == "light"
+                        )
+                if not message.agent and has_photo:
+                    painter.save()
+                    clip = QPainterPath()
+                    clip.addRoundedRect(QRectF(x, y, 34, 34), 12, 12)
+                    painter.setClipPath(clip)
+                    painter.drawPixmap(int(x), int(y), 34, 34, photo)
+                    painter.restore()
+                x += 46
+            painter.setPen(QColor(t.text))
             header_height = QFontMetrics(font(14, True)).height() + 6
             available = max(0, rect.width() - 94)
             badge_width = 76 if message.decision else 0
@@ -708,6 +738,8 @@ class MessageDelegate(QStyledItemDelegate):
                     available - time_width - badge_width - 12,
                 ),
             )
+            if outgoing:
+                x = rect.x() + rect.width() - 28 - name_width - time_width - badge_width - 12
             line_flags = Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextSingleLine
             painter.setFont(font(14, True))
             painter.drawText(
@@ -738,9 +770,21 @@ class MessageDelegate(QStyledItemDelegate):
                     Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextSingleLine,
                     "DECISION",
                 )
-        document = self.document(message, rect.width() - 94)
+        if outgoing and not document.isEmpty():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(t.hover))
+            painter.drawRoundedRect(
+                QRectF(
+                    text_x - 12,
+                    rect.y() + offset - 7,
+                    ceil(document.idealWidth()) + 24,
+                    document.size().height() + 14,
+                ),
+                15,
+                15,
+            )
         painter.save()
-        painter.translate(rect.x() + 74, rect.y() + offset)
+        painter.translate(text_x, rect.y() + offset)
         self.view.paint_text_selection(painter, message, document)
         context = QAbstractTextDocumentLayout.PaintContext()
         context.palette.setColor(
@@ -749,7 +793,9 @@ class MessageDelegate(QStyledItemDelegate):
         document.documentLayout().draw(painter, context)
         painter.restore()
         x = rect.x() + 74
-        bottom = rect.y() + offset + document.size().height()
+        bottom = rect.y() + offset + document.size().height() + (10 if outgoing else 0)
+        if outgoing:
+            x = rect.x() + rect.width() - 28 - min(350, rect.width() - 96)
         if message.attachment:
             voice = message.attachment.lower().endswith(".wav")
             playback = getattr(self.view, "voice_playback", {})
@@ -844,8 +890,9 @@ class MessageDelegate(QStyledItemDelegate):
             painter.setPen(QColor(t.accent))
             count = len(message.replies)
             painter.drawText(
-                QRectF(x, bottom + 7, rect.width() - 94, 20),
-                f"{count} {'reply' if count == 1 else 'replies'}  →  Open thread",
+                QRectF(rect.x() + 74, bottom + 7, rect.width() - 102, 20),
+                Qt.AlignmentFlag.AlignRight if outgoing else Qt.AlignmentFlag.AlignLeft,
+                f"{count} {'reply' if count == 1 else 'replies'}  ›",
             )
         if message.reactions:
             chip_top = bottom + (30 if message.replies and self.view.allow_threads else 8)
@@ -967,6 +1014,7 @@ class MessageView(QListView):
 
     def __init__(self, parent=None, *, allow_threads=True):
         super().__init__(parent)
+        self.setViewportMargins(SIDE_ROOM, 0, SIDE_ROOM, 0)  # more air beside the text
         self._scroll_target = None
         self._wheel_remainder = 0.0
         self._scroll_hint = QListView.ScrollHint.EnsureVisible
@@ -1079,7 +1127,8 @@ class MessageView(QListView):
         rect = self.visualRect(index)
         document = self.delegate.document(index.data(MESSAGE_ROLE), rect.width() - 94)
         local = QPointF(
-            point.x() - rect.x() - 74, point.y() - rect.top() - self.delegate.body_offset(index)
+            point.x() - self.delegate.body_x(index, rect, document),
+            point.y() - rect.top() - self.delegate.body_offset(index),
         )
         if not clamp and not QRectF(0, 0, document.textWidth(), document.size().height()).contains(
             local
@@ -1185,7 +1234,7 @@ class MessageView(QListView):
                 link = reply_anchor_at(
                     document,
                     QPointF(
-                        event.position().x() - rect.x() - 74,
+                        event.position().x() - self.delegate.body_x(index, rect, document),
                         event.position().y() - rect.y() - self.delegate.body_offset(index),
                     ),
                 )
@@ -1202,8 +1251,11 @@ class MessageView(QListView):
         rect = self.visualRect(index)
         document = self.delegate.document(message, rect.width() - 94)
         top = rect.top() + self.delegate.body_offset(index)
-        top += document.size().height() + (
-            preview_height(message.attachment) if message.attachment else 0
+        padding = 10 if message.mine and not message.agent else 0
+        top += (
+            padding
+            + document.size().height()
+            + (preview_height(message.attachment) if message.attachment else 0)
         )
         top += 30 if message.replies and self.allow_threads else 8
         point = getattr(self, "_click_position", QPoint(-1, -1))
@@ -1212,14 +1264,17 @@ class MessageView(QListView):
                 self.react(message.id, reaction["emoji"])
                 return
         body_top = rect.top() + self.delegate.body_offset(index)
-        link = reply_anchor_at(document, QPointF(point.x() - rect.x() - 74, point.y() - body_top))
+        link = reply_anchor_at(
+            document,
+            QPointF(point.x() - self.delegate.body_x(index, rect, document), point.y() - body_top),
+        )
         if self.activate_message_link(message, link):
             return
         if (
             message.attachment_id
-            and body_top + document.size().height()
+            and body_top + padding + document.size().height()
             <= point.y()
-            <= body_top + document.size().height() + preview_height(message.attachment)
+            <= body_top + padding + document.size().height() + preview_height(message.attachment)
         ):
             self.action_requested.emit("attachment", message.id)
             return
@@ -1387,7 +1442,7 @@ class MessageView(QListView):
         index, document, _ = hit
         rect = self.visualRect(index)
         point = QPointF(
-            position.x() - rect.x() - 74,
+            position.x() - self.delegate.body_x(index, rect, document),
             position.y() - rect.top() - self.delegate.body_offset(index),
         )
         link = reply_anchor_at(document, point)
@@ -1407,7 +1462,7 @@ class MessageView(QListView):
         rect = self.visualRect(index)
         link = document.documentLayout().anchorAt(
             QPointF(
-                position.x() - rect.x() - 74,
+                position.x() - self.delegate.body_x(index, rect, document),
                 position.y() - rect.top() - self.delegate.body_offset(index),
             )
         )
@@ -1458,7 +1513,9 @@ class MessageView(QListView):
         self.update_pin_action(message)
         self.reaction_bar.adjustSize()
         self.reaction_bar.move(
-            max(0, self.viewport().width() - self.reaction_bar.width() - 16),
+            16
+            if message.mine and not message.agent
+            else max(0, self.viewport().width() - self.reaction_bar.width() - 16),
             max(0, self.visualRect(index).top() + 4),
         )
         self.reaction_bar.show()
@@ -1775,7 +1832,9 @@ class MessageView(QListView):
             if rect.isEmpty() or not self.viewport().rect().intersects(rect):
                 return None
             offset = self.delegate.body_offset(index)
-            return self.viewport().mapToGlobal(QPoint(rect.x() + 74, rect.y() + offset))
+            document = self.delegate.document(index.data(MESSAGE_ROLE), rect.width() - 94)
+            x = self.delegate.body_x(index, rect, document)
+            return self.viewport().mapToGlobal(QPoint(x, rect.y() + offset))
         return None
 
     def set_theme(self, theme: Theme):
@@ -2035,7 +2094,11 @@ class MessageView(QListView):
 
     def update_unread_jump(self):
         index = self.unread_index()
-        above = index is not None and self.visualRect(index).top() + UNREAD_HEIGHT <= 0
+        bar = self.verticalScrollBar()
+        at_bottom = bar.value() >= bar.maximum() - 4
+        above = (
+            at_bottom and index is not None and self.visualRect(index).top() + UNREAD_HEIGHT <= 0
+        )
         self.unread_jump.setVisible(above)
         if above:
             self.unread_jump.move(self.viewport().width() - self.unread_jump.width() - 16, 12)
@@ -2130,7 +2193,7 @@ class MessageView(QListView):
                 break
         top = max(0, available - used - 8) if used else 0
         if top != self.viewportMargins().top():
-            self.setViewportMargins(0, top, 0, 0)
+            self.setViewportMargins(SIDE_ROOM, top, SIDE_ROOM, 0)
 
 
 LOADING_TEXT = "Loading conversation…"
@@ -2241,16 +2304,16 @@ class Composer(QFrame):
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(6)
         self.command_cue = QLabel(
-            ("IN THIS THREAD" if thread else "TO YOUR TEAM") + "  ·  @Aedrova to build"
+            ("Thread reply" if thread else "Team chat") + "  ·  @Aedrova to build"
         )
         self.command_cue.setObjectName("ComposerCue")
-        layout.addWidget(self.command_cue)
+        self.command_cue.hide()
         self.editor = MessageEditor()
         self.editor.setObjectName("ComposerEditor")
         self.editor.focus_changed.connect(self._focus_changed)
         self.editor.setAccessibleName("Thread reply" if thread else "Message composer")
         self.editor.setAccessibleDescription("Return sends. Shift Return adds a new line.")
-        self.editor.setFixedHeight(67)
+        self.editor.setFixedHeight(48)
         self.editor.document().documentLayout().documentSizeChanged.connect(self._resize_editor)
         self.suggestion = SpringButton("@Aedrova    ·    Tab or ↵")
         self.suggestion.setProperty("role", "outline")
@@ -2276,6 +2339,11 @@ class Composer(QFrame):
         self.mention_list.hide()
         self.mention_list.currentItemChanged.connect(self._select_mention)
         self.mention_list.itemClicked.connect(lambda _: self.complete_mention())
+        self.context_hint = QLabel()
+        self.context_hint.setTextFormat(Qt.TextFormat.PlainText)
+        self.context_hint.setProperty("role", "muted")
+        self.context_hint.hide()
+        layout.addWidget(self.context_hint)
         layout.addWidget(self.suggestion)
         layout.addWidget(self.editor)
         self.message_limit = QLabel("Limit: 10,000 characters")
@@ -2300,8 +2368,15 @@ class Composer(QFrame):
         self.permissions.setFixedHeight(30)
         bottom.addWidget(self.permissions)
         bottom.addWidget(self.mention)
+        from aedrova.desktop.model_picker import ModelPicker
+
+        self.models = ModelPicker()
         bottom.addStretch()
+        bottom.addWidget(self.models)
+        bottom.addSpacing(2)
         self.send = SpringButton("Reply" if thread else "Send")
+        self.send.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
+        self.send.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.send.setProperty("role", "primary")
         self.send.setAccessibleName("Send thread reply" if thread else "Send message")
         self.send.setToolTip("Send reply · Return" if thread else "Send message · Return")
@@ -2311,6 +2386,7 @@ class Composer(QFrame):
         self.editor.textChanged.connect(self._changed)
         bottom.addWidget(self.send)
         layout.addLayout(bottom)
+        layout.insertWidget(layout.indexOf(self.editor) + 1, self.command_cue)
         from aedrova.desktop.icons import assign
 
         assign(self.mention, "mention")
@@ -2331,7 +2407,13 @@ class Composer(QFrame):
     def update_mention_label(self):
         title = "Ask " + self.agent_name
         width = self.mention.fontMetrics().horizontalAdvance(title)
-        self.mention.setText(title if self.width() >= 500 and width <= 145 else "")
+        picker_visible = not self.models.isHidden()
+        compact = self.width() < (510 if picker_visible else 440)
+        self.send.setFixedSize(34, 34)
+        self.send.setText("")
+        self.permissions.setMaximumWidth(48 if compact else 16777215)
+        threshold = 600 if picker_visible else 500
+        self.mention.setText(title if self.width() >= threshold and width <= 145 else "")
 
     def moveEvent(self, event):  # noqa: N802
         super().moveEvent(event)
@@ -2367,7 +2449,7 @@ class Composer(QFrame):
     def _resize_editor(self, size):
 
         height = min(
-            134, max(67, ceil(size.height() * self.editor.fontMetrics().lineSpacing()) + 12)
+            134, max(48, ceil(size.height() * self.editor.fontMetrics().lineSpacing()) + 12)
         )
         if self.editor.height() != height:
             self.editor.setFixedHeight(height)
@@ -2379,7 +2461,7 @@ class Composer(QFrame):
         self.suggestion.setAccessibleName(f"Complete mention {mention}. Tab or Return.")
         self.update_mention_label()
         self.command_cue.setText(
-            ("IN THIS THREAD" if self.thread else "TO YOUR TEAM")
+            ("Thread reply" if self.thread else "Team chat")
             + "  ·  @"
             + self.agent_name
             + " to build"
@@ -2619,6 +2701,22 @@ class Composer(QFrame):
             and len(text) <= 10_000
         )
         self.message_limit.setVisible(len(text) > 10_000)
+        addressed = re.search(
+            r"(?<!\S)@" + re.escape(self.agent_name) + r"(?=$|[\s.,!?])", text, re.I
+        )
+        window = self.window()
+        if addressed and hasattr(window, "workspace_id") and hasattr(window, "settings"):
+            from pathlib import Path
+
+            from aedrova.desktop.projects import binding
+
+            saved = binding(window)
+            folder = Path(saved.get("folder") or "").name
+            scope = f"Project · {folder[:42]}" if folder else "No project connected"
+            self.context_hint.setText(scope)
+            self.context_hint.show()
+        else:
+            self.context_hint.hide()
 
     def _submit(self):
         if self.locked:

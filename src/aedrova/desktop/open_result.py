@@ -2,7 +2,7 @@
 
 The agent works sandboxed in a copy of the project and cannot launch anything, so the app does
 it. Only the person's own project folder is ever opened: work that has not been reviewed and
-applied stays in the build copy.
+applied stays in the build copy and can be previewed inside the workspace.
 """
 
 import re
@@ -22,6 +22,14 @@ OPEN_ONLY = re.compile(
     r"(?:\s+(?:locally|on\s+my\s+(?:computer|mac|machine|pc)|"
     r"in\s+(?:my\s+|the\s+|a\s+)?(?:browser|finder)))*"
     r"(?:\s+(?:please|for me|now))*[\s.!?]*$",
+    re.IGNORECASE,
+)
+
+
+OPEN_ANSWER = re.compile(
+    r'^In answer to your question "What should I open, the current project, '
+    r'a specific file, or a link\?":\s*(?:the\s+)?'
+    r'(?P<name>[\w-]+(?:[ ]+[\w-]+){0,5})[.!?]*$',
     re.IGNORECASE,
 )
 
@@ -61,6 +69,22 @@ def unapplied(window, folder):
 def open_result(window, text, composer, nickname, candidate):
     """True when the app handled the message itself."""
     from aedrova.desktop.projects import binding
+
+    answer = OPEN_ANSWER.fullmatch(candidate.strip())
+    if answer:
+        studio = getattr(window, "build_dialog", None)
+        name = answer["name"]
+        if (
+            studio
+            and studio.review_allowed()
+            and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", studio.request.toPlainText(), re.I)
+            and studio.open_review_panel(preview=True)
+        ):
+            reply = f"I opened **{name}** in the workspace."
+        else:
+            reply = f"I couldn’t find a completed preview for **{name}** in this workspace."
+        window._answer_directly(text, composer, nickname, reply)
+        return True
 
     target = open_target(candidate)
     saved = binding(window).get("folder")

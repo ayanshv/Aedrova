@@ -73,6 +73,24 @@ class TaskClient:
         items = result.get("items") if isinstance(result, dict) else None
         return [item for item in items or () if isinstance(item, dict)]
 
+    def delegate(self, workspace, dot, request, question):
+        body = {"workspace": workspace, "dot": dot, "request": request, "question": question}
+        return self.call("/api/buds/tasks/delegate", body, timeout=CREATE_TIMEOUT)["task"]
+
+    def search_activity(self, workspace, query):
+        """Read only activity the server exposes to this signed-in workspace member."""
+        params = urlencode({"workspace": _id(workspace), "q": query})
+        result = self.call("/api/activity?" + params, timeout=POLL_TIMEOUT)
+        items = result.get("items") if isinstance(result, dict) else None
+        if not isinstance(items, list):
+            return []
+        fields = ("id", "kind", "actor", "task", "summary", "refs", "created")
+        return [
+            {field: row[field] for field in fields if field in row}
+            for row in items[:20]
+            if isinstance(row, dict)
+        ]
+
     def get(self, task_id):
         return self.call("/api/buds/tasks/" + _id(task_id), timeout=POLL_TIMEOUT)
 

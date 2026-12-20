@@ -78,6 +78,7 @@ def fake_agent(monkeypatch, seen=None):
         if plan:
             return "Add hello.py. Sources: none needed"
         (project / "hello.py").write_text("hello = True\n")
+        self.observe_command("pytest", "1 passed", 0)
         return "Implemented hello.py"
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -116,7 +117,7 @@ def test_planning_never_creates_a_branch(qtbot, tmp_path, monkeypatch):
 
     monkeypatch.setattr(LocalRunner, "run", run)
     assert start_background_build(window, "Add hello")
-    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    qtbot.waitUntil(lambda: window.build_dialog.review_available, timeout=10000)
     assert branches_during_plan == ["main"]
 
 
@@ -244,7 +245,7 @@ def test_run_tools_are_offered_to_the_build_and_always_shut_down(qtbot, tmp_path
     monkeypatch.setattr(LocalRunner, "run", run)
     assert start_background_build(window, "Add hello")
     dialog = window.build_dialog
-    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.review_available, timeout=10000)
     assert configs and configs[0][0] is not None
     assert "app_start" in configs[0][1] and "Never claim you looked" in configs[0][1]
     assert calls == ["shutdown", "stop"]  # the app never outlives the run
@@ -313,6 +314,7 @@ def scripted_builder(monkeypatch, edits_per_round):
         prompts.append(prompt)
         if number < len(edits_per_round) and edits_per_round[number]:
             (project / "hello.py").write_text(f"version = {number}\n")
+        self.observe_command("pytest", "1 passed", 0)
         return f"Report {number}"
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -361,8 +363,8 @@ def test_a_first_build_that_changed_nothing_is_not_polished(qtbot, tmp_path, mon
     prompts = scripted_builder(monkeypatch, [False])
     assert start_background_build(window, "Add hello")
     qtbot.waitUntil(lambda: bool(prompts), timeout=10000)
-    qtbot.wait(500)
-    assert len(prompts) == 1
+    qtbot.waitUntil(lambda: len(prompts) == 2, timeout=10000)
+    assert "Continue this same task" in prompts[-1] and "Polish round" not in prompts[-1]
 
 
 @pytest.mark.usefixtures("agent_decides_to_build")
@@ -382,7 +384,7 @@ def test_both_phases_are_told_what_is_installed_on_this_computer(qtbot, tmp_path
 
     monkeypatch.setattr(LocalRunner, "run", run)
     assert start_background_build(window, "Add hello")
-    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    qtbot.waitUntil(lambda: window.build_dialog.review_available, timeout=10000)
     assert [plan for plan, _ in prompts][:2] == [True, False]
     assert all("This computer's tools. MARKER" in prompt for _, prompt in prompts)
 
@@ -403,7 +405,7 @@ def test_each_build_phase_says_what_it_is_about_to_do(qtbot, tmp_path, monkeypat
     monkeypatch.setattr(window, "agent_event", spy)
     fake_agent(monkeypatch)
     assert start_background_build(window, "Add hello")
-    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    qtbot.waitUntil(lambda: window.build_dialog.review_available, timeout=10000)
     assert any("plan it first" in line for line in said)
     assert any("Building it now" in line for line in said)
     assert [i for i, line in enumerate(said) if "plan it first" in line][0] < [
@@ -428,7 +430,7 @@ def test_both_phases_get_the_project_map(qtbot, tmp_path, monkeypatch):
 
     monkeypatch.setattr(LocalRunner, "run", run)
     assert start_background_build(window, "Add hello")
-    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    qtbot.waitUntil(lambda: window.build_dialog.review_available, timeout=10000)
     assert len(prompts) >= 2
     assert all("Project map" in p and "test: npm test" in p for p in prompts)
 
@@ -448,7 +450,8 @@ def test_the_build_reply_lists_the_checks_aedrova_saw(qtbot, tmp_path, monkeypat
     monkeypatch.setattr(LocalRunner, "run", run)
     assert start_background_build(window, "Add hello")
     dialog = window.build_dialog
-    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.review_available, timeout=10000)
+    assert not dialog.successful_build and dialog.verification=="failed"
     text = dialog.response.toPlainText()
     assert "Built hello.py." in text
     # The reply is rendered Markdown, so the code marks are gone from its plain text.
@@ -474,7 +477,7 @@ def test_both_phases_get_workspace_tools_and_only_the_build_gets_checkpoints(
     monkeypatch.setattr(LocalRunner, "run", run)
     assert start_background_build(window, "Add hello")
     dialog = window.build_dialog
-    qtbot.waitUntil(lambda: dialog.successful_build, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.review_available, timeout=10000)
     assert seen[0][0] is True and seen[0][2] is False  # planning: no checkpoints
     assert all(checkpoint for plan, _, checkpoint in seen[1:] if not plan)  # every build call
     assert any(not plan for plan, _, _ in seen)
@@ -482,3 +485,25 @@ def test_both_phases_get_workspace_tools_and_only_the_build_gets_checkpoints(
         assert config["args"][-1] in {"aedrova.agents.workspace_mcp", "--workspace-mcp"}
         assert "AEDROVA_WORKSPACE_TOKEN" in config["env"]
     assert all(r.workspace_tools is None for r in runners)  # stopped with each run
+
+
+@pytest.mark.usefixtures("agent_decides_to_build")
+def test_failed_check_repaired_before_commit(qtbot, tmp_path, monkeypatch):
+    window, root = configured(qtbot, tmp_path, monkeypatch, mode="auto")
+    attempts = []
+
+    def run(self, provider, project, prompt, *, plan):
+        if plan:
+            return "Add hello.py. Sources: none needed"
+        attempts.append(prompt)
+        repaired = len(attempts) == 2
+        (project / "hello.py").write_text(f"hello = {repaired}\n")
+        self.observe_command("pytest", "1 passed" if repaired else "failed", 0 if repaired else 1)
+        return "Done"
+
+    monkeypatch.setattr(LocalRunner, "run", run)
+    assert start_background_build(window, "Add hello")
+    qtbot.waitUntil(lambda: window.build_dialog.successful_build, timeout=10000)
+    assert len(attempts) == 2 and "failed (exit 1)" in attempts[1]
+    assert window.build_dialog.verification == "passed"
+    assert sh(root, "show", "HEAD:hello.py") == "hello = True"

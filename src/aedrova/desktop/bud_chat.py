@@ -8,8 +8,10 @@ from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
+from aedrova.desktop import bud_conversation as companion
 from aedrova.desktop.agent_activity import WorkNotes
 from aedrova.desktop.agent_stream import ActivityRow
+from aedrova.desktop.bud_modes import MODES, connector_allowed, switch_request
 from aedrova.desktop.bud_task_view import POLL_INTERVAL, BudTaskView, Call
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.conversation import Composer
@@ -58,7 +60,7 @@ class BudChat(AppDialog):
         self.loaded = False
         self.unsaved_reply = None
         # None until checked once; False when this chat answers on this computer.
-        self.tasks = None
+        self.tasks = False if bud.get("personal") else None
         self.task_view, self.task_question = None, None
         self.daily_tasks, self.daily_call, self.monitor_dialog = None, None, None
         self.profile_dialog = None
@@ -72,9 +74,28 @@ class BudChat(AppDialog):
         from aedrova.desktop.ai_teammates import Character
 
         avatar = Character(shelf_rows([bud])[0]["config"], reduced_motion=window.reduced_motion)
+        self.avatar = avatar
         avatar.setFixedSize(48, 44)
-        header.addWidget(avatar)
-        header.addWidget(label(bud["name"], "title"), 1)
+        if bud.get("personal"):
+            companion.style(self)
+            self.resize(876, 818)
+            layout.setContentsMargins(38, 10, 38, 22)
+            header.addSpacing(134)
+            header.addStretch()
+            from aedrova.desktop.bud_glass import identity
+
+            header.addWidget(identity(self))
+            from aedrova.desktop.bud_selector import ModeButton
+
+            self.selector = ModeButton(self)
+            self.selector.move(34, 26)
+            self.presence = companion.caption("Connecting…", "quiet")
+            self.presence.setParent(self)
+            self.presence.setGeometry(44, 63, 160, 20)
+            header.addStretch()
+        else:
+            header.addWidget(avatar)
+            header.addWidget(label(bud["name"], "title"), 1)
         # Shown with "Daily update": the profile is read from the same task service.
         self.profile_action = button("Profile", bud["name"] + "’s profile", "outline")
         self.profile_action.clicked.connect(self.open_profile)
@@ -85,6 +106,10 @@ class BudChat(AppDialog):
         self.daily_update.clicked.connect(self.open_daily_update)
         self.daily_update.hide()
         header.addWidget(self.daily_update)
+        if bud.get("personal"):
+            missions = button("Missions", role="outline")
+            missions.clicked.connect(lambda: self.missions())
+            header.addWidget(missions)
         settings = button("Configure", "Configure " + bud["name"], "outline")
         settings.clicked.connect(self.configure)
         header.addWidget(settings)
@@ -97,6 +122,19 @@ class BudChat(AppDialog):
         close = button("Close", role="outline")
         close.clicked.connect(self.reject)
         header.addWidget(close)
+        if bud.get("personal"):
+            from aedrova.desktop.icons import assign
+
+            for control, key, description in (
+                (settings, "settings", "Configure"),
+                (close, "close", "Close"),
+            ):
+                control.setText("")
+                control.setFixedSize(28, 28)
+                control.setProperty("part", "small")
+                control.setToolTip(description)
+                assign(control, key)
+            missions.setProperty("part", "small")
         layout.addLayout(header)
         layout.addWidget(
             label(
@@ -105,20 +143,44 @@ class BudChat(AppDialog):
                 wrap=True,
             )
         )
+        if bud.get("personal"):
+            layout.itemAt(layout.count() - 1).widget().hide()
         self.workspace_context = QCheckBox("Include workspace context for this reply")
         self.workspace_context.setToolTip(
             "Off by default. When enabled, permitted chats, files, product memory and "
             "approved meeting transcripts may be sent to your AI provider."
         )
         layout.addWidget(self.workspace_context)
+        if bud.get("personal"):
+            from PySide6.QtWidgets import QComboBox
+
+            self.source = QComboBox()
+            self.source.setAccessibleName("Authorized apps for the next reply")
+            self.source.addItem("No connected apps for this reply", None)
+            for item in window.account_dialog.snapshot.get("dots", []):
+                if (
+                    item.get("workspace_id") == self.workspace
+                    and item.get("status") == "Connected"
+                    and connector_allowed(item.get("provider", ""), bud["skills"])
+                ):
+                    self.source.addItem(
+                        f"Read {item['name']} · {item['provider']} for this reply", item["id"]
+                    )
+            layout.addWidget(self.source)
         layout.addWidget(
             label(
-                "Uses this Bud’s authorized tools. Conversations aren’t shared with teammates. "
+                "Choose a source to allow read-only research for one question."
+                if bud.get("personal")
+                else "Uses this Bud’s authorized tools. Conversations aren’t shared. "
                 "For code changes, use the Build studio in your workspace.",
                 "muted",
                 wrap=True,
             )
         )
+        if bud.get("personal"):
+            layout.itemAt(layout.count() - 1).widget().hide()
+            self.source.hide()
+            self.workspace_context.hide()
         self.feed = QScrollArea()
         self.feed.setWidgetResizable(True)
         self.feed.setObjectName("AgentStream")
@@ -128,12 +190,24 @@ class BudChat(AppDialog):
         )
         self.feed.setToolTip(self.feed.accessibleDescription())
         content = QWidget()
+        if bud.get("personal"):
+            content.setObjectName("BudPaper")
+            self.feed.setFrameShape(QScrollArea.NoFrame)
         self.rows = QVBoxLayout(content)
         self.rows.setContentsMargins(0, 4, 8, 4)
         self.rows.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.rows.setSpacing(12)
         self.feed.setWidget(content)
         layout.addWidget(self.feed, 1)
+        if bud.get("personal"):
+            self.activity = companion.Activity(self)
+            self.mission_note = companion.caption("", "quiet")
+            self.mission_note.setWordWrap(True)
+            self.mission_note.hide()
+            layout.addWidget(self.mission_note)
+            self.thinking = companion.Thinking(self)
+            layout.addWidget(self.activity)
+            self.thinking.setParent(content)
         self.work_notes = WorkNotes()
         layout.addWidget(self.work_notes)
         self.status = label("", "muted", wrap=True)
@@ -146,14 +220,31 @@ class BudChat(AppDialog):
         self.stop.clicked.connect(self.cancel)
         self.stop.hide()
         actions.addWidget(self.retry)
-        actions.addWidget(self.stop)
+        if bud.get("personal"):
+            self.stop.setText("■")
+            self.stop.setToolTip("Stop reply")
+            self.stop.setFixedSize(32, 32)
+        else:
+            actions.addWidget(self.stop)
         actions.addStretch()
         layout.addLayout(actions)
-        self.composer = Composer(self)
-        self.composer.set_agent_name(bud["name"])
-        self.composer.command_cue.setText("PRIVATE · " + bud["name"])
-        self.composer.editor.setPlaceholderText("Ask " + bud["name"] + " anything…")
-        self.composer.mention.hide()
+        if bud.get("personal"):
+            layout.setSpacing(5)
+            self.rows.setSpacing(8)
+            self.composer = companion.Input(self)
+            self.composer.layout().addWidget(self.stop)
+            from aedrova.desktop.bud_selector import add_tools
+
+            add_tools(self, layout)
+            self.mode_changed()
+            self.status.setProperty("part", "quiet")
+        else:
+            self.composer = Composer(self)
+            self.composer.set_agent_name(bud["name"])
+            self.composer.command_cue.show()
+            self.composer.command_cue.setText("PRIVATE · " + bud["name"])
+            self.composer.editor.setPlaceholderText("Ask " + bud["name"] + " anything…")
+            self.composer.mention.hide()
         self.composer.submitted.connect(self.send)
         layout.addWidget(self.composer)
         self.finished.connect(self.shutdown)
@@ -161,7 +252,72 @@ class BudChat(AppDialog):
         self.guard = QTimer(self)
         self.guard.timeout.connect(lambda: None if self.current() else self.reject())
         self.guard.start(250)
+        if bud.get("personal"):
+            self.inbox_pending = False
+            self.inbox_timer = QTimer(self)
+            self.inbox_timer.timeout.connect(self.refresh_inbox)
+            self.inbox_timer.start(30000)
         self.load()
+
+    def refresh_inbox(self):
+        if (
+            not self.current()
+            or not self.isVisible()
+            or self.busy
+            or self.job
+            or self.inbox_pending
+            or not self.loaded
+            or self.unsaved_reply
+            or getattr(self, "pending_message", None)
+        ):
+            return
+        before = [row["id"] for row in self.history]
+
+        def work():
+            try:
+                return self.chat_rpc("bud_conversation", {})
+            except Exception:
+                return None
+
+        def done(rows):
+            if not isValid(self) or not self.current():
+                return
+            self.inbox_pending = False
+            if (
+                not rows
+                or self.busy
+                or self.job
+                or self.unsaved_reply
+                or getattr(self, "pending_message", None)
+                or before != [row["id"] for row in self.history]
+                or before == [row["id"] for row in rows]
+            ):
+                return
+            self.history = rows
+            self.render()
+
+        self.inbox_pending = True
+        if not self.host.connected.enqueue("bud-inbox-" + str(uuid4()), work, done):
+            self.inbox_pending = False
+
+    def mode_changed(self):
+        mode = self.selector.mode
+        spec = MODES[mode]
+        self.composer.editor.setPlaceholderText(
+            "Message " + self.bud["name"] + "  ·  " + spec.title
+        )
+        if self.loaded and not self.busy and not self.job and not self.history:
+            self.render()
+        if self.loaded and not self.busy and not self.job and not self.unsaved_reply:
+            missing = [k.title() for k in spec.skills if k not in self.bud["skills"]]
+            self.status.setText(
+                "Optional skills · " + ", ".join(missing) + "  ·  Open + → Skills"
+                if missing
+                else ""
+            )
+
+    def mode_for_reply(self, row):
+        return row.get("specialist") or self.selector.mode
 
     def current(self):
         # Late results from background work can arrive after the chat was destroyed.
@@ -179,7 +335,12 @@ class BudChat(AppDialog):
         from aedrova.desktop.dots import open_dots
 
         self.reject()
-        open_dots(self.host, self.bud["id"])
+        if self.bud.get("personal"):
+            from aedrova.desktop.personal_bud import open_personal
+
+            open_personal(self.host, edit=True)
+        else:
+            open_dots(self.host, self.bud["id"])
 
     def offer_daily_update(self):
         """Show "Daily update" when the server runs Bud tasks. Checked once, off the GUI thread."""
@@ -235,9 +396,24 @@ class BudChat(AppDialog):
         self.social_dialog = SocialDialog(self)
         self.social_dialog.show()
 
+    def expression(self, state):
+        if self.bud.get("personal"):
+            self.presence.setText(
+                {
+                    "thinking": "Reading",
+                    "working": "Typing…",
+                    "researching": "Researching…",
+                    "waiting": "Waiting for you",
+                }.get(state, "Available")
+            )
+            self.avatar.config["state"] = state
+            self.avatar.setAccessibleName(self.bud["name"] + " · " + state)
+            self.avatar.update()
+            self.name_lens.update()
+
     def waiting(self, active):
         self.busy = active
-        self.composer.setEnabled(
+        enabled = (
             not active
             and self.loaded
             and not self.job
@@ -245,7 +421,23 @@ class BudChat(AppDialog):
             and not self.unsaved_reply
             and not getattr(self, "pending_message", None)
         )
+        if self.bud.get("personal"):
+            self.composer.setEnabled(True)
+            self.composer.editor.setReadOnly(not enabled)
+            self.composer.web.setEnabled(enabled and "research" in self.bud["skills"])
+            if "research" not in self.bud["skills"]:
+                self.composer.web.setToolTip("Enable Research under + → Skills")
+            self.tools.setEnabled(enabled)
+            self.composer.context.setEnabled(enabled)
+            self.composer.send.setVisible(not self.job)
+            self.composer.send.setEnabled(
+                enabled and bool(self.composer.editor.toPlainText().strip())
+            )
+        else:
+            self.composer.setEnabled(enabled)
         self.workspace_context.setEnabled(not active)
+        if hasattr(self, "source"):
+            self.source.setEnabled(not active)
 
     def task_running(self):
         return bool(self.task_view and not self.task_view.settled)
@@ -284,6 +476,9 @@ class BudChat(AppDialog):
             self.waiting(False)
             if result.get("error"):
                 self.set_loading(self.feed, False)
+                if self.bud.get("personal"):
+                    self.thinking.hide()
+                    self.expression("waiting")
                 self.status.setText(
                     "Couldn’t save or load this private conversation. Check your connection "
                     "and access, then retry. Contact support if this continues."
@@ -297,6 +492,35 @@ class BudChat(AppDialog):
         if not self.host.connected.enqueue("bud-chat-" + str(uuid4()), work, finished):
             finished({"error": True})
 
+    def chat_rpc(self, action, params):
+        if not self.bud.get("personal"):
+            return self.service.rpc(action, params)
+        return self.service.rpc(
+            "personal_work",
+            {
+                "p_workspace": self.workspace,
+                "p_bud": self.bud["id"],
+                "p_action": "history" if action == "bud_conversation" else "append",
+                "p_data": params,
+            },
+        )
+
+    def missions(self, objective="", hours=24):
+        from aedrova.desktop.personal_missions import Missions
+
+        if self.current() and not self.busy and not self.job:
+            panel = Missions(self, objective)
+            panel.interval.setCurrentIndex(panel.interval.findData(hours))
+            panel.exec()
+            events = panel.data.get("events", []) if self.current() else []
+            if events:
+                latest = events[0]
+                title = latest["body"].partition("\n")[0][:80]
+                self.mission_note.setText("Latest mission  ·  " + title)
+                self.mission_note.setToolTip(latest["body"])
+            self.mission_note.setVisible(bool(events))
+            panel.deleteLater()
+
     def load(self):
         self.status.setText("")
         self.set_loading(self.feed, True, "feed")
@@ -305,21 +529,29 @@ class BudChat(AppDialog):
             self.set_loading(self.feed, False)
             self.history = rows
             self.loaded = True
+            if self.bud.get("personal"):
+                self.presence.setText("Available")
             from aedrova.desktop.bud_dms import remember
 
-            remember(self.host, self.bud["id"])
+            if not self.bud.get("personal"):
+                remember(self.host, self.bud["id"])
             self.render()
-            self.composer.setEnabled(True)
+            if self.bud.get("personal"):
+                self.waiting(False)
+            else:
+                self.composer.setEnabled(True)
             self.composer.editor.setFocus()
+            if self.bud.get("personal"):
+                if self.history and self.history[-1]["role"] == "user":
+                    self.offer_retry()
+                return
             self.offer_daily_update()
             if self.history and self.history[-1]["role"] == "user":
                 self.reattach(self.history[-1])
             elif self.history and not self.task_view:
                 self.restore_handoff()
 
-        self.request(
-            lambda: self.service.rpc("bud_conversation", {"p_bud": self.bud["id"]}), loaded
-        )
+        self.request(lambda: self.chat_rpc("bud_conversation", {"p_bud": self.bud["id"]}), loaded)
 
     def offer_retry(self):
         self.status.setText("Your last question is saved. Retry to get a reply.")
@@ -417,7 +649,9 @@ class BudChat(AppDialog):
     def render(self):
         while self.rows.count():
             item = self.rows.takeAt(0)
-            if item.widget() is not self.task_view:
+            if item.widget() is getattr(self, "thinking", None):
+                item.widget().hide()
+            elif item.widget() is not self.task_view:
                 item.widget().deleteLater()
         pending = getattr(self, "pending_message", None)
         visible = self.history[-100:] + (
@@ -426,13 +660,41 @@ class BudChat(AppDialog):
                     "role": "user",
                     "body": pending["p_body"],
                     "pending": True,
+                    "created_at": datetime.now().astimezone().isoformat(),
                 }
             ]
             if pending
             else []
         )
+        if self.bud.get("personal"):
+            self.rows.setAlignment(Qt.AlignBottom if visible else Qt.AlignTop)
+        previous = None
+        last_role = None
         for row in visible:
-            if row["role"] == "assistant":
+            if self.bud.get("personal") and row.get("created_at"):
+                stamp = datetime.fromisoformat(
+                    row["created_at"].replace("Z", "+00:00")
+                ).astimezone()
+                if previous is None or (stamp - previous).total_seconds() >= 1800:
+                    day = (
+                        "Today"
+                        if stamp.date() == datetime.now().date()
+                        else stamp.strftime("%b %d")
+                    )
+                    date = companion.caption(
+                        day + "   " + stamp.strftime("%I:%M %p").lstrip("0"), "quiet"
+                    )
+                    date.setContentsMargins(0, 14, 0, 8)
+                    self.rows.addWidget(date, 0, Qt.AlignHCenter)
+                previous = stamp
+            if self.bud.get("personal"):
+                widget = companion.Message(self, row)
+                if last_role and last_role != row["role"]:
+                    widget.layout().setContentsMargins(4, 14, 4, 0)
+                last_role = row["role"]
+                if last_role == "user":
+                    self.last_user = widget
+            elif row["role"] == "assistant":
                 widget = ActivityRow(
                     row["body"],
                     author=self.bud["name"],
@@ -447,7 +709,9 @@ class BudChat(AppDialog):
                 column = QVBoxLayout(widget)
                 column.setContentsMargins(28, 6, 20, 6)
                 column.addWidget(
-                    label("You · Sending…" if row.get("pending") else "You", "section")
+                    label("You · Sending…" if row.get("pending") else "You", "section"),
+                    0,
+                    Qt.AlignRight,
                 )
                 body = label(row["body"], wrap=True)
                 body.setTextInteractionFlags(
@@ -455,22 +719,72 @@ class BudChat(AppDialog):
                     | Qt.TextInteractionFlag.TextSelectableByKeyboard
                 )
                 body.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-                body.setMargin(2)
-                column.addWidget(body)
+                body.setObjectName("OutgoingMessage")
+                body.setMaximumWidth(580)
+                column.addWidget(body, 0, Qt.AlignRight)
             self.rows.addWidget(widget)
             if self.task_view and row.get("id") == self.task_question:
                 self.rows.addWidget(self.task_view)
         if self.task_view and self.rows.indexOf(self.task_view) < 0:
             self.rows.addWidget(self.task_view)
-        if not visible:
+        if not visible and self.bud.get("personal"):
+            welcome = QWidget()
+            stack = QVBoxLayout(welcome)
+            stack.setContentsMargins(12, 22, 12, 18)
+            stack.setSpacing(14)
+            stack.addWidget(companion.icon(self.bud, 140), 0, Qt.AlignHCenter)
+            stack.addWidget(
+                companion.caption("Hi, I’m " + self.bud["name"] + ".", "name"), 0, Qt.AlignHCenter
+            )
+            stack.addWidget(
+                companion.caption(MODES[self.selector.mode].summary, "quiet"), 0, Qt.AlignHCenter
+            )
+            for suggestion in MODES[self.selector.mode].prompts:
+                choice = button(suggestion, role="outline")
+                choice.clicked.connect(lambda _, q=suggestion: self.composer.editor.setPlainText(q))
+                stack.addWidget(choice, 0, Qt.AlignHCenter)
+            self.rows.addWidget(welcome)
+        elif not visible:
             self.rows.addWidget(
                 label(
-                    "A little space to think together. Ask a question or work through an idea.",
+                    "Try “Track developer tools” or “Help me plan this week’s launch.”"
+                    if self.bud.get("personal")
+                    else "Ask a question or work through an idea.",
                     "muted",
                     wrap=True,
                 )
             )
         self.scroll_to_end()
+
+    def public_search(self):
+        if "research" not in self.bud["skills"]:
+            self.status.setText("Enable Research under + → Skills.")
+            return
+        from PySide6.QtWidgets import QInputDialog
+
+        from aedrova.desktop.bud_web import PREFIX, public_topic
+
+        topic = self.composer.editor.toPlainText().strip()
+        if not topic:
+            topic, accepted = QInputDialog.getText(
+                self, "Research public sources", "What public topic should I look up?"
+            )
+            if not accepted:
+                return
+        if not self.current():
+            return
+        if not public_topic(topic):
+            self.status.setText("Use up to 160 public characters without links or credentials.")
+            return
+        self.send(PREFIX + topic.strip())
+
+    def web_event(self, job, event):
+        if self.current() and self.job is job and not job.runner.cancelled.is_set():
+            if event["status"] == "Searching":
+                self.thinking.source(event)
+                self.expression("researching")
+            self.latest_search = event
+            self.activity.update_source(event)
 
     def send(self, text):
         text = text.strip()
@@ -493,26 +807,37 @@ class BudChat(AppDialog):
         if credential_rules(text.encode()):
             self.status.setText("Remove credentials before sending this message.")
             return
+        if self.bud.get("personal"):
+            switch = switch_request(text)
+            if switch:
+                self.composer.clear_submission(text)
+                self.selector.choose(switch)
+                return
         self.pending_message = {
             "p_id": str(uuid4()),
             "p_bud": self.bud["id"],
             "p_body": text,
         }
+        if self.bud.get("personal"):
+            self.pending_message["specialist"] = self.selector.mode
         self.composer.clear_submission(text)
         self.render()
         self.save_question()
 
     def save_question(self):
         message = self.pending_message
-        self.status.setText("Sending…")
+        self.status.setText("" if self.bud.get("personal") else "Sending…")
 
         def saved(row):
+            if self.bud.get("personal"):
+                row.setdefault("specialist", message["specialist"])
             self.history.append(row)
             self.pending_message = None
-            self.render()
+            if not self.bud.get("personal"):
+                self.render()
             self.answer(row)
 
-        self.request(lambda: self.service.rpc("append_bud_message", message), saved)
+        self.request(lambda: self.chat_rpc("append_bud_message", message), saved)
 
     def retry_request(self):
         if self.busy or self.job or self.task_running():
@@ -529,9 +854,61 @@ class BudChat(AppDialog):
     def answer(self, question):
         self.waiting(True)
         self.retry.hide()
-        self.status.setText(self.bud["name"] + " is thinking…")
+        if self.bud.get("personal"):
+            self.turn_mode = self.mode_for_reply(question)
+            self.last_user.receipt.setText("Delivered")
+            self.last_user.receipt.show()
+            self.rows.removeWidget(self.thinking)
+            self.rows.addWidget(self.thinking, 0, Qt.AlignLeft)
+            self.rows.setAlignment(Qt.AlignBottom)
+            self.activity.hide()
+            self.activity.deleteLater()
+            self.activity = companion.Activity(self)
+            self.layout().insertWidget(self.layout().indexOf(self.mission_note), self.activity)
+        self.expression("thinking")
+        self.status.setText("" if self.bud.get("personal") else self.bud["name"] + " is thinking…")
         include_workspace = self.workspace_context.isChecked()
         self.workspace_context.setChecked(False)
+        if self.bud.get("personal"):
+            self.reply_source = self.source.currentData()
+            if self.reply_source:
+                self.expression("researching")
+            self.source.setCurrentIndex(0)
+        if self.bud.get("personal"):
+            from aedrova.desktop.bud_watch import handle
+
+            if handle(self, question):
+                return
+            from aedrova.desktop.bud_web import PREFIX, PublicSearch, public_topic, search_request
+
+            topic = search_request(question["body"])
+            if question["body"].startswith(PREFIX):
+                topic = question["body"][len(PREFIX) :]
+            if topic is not None:
+                if "research" not in self.bud["skills"] or not public_topic(topic):
+                    self.waiting(False)
+                    self.thinking.hide()
+                    self.status.setText(
+                        "Enable Research and use a short public topic without private details."
+                    )
+                    return
+
+                def verified(profile):
+                    if (
+                        profile["id"] != self.bud["id"]
+                        or profile["revision"] != self.bud["version"]
+                        or "research" not in profile["settings"]["capabilities"]
+                    ):
+                        self.expression("waiting")
+                        self.status.setText("Reopen your Bud and check Research under + → Skills.")
+                        return
+                    self.start_reply(PublicSearch(topic, self.turn_mode), question)
+
+                self.request(
+                    lambda: self.service.rpc("personal_bud", {"p_workspace": self.workspace}),
+                    verified,
+                )
+                return
         if self.tasks is None:
 
             def checked(tasks):
@@ -622,6 +999,8 @@ class BudChat(AppDialog):
         bar = self.feed.verticalScrollBar()
         # Tied to the scrollbar, so Qt drops it if the chat closes first.
         QTimer.singleShot(0, bar, lambda: bar.setValue(bar.maximum()))
+        if self.bud.get("personal"):
+            QTimer.singleShot(60, bar, lambda: bar.setValue(bar.maximum()))
 
     def task_settled(self, view, task):
         """Following ended. A blocked task can still be stopped; anything else is final."""
@@ -647,22 +1026,61 @@ class BudChat(AppDialog):
                 "",
                 question["body"],
                 binding(self.host).get("provider", "codex"),
-                bud=self.bud,
+                bud=(
+                    dict(
+                        self.bud,
+                        specialist=self.turn_mode,
+                        read_source=getattr(self, "reply_source", None),
+                    )
+                    if self.bud.get("personal")
+                    else self.bud
+                ),
                 private_history=list(self.history),
                 include_workspace=include_workspace,
             )
-            self.job = job
-            self.reply_preview = None
-            self.work_notes.clear()
-            self.work_notes.record("Preparing response")
-            self.waiting(True)
-            self.stop.show()
-            job.signals.reply.connect(lambda text: self.preview_reply(job, text))
-            job.signals.progress.connect(lambda text: self.show_work(job, text))
-            job.signals.finished.connect(lambda result: self.answered(question, result))
-            QThreadPool.globalInstance().start(job)
+            self.start_reply(job, question)
 
         self.request(self.service.fork_for_context, ready)
+
+    def start_reply(self, job, question):
+        if self.bud.get("personal"):
+            job.signals.live.connect(lambda event: self.web_event(job, event))
+
+            def reading():
+                if not self.current() or self.job is not job or job.runner.cancelled.is_set():
+                    return
+                self.last_user.receipt.setText("Read")
+                self.last_user.receipt.show()
+                self.scroll_to_end()
+
+                def typing():
+                    if (
+                        self.current()
+                        and self.job is job
+                        and self.reply_preview is None
+                        and not job.runner.cancelled.is_set()
+                    ):
+                        self.thinking.begin(question["body"])
+                        if self.activity.items:
+                            self.thinking.source(self.latest_search)
+                        self.scroll_to_end()
+
+                QTimer.singleShot(160, self, typing)
+
+            job.signals.started_reading.connect(reading)
+        self.job = job
+        self.reply_preview = None
+        self.work_notes.clear()
+        if not self.bud.get("personal"):
+            self.work_notes.record("Preparing response")
+        self.waiting(True)
+        self.stop.show()
+        job.signals.reply.connect(lambda text: self.preview_reply(job, text))
+        job.signals.progress.connect(lambda text: self.show_work(job, text))
+        job.signals.finished.connect(
+            lambda result: self.answered(question, result) if self.job is job else None
+        )
+        QThreadPool.globalInstance().start(job)
 
     def show_work(self, job, text):
         if (
@@ -671,22 +1089,32 @@ class BudChat(AppDialog):
             and self.reply_preview is None
             and not job.runner.cancelled.is_set()
         ):
-            self.work_notes.record(text)
+            if not self.bud.get("personal"):
+                self.work_notes.record(text)
 
     def preview_reply(self, job, text):
         if not self.current() or self.job is not job or job.runner.cancelled.is_set():
             return
         if self.reply_preview is None:
             self.work_notes.clear()
-            self.reply_preview = ActivityRow(
-                text,
-                author=self.bud["name"],
-                character_config=shelf_rows([self.bud])[0]["config"],
-            )
+            if self.bud.get("personal"):
+                self.thinking.hide()
+                self.reply_preview = companion.Message(self, dict(role="assistant", body=text))
+            else:
+                self.reply_preview = ActivityRow(
+                    text,
+                    author=self.bud["name"],
+                    character_config=shelf_rows([self.bud])[0]["config"],
+                )
             self.rows.addWidget(self.reply_preview)
         else:
             self.reply_preview.set_message(text)
-        self.status.setText("Replying…")
+        if self.bud.get("personal"):
+            bar = self.feed.verticalScrollBar()
+            if bar.maximum() - bar.value() < 90:
+                self.scroll_to_end()
+        self.expression("working")
+        self.status.setText("" if self.bud.get("personal") else "Replying…")
 
     def answered(self, question, result):
         cancelled = self.job.runner.cancelled.is_set()
@@ -698,7 +1126,13 @@ class BudChat(AppDialog):
         if not self.current():
             return
         self.waiting(False)
+        if self.bud.get("personal"):
+            self.thinking.hide()
+            self.activity.finish(
+                "Stopped" if cancelled else "Unavailable" if result.get("error") else "Ended"
+            )
         if cancelled or result.get("error"):
+            self.expression("waiting")
             self.render()
             self.status.setText("Reply stopped." if cancelled else result["text"])
             self.retry.show()
@@ -709,10 +1143,13 @@ class BudChat(AppDialog):
             "p_body": result["text"],
             "p_reply_to": question["id"],
         }
+        if self.bud.get("personal"):
+            self.unsaved_reply["specialist"] = self.turn_mode
         self.save_answer(self.unsaved_reply)
 
     def save_answer(self, message):
         def saved(row):
+            self.expression("completed")
             self.unsaved_reply = None
             self.history.append(row)
             self.status.setText("")
@@ -720,11 +1157,16 @@ class BudChat(AppDialog):
             self.render()
             self.composer.editor.setFocus()
 
-        self.request(lambda: self.service.rpc("append_bud_message", message), saved)
+        self.request(lambda: self.chat_rpc("append_bud_message", message), saved)
 
     def cancel(self):
         if self.job:
             self.job.runner.cancel()
+            if self.bud.get("personal"):
+                self.thinking.hide()
+                self.activity.finish("Stopped")
+                self.stop.hide()
+                self.status.setText("Stopping…")
         if self.task_view and self.task_view.cancellable():
             self.stop.setEnabled(False)
             self.task_view.cancel(lambda _result: self.stop.setEnabled(True))

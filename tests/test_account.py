@@ -371,3 +371,24 @@ def test_join_invitation_ends_at_workspace_home(qtbot, tmp_path):
     qtbot.waitUntil(lambda: not widget.busy)
     assert widget.pages.currentIndex() == 4
     assert widget.workspace_id() == "new"
+
+
+
+def test_reset_email_provider_failure_is_reported_as_delivery_error(qtbot, tmp_path, monkeypatch):
+    from aedrova.identity.service import Connection
+
+    class DeliveryError(Exception):
+        status = 500
+
+    def send_reset(_email):
+        raise DeliveryError("private SMTP details")
+
+    widget = dialog(qtbot, tmp_path)
+    monkeypatch.setattr(Connection, "for_application", lambda: object())
+    widget.factory = lambda _: SimpleNamespace(user=None, send_password_reset=send_reset)
+    widget.set_email_mode("recovery")
+    widget.email_input.setText("person@example.test")
+    widget.submit_email()
+    qtbot.waitUntil(lambda: not widget.busy)
+    assert widget.email_mode == "recovery"
+    assert widget.status.text() == "The email service couldn’t send a reset code. Try again later."

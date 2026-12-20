@@ -10,6 +10,7 @@ the pointer.
 
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QApplication
+from shiboken6 import isValid
 
 RESUME_DELAY = 600  # let a closed page finish being torn down before filters look at events
 
@@ -46,6 +47,7 @@ class Registry(QObject):
         if self.suspended:
             return
         self.suspended = True
+        self.filters[:] = [watcher for watcher in self.filters if isValid(watcher)]
         for watcher in self.filters:
             self.application().removeEventFilter(watcher)
         self.tick_timer.start()
@@ -60,6 +62,7 @@ class Registry(QObject):
             return
         self.suspended = False
         self.tick_timer.stop()
+        self.filters[:] = [watcher for watcher in self.filters if isValid(watcher)]
         for watcher in self.filters:
             self.application().installEventFilter(watcher)
 

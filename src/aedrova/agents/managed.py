@@ -7,7 +7,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -80,6 +80,7 @@ class BuildAccess:
     base_url: str
     token: str = field(repr=False)
     limits: dict = field(default_factory=dict)
+    capabilities: dict = field(default_factory=dict)
 
 
 SLOT_WAIT_SECONDS = 90.0  # how long a request waits for the workspace's busy slot
@@ -176,11 +177,45 @@ class ManagedClient:
                 raise ServiceRefused("The request was stopped.", 499)
             time.sleep(SLOT_POLL_SECONDS)
 
-    def begin(self, workspace, provider, request_id, cancelled=None):
+    def models(self, workspace):
+        data = self.request("/api/ai/models/" + quote(workspace, safe=""))
+        return data if isinstance(data, dict) else {}
+
+    def begin(
+        self,
+        workspace,
+        provider,
+        request_id,
+        cancelled=None,
+        *,
+        workflow="reply",
+        model=None,
+        task_kind="general",
+        effort=None,
+    ):
         result = self.request_run(
-            {"workspace": workspace, "provider": provider, "request_id": request_id}, cancelled
+            {
+                "workspace": workspace,
+                "provider": provider,
+                "request_id": request_id,
+                **({"effort": effort} if effort else {}),
+                **({"workflow": workflow} if workflow != "reply" else {}),
+                **(
+                    {"model": model or "auto", "task_kind": task_kind}
+                    if model or task_kind != "general"
+                    else {}
+                ),
+            },
+            cancelled,
         )
-        suffix = "/gateway/" + provider + ("/v1" if provider == "codex" else "")
+        effective_provider = (
+            result.get("provider", provider) if isinstance(result, dict) else provider
+        )
+        if effective_provider not in ("codex", "claude_code") or (
+            effective_provider != provider and model not in (None, "auto")
+        ):
+            raise RuntimeError("Included AI returned an unexpected provider.")
+        suffix = "/gateway/" + effective_provider + ("/v1" if effective_provider == "codex" else "")
         if (
             not isinstance(result, dict)
             or result.get("base_url") != self.origin + suffix
@@ -191,14 +226,25 @@ class ManagedClient:
             raise RuntimeError(
                 "Included AI returned invalid build access. No provider was started."
             )
+        self._run_id = result["id"]
+        if model not in (None, "auto", result["model"]):
+            raise RuntimeError("The service returned a different model. No provider was started.")
         limits = result.get("limits", {})
         if not isinstance(limits, dict) or any(
             type(v) is not int or not 0 < v <= 1_000_000_000 for v in limits.values()
         ):
             raise RuntimeError("Included AI returned invalid execution limits.")
-        self._run_id = result["id"]
+        capabilities = result.get("model_capabilities", {})
+        if not isinstance(capabilities, dict):
+            raise RuntimeError("Included AI returned invalid model capabilities.")
         return BuildAccess(
-            result["id"], provider, result["model"], result["base_url"], result["token"], limits
+            result["id"],
+            effective_provider,
+            result["model"],
+            result["base_url"],
+            result["token"],
+            limits,
+            capabilities,
         )
 
     def close(self):

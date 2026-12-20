@@ -169,7 +169,7 @@ def task_text(task):
     return str(value.get("question", task)) if isinstance(value, dict) else str(task)
 
 
-def retrieve(api, context, task, runner, provider, project, emit, *, bud_id=None):
+def retrieve(api, context, task, runner, provider, project, emit, *, bud_id=None, skills=None):
     context = replace(
         context,
         text="\n".join(
@@ -183,6 +183,17 @@ def retrieve(api, context, task, runner, provider, project, emit, *, bud_id=None
         rows = [r for r in rows if r["id"] == bud_id]
         if not rows:
             raise PermissionError("This Bud is no longer available in your workspace.")
+    if skills is not None:
+        from aedrova.desktop.bud_modes import connector_allowed
+
+        for row in rows:
+            providers = [row["provider"]] + [
+                c["provider"] for c in row.get("connections", []) if c["status"] != "Disconnected"
+            ]
+            if row["status"] != "Connected" or not all(
+                connector_allowed(provider, skills) for provider in providers
+            ):
+                raise PermissionError("Check your Bud skills and connected app permissions.")
     connected = [r for r in rows if r["status"] in {"Connected", "Error"} and r["tools"]]
     if not connected:
         requested = mention(task, rows)

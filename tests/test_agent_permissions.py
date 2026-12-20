@@ -9,7 +9,7 @@ import pytest
 from PySide6.QtWidgets import QDialog, QMessageBox
 from test_connected import setup
 
-from aedrova.agents.permissions import automatic, normalize
+from aedrova.agents.permissions import automatic, normalize, routine_in_copy
 from aedrova.agents.runtime import LocalRunner
 from aedrova.desktop.agent_permissions import FullAccessDialog, change, mode, sync
 from aedrova.desktop.builds import BuildDialog
@@ -41,6 +41,33 @@ def test_auto_edit_review_blocks_escape_and_secrets(tmp_path):
     assert not automatic("Write", {"file_path": "../secret.py"}, tmp_path)
     assert not automatic("Edit", {"paths": ["app.py", ".env"]}, tmp_path)
     assert not automatic("Edit", {"paths": []}, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command,allowed",
+    [
+        ("/bin/zsh -c 'ls -la'", True),
+        ("node --test calculator.test.js", True),
+        ("bun test tests/calculator.test.js", True),
+        ("node --check ../script.js", False),
+        ("node --test --import ./setup.js", False),
+        ("/bin/zsh -c 'ls -la && rm -rf .'", False),
+        ('apply_patch "*** Begin Patch\n*** Add File: index.html\n+hello\n*** End Patch"', True),
+        ('apply_patch "*** Begin Patch\n*** Delete File: index.html\n*** End Patch"', False),
+        ('apply_patch "*** Begin Patch\n*** Add File: ../outside\n+hello\n*** End Patch"', False),
+        ('apply_patch "*** Begin Patch\n*** Add File: .env\n+hello\n*** End Patch"', False),
+        ("git push", False),
+    ],
+)
+def test_ask_mode_routine_commands_in_build_copy(tmp_path, command, allowed):
+    assert routine_in_copy("Bash", {"command": command}, tmp_path) is allowed
+
+
+def test_ask_mode_requires_approval_for_structured_deletion(tmp_path):
+    edit = {"paths": ["script.js"], "changes": [{"kind": {"type": "update"}}]}
+    assert routine_in_copy("Edit", edit, tmp_path)
+    edit["changes"][0]["kind"]["type"] = "delete"
+    assert not routine_in_copy("Edit", edit, tmp_path)
 
 
 def test_dropdown_scoped_persistent_and_thread_synced(qtbot, tmp_path):
@@ -123,6 +150,40 @@ def test_permission_change_keeps_the_run_and_applies_at_once(qtbot, tmp_path):
     dialog.pending = False
     dialog.job = None
     del window.build_dialog
+
+
+def test_ask_allows_routine_edits_only_in_an_isolated_build_copy(qtbot, tmp_path):
+    window, _ = setup(qtbot, tmp_path)
+    dialog = BuildDialog(window)
+    qtbot.addWidget(dialog)
+    dialog.pending = True
+    dialog.project = tmp_path / "project"
+    dialog.project.mkdir()
+    (tmp_path / "snapshot-info.json").write_text("{}")
+    dialog.job = SimpleNamespace(runner=LocalRunner(lambda _: None))
+
+    request = {
+        "tool": "Write",
+        "data": {"file_path": "index.html"},
+        "event": threading.Event(),
+        "allow": False,
+    }
+    dialog.permission(request)
+    assert request["allow"] and request["event"].is_set()
+    assert not window.agent_feed.cards()
+
+    request = {
+        "tool": "Bash",
+        "data": {"command": "rm index.html"},
+        "event": threading.Event(),
+        "allow": False,
+    }
+    dialog.permission(request)
+    assert not request["event"].is_set()
+    window.agent_feed.cards()[0].deny.click()
+    assert request["event"].is_set() and not request["allow"]
+    dialog.pending = False
+    dialog.job = None
 
 
 def test_a_waiting_approval_follows_a_wider_access(qtbot, tmp_path, monkeypatch):

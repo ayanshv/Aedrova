@@ -111,6 +111,7 @@ def test_starting_a_build_does_not_revoke_its_own_permission(
             gate.wait(10)
             return "Implement hello.py. [message:requirement]"
         (project / "hello.py").write_text(f"hello = {len(list(project.iterdir()))}\n# {id(prompt)}")
+        self.observe_command("pytest", "1 passed", 0)
         return "Built it."
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -174,6 +175,7 @@ def test_a_finished_build_opens_its_changes_in_the_review_panel(qtbot, tmp_path,
         if plan:
             return "Implement hello.py. [message:requirement]"
         (project / "hello.py").write_text("print('hello')\n")
+        self.observe_command("pytest", "1 passed", 0)
         return "Built it."
 
     monkeypatch.setattr(LocalRunner, "run", run)

@@ -31,10 +31,10 @@ def repo(tmp_path):
     return root
 
 
-def outcome_for(repo, mode):
+def outcome_for(repo, mode, verification="passed"):
     run = branch.start(repo, "card")
     (repo / "b.txt").write_text("x\ny\n")
-    result = branch.settle(run, mode, "Aedrova: card")
+    result = branch.settle(run, mode, "Aedrova: card", verification=verification)
     result.update(branch_run=run, commit_message="Aedrova: card", summary=branch.summary(run))
     return run, result
 
@@ -190,3 +190,11 @@ def test_step_list_names_the_branch_and_the_running_app():
     assert labels["build"] == "Making changes on aedrova/add-hello"
     assert labels["run"] == "Checking it in a real window"
     assert steps.find("copy")["state"] == "done"
+
+
+def test_unverified_full_mode_cannot_offer_immediate_publication(qtbot, repo):
+    _, result = outcome_for(repo, "full", verification="missing")
+    card = BranchCard(result)
+    qtbot.addWidget(card)
+    assert visible(card) == ["commit", "undo"]
+    assert "Nothing is committed yet" in card.detail.text()

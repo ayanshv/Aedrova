@@ -56,10 +56,36 @@ def project_map() -> str:
 
 
 @mcp.tool()
-def workspace_search(query: str, limit: int = 8) -> str:
+def workspace_search(query: str, limit: int = 8, refresh: bool = False) -> str:
     """Search the team's permission-checked chat, threads, meeting notes, decisions and product
-    memory for this run. Returns cited excerpts."""
-    return result("search", query=query, limit=limit)
+    memory for this run. Set refresh=true for missing, older or recently updated evidence."""
+    return result("search", query=query, limit=limit, refresh=refresh)
+
+
+@mcp.tool()
+def team_activity(query: str) -> str:
+    """Search accessible Bud findings and build updates in this run's workspace."""
+    return result("team_activity", query=query)
+
+
+@mcp.tool()
+def team_buds() -> str:
+    """List specialist Buds available to this workspace run."""
+    return result("team_buds")
+
+
+@mcp.tool()
+def bud_delegate(bud: str, request: str, deliverable: str = "", revision_of: str = "") -> str:
+    """Request approval to assign a private task to a Bud. Include objectives and deliverables."""
+    return result(
+        "bud_delegate", bud=bud, request=request, deliverable=deliverable, revision_of=revision_of
+    )
+
+
+@mcp.tool()
+def bud_task(task: str, reconciliation: str = "") -> str:
+    """Read the progress and structured result of one of your Bud tasks in this workspace."""
+    return result("bud_task", task=task, reconciliation=reconciliation)
 
 
 @mcp.tool()

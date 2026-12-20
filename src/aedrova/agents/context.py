@@ -130,7 +130,8 @@ def gather(
     candidates = {}
     selected_channels = set()
     if bounded:
-        terms = list(dict.fromkeys(re.findall(r"[^\W_]+", query, re.UNICODE)))[:32]
+        words = list(dict.fromkeys(re.findall(r"[^\W_]+", query, re.UNICODE)))
+        terms = words if len(words) <= 32 else words[:16] + words[-16:]
         search = " OR ".join('"' + term + '"' for term in terms)
         progress("Searching permitted workspace evidence…")
         ranked = service.search_context(workspace, search[:1000])
@@ -153,7 +154,7 @@ def gather(
                     raise PermissionError("Thread evidence has invalid scope.")
                 candidates.update({row["id"]: row for row in rows})
         selected_channels = set(row["channel_id"] for row in ranked)
-        recent_channels = sorted(selected_channels)[:22]
+        recent_channels = list(dict.fromkeys(row["channel_id"] for row in ranked))[:22]
         recent_channels += sorted(channels - selected_channels)[:10]
         recent_channels = list(
             dict.fromkeys(
@@ -435,3 +436,26 @@ def build_command(text, nickname="Aedrova"):
         return None
     request = without_mention(value, mention)
     return re.sub(r"^build(?:\s+|$)", "", request, count=1, flags=re.IGNORECASE).strip()
+
+
+def revalidate(service, context, cancelled):
+    """Recheck source access and approved product decisions before branch delivery."""
+    from aedrova.delivery.evidence import requirement_snapshot
+    from aedrova.memory.model import snapshot_record
+
+    allowed = authorize(
+        service.context_snapshot(context.workspace_id, cancelled),
+        context.workspace_id,
+        context.user_id,
+    )
+    if str(service.user.id) != context.user_id or not context.channel_ids <= allowed:
+        raise PermissionError("Workspace access changed. Review your local changes.")
+    memory = requirement_snapshot(context)
+    if memory:
+        current = snapshot_record(
+            service.memory_context(context.workspace_id), context.workspace_id, allowed
+        )
+        if current["product_memory_snapshot"] != memory:
+            raise ValueError(
+                "Project decisions changed. Review the new requirements before delivery."
+            )

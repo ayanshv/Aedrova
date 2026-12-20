@@ -267,7 +267,7 @@ def test_full_mode_pushes_and_opens_a_pull_request_on_the_agent_branch_only(
     args = fake_gh(tmp_path, monkeypatch)
     run = branch.start(repo, "ship it")
     (repo / "b.txt").write_text("b")
-    outcome = branch.settle(run, "full", "Aedrova: ship it")
+    outcome = branch.settle(run, "full", "Aedrova: ship it", verification="passed")
     assert outcome["pushed"] is True
     assert outcome["pull_request_url"] == "https://github.com/acme/app/pull/7"
     assert outcome["needs_approval"] == []
@@ -283,7 +283,7 @@ def test_auto_mode_commits_but_asks_before_pushing(with_origin, tmp_path, monkey
     fake_gh(tmp_path, monkeypatch)
     run = branch.start(repo, "ship it")
     (repo / "b.txt").write_text("b")
-    outcome = branch.settle(run, "auto", "Aedrova: ship it")
+    outcome = branch.settle(run, "auto", "Aedrova: ship it", verification="passed")
     assert outcome["commit"]
     assert outcome["pushed"] is False
     assert outcome["needs_approval"] == ["push", "pull_request"]
@@ -296,7 +296,7 @@ def test_ask_mode_leaves_changes_uncommitted_and_asks_for_everything(
     repo, _ = with_origin
     run = branch.start(repo, "ship it")
     (repo / "b.txt").write_text("b")
-    outcome = branch.settle(run, "ask", "Aedrova: ship it")
+    outcome = branch.settle(run, "ask", "Aedrova: ship it", verification="passed")
     assert outcome["commit"] is None
     assert outcome["needs_approval"] == ["commit", "push", "pull_request"]
     assert "not committed" in outcome["git_note"]
@@ -307,7 +307,7 @@ def test_push_failure_is_reported_and_keeps_the_commit(repo, tmp_path, monkeypat
     fake_gh(tmp_path, monkeypatch)
     run = branch.start(repo, "ship it")
     (repo / "b.txt").write_text("b")
-    outcome = branch.settle(run, "full", "Aedrova: ship it")
+    outcome = branch.settle(run, "full", "Aedrova: ship it", verification="passed")
     assert outcome["commit"] and outcome["pushed"] is False
     assert outcome["pull_request_url"] is None
     assert "could not push" in outcome["git_note"]
@@ -317,7 +317,7 @@ def test_push_failure_is_reported_and_keeps_the_commit(repo, tmp_path, monkeypat
 def test_project_without_a_remote_is_committed_and_says_so(repo, tmp_path, monkeypatch):
     run = branch.start(repo, "local only")
     (repo / "b.txt").write_text("b")
-    outcome = branch.settle(run, "full", "Aedrova: local only")
+    outcome = branch.settle(run, "full", "Aedrova: local only", verification="passed")
     assert outcome["commit"] and outcome["pushed"] is False
     assert "no Git remote" in outcome["git_note"]
 
@@ -327,7 +327,7 @@ def test_pull_request_failure_keeps_the_push_and_reports_it(with_origin, tmp_pat
     fake_gh(tmp_path, monkeypatch, exit_code=1)
     run = branch.start(repo, "ship it")
     (repo / "b.txt").write_text("b")
-    outcome = branch.settle(run, "full", "Aedrova: ship it")
+    outcome = branch.settle(run, "full", "Aedrova: ship it", verification="passed")
     assert outcome["pushed"] is True and outcome["pull_request_url"] is None
     assert run.branch in sh(origin, "branch", "--list")
     assert "did not open the pull request" in outcome["git_note"]
@@ -336,7 +336,16 @@ def test_pull_request_failure_keeps_the_push_and_reports_it(with_origin, tmp_pat
 def test_nothing_changed_means_nothing_is_published(with_origin, tmp_path, monkeypatch):
     repo, origin = with_origin
     run = branch.start(repo, "noop")
-    outcome = branch.settle(run, "full", "Aedrova: noop")
+    outcome = branch.settle(run, "full", "Aedrova: noop", verification="passed")
     assert outcome["commit"] is None and outcome["pushed"] is False
     assert outcome["needs_approval"] == []
     assert run.branch not in sh(origin, "branch", "--list")
+
+
+@pytest.mark.parametrize("state", ["failed", "unknown", "missing", "stale"])
+def test_unverified_full_access_keeps_work_local(repo, state):
+    run = branch.start(repo, "edit")
+    (repo / "change.py").write_text("x = 1")
+    result = branch.settle(run, "full", "edit", verification=state)
+    assert not result["commit"] and not result["pushed"] and not result["pull_request_url"]
+    assert result["needs_approval"] == ["commit", "push", "pull_request"]

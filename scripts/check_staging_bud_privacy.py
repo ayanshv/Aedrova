@@ -41,6 +41,44 @@ def expect_denied(operation):
     raise AssertionError("Private operation was accepted")
 
 
+def check_personal(owner, other, workspace, record):
+    params = {"p_workspace": workspace}
+    mine = owner.rpc("personal_bud", params)["id"]
+    theirs = other.rpc("personal_bud", params)["id"]
+    assert mine != theirs
+    for account in (owner, other):
+        profile = account.rpc("personal_bud", params)
+        if profile["revision"] != 0:
+            raise ValueError("Use a fresh test workspace")
+        settings = dict(profile["settings"], capabilities={"research": ""})
+        account.rpc("personal_bud", dict(params, p_revision=0, p_settings=settings))
+
+    def work(account, bud, action, **data):
+        return account.rpc("personal_work", dict(params, p_bud=bud, p_action=action, p_data=data))
+
+    work(owner, mine, "append", p_id=str(uuid4()), p_body="Private owner fixture")
+    assert work(other, theirs, "history") == []
+    expect_denied(lambda: work(other, mine, "history"))
+    record("personal_history_isolated")
+    created = work(
+        owner, mine, "create", p_body="robotics", source="Cross-source", hours=168, shared=True
+    )
+    job = created["missions"][0]["id"]
+    current = (owner, mine)
+    try:
+        work(owner, mine, "delegate", p_id=job, recipient=str(other.user.id))
+        expect_denied(lambda: work(owner, mine, "accept", p_id=job))
+        after = work(other, theirs, "accept", p_id=job)
+        current = (other, theirs)
+        assert len(after["missions"]) == 1 and after["missions"][0]["mine"]
+        assert after["missions"][0]["id"] == job
+        expect_denied(lambda: work(owner, mine, "pause", p_id=job))
+        work(other, theirs, "pause", p_id=job)
+        record("personal_mission_transferred_once")
+    finally:
+        work(*current, "cancel", p_id=job)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
@@ -128,6 +166,7 @@ def main():
         )
         other.rpc("accept_invitation", {"p_token": invitation})
         member = str(other.user.id)
+        check_personal(owner, other, workspace, record)
         assert other.rpc("bud_conversation", {"p_bud": bud["id"]}) == []
         assert (
             other.client.table("bud_messages").select("id").eq("id", message["p_id"]).execute().data

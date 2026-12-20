@@ -30,7 +30,7 @@ class Step:
     side: str = "auto"  # where the tag prefers to sit: right, above, below or left
 
 
-# Nine stops, one line each. Order follows how a first session actually goes.
+# Short stops, one line each. Order follows how a first session actually goes.
 STEPS = (
     Step(
         "Your workspaces",
@@ -57,6 +57,12 @@ STEPS = (
         side="right",
     ),
     Step(
+        "Project, Work, Files",
+        "Connect a folder, follow builds, find uploads.",
+        "primary_navigation",
+        side="below",
+    ),
+    Step(
         "Mention @Aedrova",
         "Say what to build. It reads your chat, files and meetings first.",
         "composer",
@@ -69,10 +75,10 @@ STEPS = (
         side="above",
     ),
     Step(
-        "Project, Work, Files",
-        "Connect a folder, follow builds, find uploads.",
-        "primary_navigation",
-        side="below",
+        "Choose your model",
+        "Pick GPT, Claude or Gemini beside Send, or let Aedrova Auto choose.",
+        "composer.models",
+        side="above",
     ),
     Step(
         "Your AI allowance",
@@ -106,7 +112,10 @@ def resolve(window, path):
         if target is None:
             return None
     visible = getattr(target, "isVisible", None)
-    return target if visible and visible() and target.isEnabled() else None
+    if not visible or not visible():
+        return None
+    # Free members can see the locked Auto control and should learn what it does.
+    return target if target.isEnabled() or path == "composer.models" else None
 
 
 class SpotlightTour(QWidget):
@@ -117,7 +126,12 @@ class SpotlightTour(QWidget):
         self.window = window
         self.prefix = account_key(window)
         self.index = int(window.settings.value(self.prefix + "/step", 0))
-        self.index = max(0, min(len(STEPS) - 1, self.index))
+        # Resume by control, even after the guide gains or moves a card.
+        target = window.settings.value(self.prefix + "/target")
+        self.index = next(
+            (i for i, step in enumerate(STEPS) if step.target == target),
+            max(0, min(len(STEPS) - 1, self.index)),
+        )
         if window.settings.value(self.prefix + "/status") in {"completed", "skipped"}:
             self.index = 0
         self.target_rect = QRect()
@@ -216,12 +230,23 @@ class SpotlightTour(QWidget):
         self.dots.count = total
         self.dots.setFixedWidth(total * 14 + 14)
         self.dots.set_current(position - 1)
-        self.heading.setText(step.title)
-        self.description.setText(step.text)
+        title, description = step.title, step.text
+        if step.target == "composer.models":
+            picker = self.window.composer.models
+            if getattr(self.window, "model_auto_only", False):
+                title = "Aedrova Auto"
+                description = "Free uses Claude Haiku 5.5. Pro and Teams let you choose a model."
+            else:
+                vendors = {row.get("vendor") for row in picker.rows}
+                if not {"OpenAI", "Anthropic", "Google"} <= vendors:
+                    description = "Pick a model beside Send or let Aedrova Auto choose."
+        self.heading.setText(title)
+        self.description.setText(description)
         self.back.setEnabled(bool(shown) and index != shown[0])
         last = bool(shown) and index == shown[-1]
         self.next.setText("Done" if last else "Next")
         self.window.settings.setValue(self.prefix + "/step", index)
+        self.window.settings.setValue(self.prefix + "/target", step.target)
         self.window.settings.setValue(self.prefix + "/status", "paused")
         self.next.setFocus()
         self.layout_for_step(animate=True)

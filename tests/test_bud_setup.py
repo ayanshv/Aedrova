@@ -757,11 +757,20 @@ def blank(dialog):
     )
 
 
-def test_the_sidebar_plus_always_starts_a_new_bud(editor, qtbot):
+def choose_workspace_bud(window):
+    section = window.ai_team_section
+    section.add_button.click()
+    assert section.add_menu.isVisible()
+    action = next(a for a in section.add_menu.actions() if a.text() == "Workspace Bud")
+    section.add_menu.close()
+    action.trigger()
+
+
+def test_the_sidebar_plus_starts_a_new_workspace_bud(editor, qtbot):
     first, rows, saved, window = editor
     first.close()
     existing_bud(rows, window)
-    window.ai_team_section.add_button.click()
+    choose_workspace_bud(window)
     dialog = window.dots_dialog
     qtbot.addWidget(dialog)
     assert dialog is not first and blank(dialog)  # still blank after the list refreshed
@@ -778,11 +787,11 @@ def test_the_plus_switches_an_open_editor_to_a_new_bud(editor, qtbot):
     dialog = window.dots_dialog
     qtbot.addWidget(dialog)
     assert dialog.selected_id == "bud-1"
-    window.ai_team_section.add_button.click()
+    choose_workspace_bud(window)
     assert window.dots_dialog is dialog and blank(dialog)
     # Pressing it again keeps what is being typed into the new Bud.
     dialog.name.setText("Scribe")
-    window.ai_team_section.add_button.click()
+    choose_workspace_bud(window)
     assert dialog.name.text() == "Scribe"
     dialog.close()
 

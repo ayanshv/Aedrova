@@ -53,9 +53,9 @@ def read_local(root, relative):
             )
             with os.fdopen(descriptor, "rb") as stream:
                 info = os.fstat(stream.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_size > 32768:
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 262144:
                     return None
-                return stream.read(32769)
+                return stream.read(262145)
         finally:
             for descriptor in reversed(descriptors):
                 os.close(descriptor)
@@ -69,9 +69,9 @@ def read_local(root, relative):
         return None
     with source.open("rb") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 32768:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 262144:
             return None
-        data = stream.read(32769)
+        data = stream.read(262145)
     return data if source.resolve().is_relative_to(root) and not source.is_symlink() else None
 
 
@@ -81,18 +81,32 @@ def project_evidence(folder, question, cancelled=lambda: False):
         raise ValueError("Reconnect a specific project folder in Project settings.")
 
     def folder_paths():
-        for directory, dirs, files in os.walk(root, followlinks=False):
-            dirs[:] = sorted(
-                d
-                for d in dirs
-                if not excluded(Path(d))
-                and d not in OMIT
-                and not (Path(directory) / d).is_symlink()
-            )
+        pending = [Path()]
+        while pending:
+            directory = pending.pop()
+            dirs, files = [], []
+            try:
+                with os.scandir(root / directory) as entries:
+                    for entry in entries:
+                        if cancelled():
+                            raise InterruptedError("Reply stopped.")
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name not in OMIT and not excluded(Path(entry.name)):
+                                dirs.append(entry.name)
+                        else:
+                            files.append(entry.name)
+            except InterruptedError:
+                raise
+            except OSError:
+                continue
             for name in sorted(files):
-                yield (Path(directory) / name).relative_to(root)
+                yield directory / name
+            pending.extend(directory / name for name in sorted(dirs, reverse=True))
 
-    if (root / ".git").exists():
+    tracked = (root / ".git").exists()
+    if tracked:
         inventory = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
         paths = (Path(name) for name in inventory.split("\0") if name)
     else:
@@ -107,15 +121,17 @@ def project_evidence(folder, question, cancelled=lambda: False):
             continue
         if ".private." in relative.name or OMIT.intersection(relative.parts):
             continue
-        if relative.suffix.lower() in TEXT_TYPES and not (root / relative).is_symlink():
+        if relative.suffix.lower() in TEXT_TYPES and (
+            not tracked or not (root / relative).is_symlink()
+        ):
             candidates.append(relative)
     terms = set(re.findall(r"[a-zA-Z0-9_]{3,}", question.casefold()))
 
     def rank(path):
         name = path.as_posix().casefold()
         return (
-            0 if path.name.casefold().startswith("readme") else 1,
             -sum(term in name for term in terms),
+            0 if path.name.casefold().startswith("readme") else 1,
             len(path.parts),
             name,
         )
@@ -133,7 +149,7 @@ def project_evidence(folder, question, cancelled=lambda: False):
             continue
         try:
             data = read_local(root, relative)
-            if data is None or len(data) > 32768 or b"\0" in data or credential_rules(data):
+            if data is None or len(data) > 262144 or b"\0" in data or credential_rules(data):
                 continue
             text = data.decode("utf-8")
         except (OSError, UnicodeError):
@@ -141,14 +157,23 @@ def project_evidence(folder, question, cancelled=lambda: False):
 
         if source.is_symlink() or not source.resolve().is_relative_to(root):
             continue
-        text = text[:8000]
+        # Inspect the whole bounded file for secrets before selecting a relevant excerpt.
+        start = 0
+        if len(text) > 8000 and terms:
+            folded = text.lower()
+            hits = [folded.find(term) for term in sorted(terms, key=lambda t: (-len(t), t))[:64]]
+            position = next((pos for pos in hits if pos >= 0), 0)
+            start = min(max(position - 2000, 0), len(text) - 8000)
+        full_text = text
+        text = full_text[start : start + 8000]
         if total + len(text.encode()) > 64000:
             break
         total += len(text.encode())
         record = {
             "path": relative.as_posix(),
+            "start_line": full_text.count("\n", 0, start) + 1,
             "text": text,
-            "truncated": len(data.decode("utf-8")) > len(text),
+            "truncated": len(full_text) > len(text),
         }
         record["citation"] = (
             "project:"

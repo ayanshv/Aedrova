@@ -8,11 +8,11 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWi
 
 from aedrova.desktop.dialogs import InsetRow, inset_group, label
 
-COLUMN_WIDTH = 640
-SIDE = 24  # the least space left of and right of the column
-TOP = 32
+COLUMN_WIDTH = 772
+SIDE = 28  # the least space left of and right of the column
+TOP = 24
 AFTER_TITLE = 4
-AFTER_HEADER = 24
+AFTER_HEADER = 20
 BEFORE_SECTION = 24
 AFTER_SECTION = 8
 BEFORE_NOTE = 12

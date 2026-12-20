@@ -514,6 +514,11 @@ def navigate(window, destination: Destination):
         except Exception:
             window.notify("That workspace is no longer available.")
             return
+    if d.view == "personal_bud":
+        from aedrova.desktop.personal_bud import open_personal
+
+        open_personal(window)
+        return
     if d.bud_id:
         from aedrova.desktop.bud_chat import open_bud_chat
 

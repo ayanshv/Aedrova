@@ -33,7 +33,9 @@ def rundown(tmp_path, monkeypatch, answer):
     )
     monkeypatch.setattr(
         "aedrova.desktop.dot_analysis.ManagedClient",
-        lambda *a: SimpleNamespace(begin=lambda *a: SimpleNamespace(model="m"), close=lambda: None),
+        lambda *a: SimpleNamespace(
+            begin=lambda *a: SimpleNamespace(model="m", provider="codex"), close=lambda: None
+        ),
     )
     monkeypatch.setattr(LocalRunner, "answer", answer)
     service = SimpleNamespace(

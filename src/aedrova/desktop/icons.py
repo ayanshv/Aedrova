@@ -177,7 +177,11 @@ def icon(name, color):
         p.drawPoint(7, 8)
         p.drawPoint(13, 8)
         p.drawArc(QRectF(6, 7, 8, 7), 205 * 16, 130 * 16)
-    elif name in {"arrow", "send"}:
+    elif name == "send":
+        p.drawLine(10, 16, 10, 4)
+        p.drawLine(4, 10, 10, 4)
+        p.drawLine(16, 10, 10, 4)
+    elif name == "arrow":
         path = QPainterPath()
         path.moveTo(5, 14)
         path.lineTo(15, 4)

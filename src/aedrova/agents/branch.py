@@ -222,13 +222,13 @@ def has_changes(run):
     return bool(git(run.folder, "status", "--porcelain").strip())
 
 
-def settle(run, mode, message):
+def settle(run, mode, message, *, verification="missing"):
     """Commit, push and open a pull request as far as the agent allowance goes by itself.
 
     Returns what happened and what still needs the person's approval, for the chat to show.
     A failed push or pull request never undoes the commit.
     """
-    allowed = authority(mode)
+    allowed = authority(mode if verification == "passed" else "ask")
     outcome = {
         "commit": None,
         "pushed": False,

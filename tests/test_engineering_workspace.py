@@ -42,3 +42,11 @@ def test_process_logs_are_bounded_even_without_newlines():
     AppProcess.read_output(Output("x" * 16000 + "\nfinished\n"), lines)
     assert lines[-1] == "finished"
     assert all(len(line) <= 400 for line in lines)
+
+
+def test_late_symbol_in_large_text_is_selected(tmp_path):
+    (tmp_path / "billing.py").write_text("# note\n" * 6000 + "def reconcile_invoices(): pass")
+    result = project_context.project_evidence(tmp_path, "reconcile_invoices")
+    record = json.loads(result.splitlines()[1])["project_file"]
+    assert "reconcile_invoices" in record["text"] and record["start_line"] > 1
+    assert len(record["text"]) <= 8000 and record["truncated"]

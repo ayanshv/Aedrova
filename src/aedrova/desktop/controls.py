@@ -187,6 +187,18 @@ class PermissionChoice(ChoiceBox):
             self.setItemData(self.count() - 1, description, Qt.ItemDataRole.ToolTipRole)
         self.setToolTip(MODES["ask"][1])
 
+    def paintEvent(self, event):  # noqa: N802
+        if self.width() > 52:
+            return super().paintEvent(event)
+        from aedrova.desktop.icons import icon
+
+        painter = QPainter(self)
+        role = QPalette.ColorRole.Text
+        color = self.palette().color(role).name()
+        name = self.property("itemIconNames")[self.currentIndex()]
+        icon(name, color).paint(painter, 5, 7, 16, 16)
+        icon("chevron", color).paint(painter, 24, 8, 14, 14)
+
     def sizeHint(self):  # noqa: N802
         size = super().sizeHint()
         label_width = max(

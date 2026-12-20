@@ -32,7 +32,7 @@ def surface_color(widget):
     return QApplication.palette().color(QPalette.ColorRole.Window)
 
 
-def paint_depth(painter, rect, widget):
+def paint_depth(painter, rect, widget, *, hairline_enabled=True):
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     surface = QRectF(rect).adjusted(20, 16, -20, -24)
     fill = surface_color(widget)
@@ -50,6 +50,8 @@ def paint_depth(painter, rect, widget):
     # Matte, like the iPhone cards: a solid neutral fill, one flat hairline, no sheen or gradient.
     painter.setBrush(fill)
     painter.drawRoundedRect(surface, 14, 14)
+    if not hairline_enabled:
+        return
     hairline = QColor(255, 255, 255, 26) if dark else QColor(20, 30, 50, 30)
     painter.setPen(QPen(hairline, 1))
     painter.setBrush(Qt.BrushStyle.NoBrush)

@@ -48,6 +48,7 @@ def builds_hello(monkeypatch):
         if plan:
             return "Implement hello.py. [message:requirement]"
         (project / "hello.py").write_text("hello = True\n")
+        self.observe_command("pytest", "1 passed", 0)
         return "Implemented hello.py"
 
     monkeypatch.setattr(LocalRunner, "run", run)
@@ -136,7 +137,7 @@ def test_activity_failure_does_not_break_build(qtbot, tmp_path, monkeypatch, cap
     qtbot.waitUntil(lambda: dialog.successful_build and not dialog.pending, timeout=10000)
     settled()
     assert (dialog.project / "hello.py").exists()
-    assert "Build ready" in window.build_activity.text()
+    assert "Current checks passed" in window.build_activity.text()
     assert len(api.calls) == 2
     skipped = [r for r in caplog.records if "activity" in r.getMessage().lower()]
     assert len(skipped) == 2

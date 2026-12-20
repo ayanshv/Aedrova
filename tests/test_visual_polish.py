@@ -108,7 +108,7 @@ def test_compact_chat_keeps_composer_and_footer_separate_during_activity(qtbot, 
     assert area.height() >= area.minimumSizeHint().height()
     footer = area.layout().itemAt(area.layout().count() - 1).widget()
     assert footer.isHidden()
-    assert window.composer.command_cue.isVisible()
+    assert window.composer.command_cue.isHidden()
     assert window.composer.mention_list.isVisible()
     assert window.composer.mention_list.parentWidget() is window
     assert (

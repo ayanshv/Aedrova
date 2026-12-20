@@ -463,11 +463,13 @@ def test_brand_artwork_icon_and_reduced_motion(window, qtbot):
 
 def test_composer_grows_and_returns_to_compact_height(window, qtbot):
     composer = window.composer
+    compact_height = composer.editor.height()
+    assert compact_height == 48
     composer.editor.setPlainText("A thoughtful draft\n" * 12)
-    qtbot.waitUntil(lambda: composer.editor.height() > 67)
+    qtbot.waitUntil(lambda: composer.editor.height() > compact_height)
     assert composer.editor.height() <= 134
     composer.clear()
-    qtbot.waitUntil(lambda: composer.editor.height() == 67)
+    qtbot.waitUntil(lambda: composer.editor.height() == compact_height)
 
 
 def test_mention_separates_from_previous_word_and_handles_emoji(window):

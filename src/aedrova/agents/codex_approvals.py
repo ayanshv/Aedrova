@@ -73,6 +73,9 @@ def run(runner, project, prompt, *, plan, command, env):
         last = started
         pending, diagnostics = b"", b""
         thread, turn, final = None, None, ""
+        from aedrova.agents.live_items import LiveItems
+
+        live = LiveItems(getattr(runner, "live_item", None))
         item_details = {}
         tools = set()
         next_id = 3
@@ -116,8 +119,11 @@ def run(runner, project, prompt, *, plan, command, env):
                     pending += data
                     if len(pending) > 2 * 1024 * 1024:
                         raise ValueError("Provider event exceeded its size limit.")
-                    while b"\n" in pending:
-                        line, pending = pending.split(b"\n", 1)
+                    lines = pending.split(b"\n")
+                    pending = lines.pop()
+                    for line in lines:
+                        if runner.cancelled.is_set():
+                            raise BuildCancelled()
                         try:
                             event = json.loads(line)
                         except ValueError:
@@ -251,6 +257,15 @@ def run(runner, project, prompt, *, plan, command, env):
                             continue
                         if params.get("threadId") not in {None, thread}:
                             continue
+                        if method.startswith("item/"):
+                            if (
+                                not turn
+                                or params.get("turnId") != turn
+                                or params.get("threadId") != thread
+                            ):
+                                continue
+                            if not live.accept(method, params):
+                                continue
                         if method == "turn/started":
                             turn = params.get("turn", {}).get("id", turn)
                         if method in {"item/started", "item/completed"}:
@@ -269,6 +284,16 @@ def run(runner, project, prompt, *, plan, command, env):
                                     "tool_calls", 200
                                 ):
                                     raise RuntimeError("This workflow reached its tool limit.")
+                            if method == "item/started" and kind in {"mcpToolCall", "webSearch"}:
+                                from aedrova.agents import tool_calls
+
+                                runner.emit(
+                                    tool_calls.event(
+                                        item.get("server") or "search", item.get("tool") or ""
+                                    )
+                                )
+                            if method == "item/started" and kind == "commandExecution":
+                                runner.emit("Running: " + item.get("command", ""))
                             if method == "item/completed":
                                 if kind == "agentMessage":
                                     final = item.get("text", "")
@@ -281,12 +306,16 @@ def run(runner, project, prompt, *, plan, command, env):
                                         output,
                                         item.get("exitCode"),
                                     )
+                                    if identity in live.hidden or "workspace-context.jsonl" in str(
+                                        item.get("command")
+                                    ):
+                                        output = "Private output hidden"
                                     runner.emit(
                                         f"$ {item.get('command', '')}\n"
                                         f"{output[-20000:]}\n"
                                         f"Exit code: {item.get('exitCode')}"
                                     )
-                                elif kind == "fileChange":
+                                elif kind == "fileChange" and item.get("status") == "completed":
                                     runner.emit(
                                         "Files changed: " + json.dumps(item.get("changes", []))
                                     )

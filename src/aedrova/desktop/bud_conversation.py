@@ -1,0 +1,581 @@
+"""Private Bud presentation. Only public, validated HTTPS references are interactive."""
+
+import re
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPointF,
+    QPropertyAnimation,
+    QRectF,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QIcon,
+    QPainter,
+    QPen,
+    QTextCharFormat,
+    QTextCursor,
+)
+from PySide6.QtWidgets import (
+    QFrame,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+from aedrova.desktop.conversation import markdown_document, space_agent_response
+from aedrova.desktop.personal_bud import portrait
+from aedrova.security.credentials import credential_rules
+
+HUES = dict(
+    Kip="#437ff0", Nimbus="#cc9cf1", Lux="#ffcf3c", Pico="#ceda8c", Dash="#9cdeed", Milo="#ff9480"
+)
+
+
+def safe_url(value):
+    if not isinstance(value, str) or len(value) > 1600 or re.search(r"[\\\s\x00-\x1f]", value):
+        return ""
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname or ""
+        if (
+            parts.scheme != "https"
+            or parts.username is not None
+            or parts.port not in (None, 443)
+            or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}", host)
+            or host.endswith((".local", ".internal", ".localhost"))
+            or credential_rules(value.encode())
+            or not QUrl(value, QUrl.StrictMode).isValid()
+        ):
+            return ""
+        if (
+            host == "news.ycombinator.com"
+            and parts.path == "/item"
+            and re.fullmatch(r"id=\d+", parts.query)
+            and not parts.fragment
+        ):
+            return value
+        if parts.query or parts.fragment:
+            return ""
+        return value
+    except (ValueError, UnicodeError):
+        return ""
+
+
+def blend(base, tint, ratio):
+    a, b = QColor(base), QColor(tint)
+    return QColor(
+        *(
+            round(x * (1 - ratio) + y * ratio)
+            for x, y in zip(a.getRgb()[:3], b.getRgb()[:3], strict=True)
+        )
+    ).name()
+
+
+def style(chat):
+    from aedrova.desktop.theme import LIGHT
+
+    theme = getattr(chat.host, "theme", None) or LIGHT
+    dark = theme.name == "dark"
+    face, _ = chat.bud["portrait"]
+    hue = HUES[face]
+    ink, muted, bg, surface, line = theme.text, theme.muted, theme.bg, theme.surface, theme.border
+    active = blend(hue, "#ffffff" if dark else "#121729", 0.32 if dark else 0.55)
+    soft = blend(bg, hue, 0.32 if dark else 0.13)
+    chat.setObjectName("PersonalConversation")
+    chat.setStyleSheet(f"""
+      QDialog#PersonalConversation {{background:{bg};color:{ink};}}
+      QLabel, QCheckBox {{background:transparent;color:{ink};font-size:14px;}}
+      QLabel[part="quiet"] {{color:{muted};font-size:12px;}}
+      QLabel[part="byline"] {{color:{active};font-weight:600;font-size:14px;}}
+      QLabel[part="name"] {{font-size:19px;font-weight:650;}}
+      QLabel[part="bubble"] {{background:{theme.hover};color:{ink};border-radius:15px;
+        padding:8px 12px;font-size:14px;}}
+      QFrame#Composer {{background:{theme.composer};
+        border:1px solid {line};border-radius:18px;}}
+      QFrame#Sources {{background:{surface};border:1px solid {line};border-radius:16px;}}
+      QFrame#ReplyBubble {{background:{surface};border:none;border-radius:20px;}}
+      QPushButton[part="small"] {{background:transparent;color:{ink};border:0;padding:4px;}}
+      QPushButton[part="small"]:hover {{background:{line};}}
+      QPushButton#Plus {{font-size:23px;font-weight:400;}}
+      QScrollArea#AgentStream, QWidget#BudPaper, QTextBrowser, QPlainTextEdit#ComposerEditor {{
+        color:{ink};background:transparent;border:none;font-size:15px;}}
+      QPushButton {{background:{surface};color:{ink}; border-radius:13px; border:1px solid {line};
+        font-size:13px;font-weight:500;padding:6px 12px;}}
+      QPushButton:hover,QPushButton:focus {{border-color:{active};}}
+      QPushButton[part="activity"] {{color:{active};background:transparent;border:none;
+        text-align:left;
+        padding:4px;}}
+      QPushButton[part="source"] {{background:transparent;border:none;
+        text-align:left;
+        padding:0;color:{ink};}}
+
+
+      QComboBox {{color:{ink};background:{surface};border:1px solid {line};border-radius:9px;
+        padding:5px;}}
+    """)
+    chat.accent = active
+    chat.send_colors = (hue, soft, active)
+
+
+def caption(text, part):
+    label = QLabel()
+    label.setTextFormat(Qt.PlainText)
+    label.setText(text)
+    label.setProperty("part", part)
+    return label
+
+
+def icon(bud, size, state="idle"):
+    label = caption("", "portrait")
+    label.setPixmap(portrait(*bud["portrait"], state).pixmap(size, size))
+    label.setFixedSize(size, size)
+    label.setAccessibleName(bud["name"])
+    return label
+
+
+class Answer(QTextBrowser):
+    def __init__(self, chat, text):
+        super().__init__()
+        self.chat = chat
+        self.setOpenLinks(False)
+        self.setOpenExternalLinks(False)
+        self.anchorClicked.connect(self.open_public)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.set_message(text)
+
+    def open_public(self, url):
+        if safe_url(url.toString()):
+            QDesktopServices.openUrl(url)
+
+    def set_message(self, text):
+        font = self.font()
+        font.setPixelSize(15)
+        doc = markdown_document(text, base_font=font)
+        doc.setParent(self)
+        doc.setDocumentMargin(0)
+        space_agent_response(doc)
+        block = doc.begin()
+        spans = []
+        while block.isValid():
+            fmt = block.blockFormat()
+            fmt.setTopMargin(0 if block == doc.begin() or block.textList() else 5)
+            fmt.setBottomMargin(0 if block == doc.lastBlock() else 3)
+            fmt.setLineHeight(132, 1)
+            QTextCursor(block).setBlockFormat(fmt)
+            it = block.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                if frag.isValid() and frag.charFormat().isAnchor():
+                    spans.append((frag.position(), frag.length(), frag.charFormat()))
+                it += 1
+            block = block.next()
+        cursor = QTextCursor(doc)
+        for start, length, fmt in spans:
+            cursor.setPosition(start)
+            cursor.setPosition(start + length, QTextCursor.KeepAnchor)
+            if not safe_url(fmt.anchorHref()):
+                fmt = QTextCharFormat()
+            else:
+                fmt.setFontUnderline(True)
+                fmt.setForeground(QColor(self.chat.accent))
+            cursor.setCharFormat(fmt)
+        self.natural_width = int(doc.idealWidth()) + 4
+        self.setDocument(doc)
+        doc.documentLayout().documentSizeChanged.connect(self.fit)
+        self.fit()
+
+    def fit(self, *_):
+        self.setFixedHeight(
+            int(self.document().size().height())
+            + 6
+            + (
+                self.horizontalScrollBar().sizeHint().height()
+                if self.horizontalScrollBar().isVisible()
+                else 0
+            )
+        )
+
+
+class Message(QWidget):
+    def __init__(self, chat, row):
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setSpacing(10)
+        if row["role"] == "user":
+            layout.addStretch()
+            body = caption(row["body"], "bubble")
+            body.setMinimumHeight(40)
+            body.setWordWrap(True)
+            body.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            body.ensurePolished()
+            self.user_body = body
+            body.setFixedWidth(
+                min(
+                    int(chat.width() * 0.72),
+                    max(64, body.fontMetrics().horizontalAdvance(row["body"][:300]) + 48),
+                )
+            )
+            body.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+            stack = QVBoxLayout()
+            stack.setSpacing(6)
+            stack.addWidget(body, 0, Qt.AlignRight)
+            self.receipt = caption("", "quiet")
+            self.receipt.setContentsMargins(0, 0, 12, 0)
+            self.receipt.hide()
+            stack.addWidget(self.receipt, 0, Qt.AlignRight)
+            layout.addLayout(stack)
+            if row.get("pending") and not chat.host.reduced_motion:
+                effect = QGraphicsOpacityEffect(body)
+                body.setGraphicsEffect(effect)
+                fade = QPropertyAnimation(effect, b"opacity", effect)
+                fade.setDuration(175)
+                fade.setStartValue(0.18)
+                fade.setEndValue(1.0)
+                fade.setEasingCurve(QEasingCurve.OutCubic)
+                fade.finished.connect(lambda: body.setGraphicsEffect(None))
+                fade.start()
+            return
+        self.chat = chat
+        self.parts = QVBoxLayout()
+        self.parts.setSpacing(8)
+        layout.addLayout(self.parts)
+        layout.addStretch()
+        self.intro = None
+        self.frame, self.answer = self.bubble()
+        self.set_message(row["body"])
+
+    def bubble(self):
+        frame = QFrame()
+        frame.setMinimumHeight(40)
+        frame.setObjectName("ReplyBubble")
+        column = QVBoxLayout(frame)
+        column.setContentsMargins(18, 13, 18, 5)
+        answer = Answer(self.chat, "")
+        column.addWidget(answer)
+        self.parts.insertWidget(0, frame, 0, Qt.AlignLeft)
+        return frame, answer
+
+    def fit_reply(self):
+        limit = max(64, int(self.width() * 0.87))
+        self.frame.setFixedWidth(min(max(64, self.answer.natural_width + 36), limit))
+        if self.intro:
+            frame, answer = self.intro
+            frame.setFixedWidth(min(max(64, answer.natural_width + 36), limit))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "frame"):
+            self.fit_reply()
+        if hasattr(self, "user_body"):
+            body = self.user_body
+            ideal = max(64, body.fontMetrics().horizontalAdvance(body.text()[:300]) + 48)
+            body.setFixedWidth(min(ideal, int(self.width() * 0.80)))
+
+    def set_message(self, text):
+        # Keep a short opening thought with its follow-up in one stored turn.
+        first, _, rest = text.partition("\n\n")
+        separate = (
+            bool(rest.strip())
+            and 0 < len(first) <= 130
+            and first.endswith((".", "?", "!", "…"))
+            and not re.search(r"[\n`#*>\[\]|_]", first)
+            and not re.match(r"^(- |\d+[.)] )", first)
+        )
+        if separate:
+            if self.intro is None:
+                self.intro = self.bubble()
+            frame, answer = self.intro
+            if answer.toPlainText() != first:
+                answer.set_message(first)
+            frame.show()
+        elif self.intro:
+            self.intro[0].hide()
+        self.answer.set_message(rest if separate else text)
+        self.fit_reply()
+
+
+def favicon(event):
+    host = urlsplit(event["id"]).hostname if event["id"].startswith("https://") else ""
+    asset = {
+        "api.github.com": "github.ico",
+        "github.com": "github.ico",
+        "api.openalex.org": "openalex.png",
+        "openalex.org": "openalex.png",
+        "hn.algolia.com": "hn.ico",
+        "news.ycombinator.com": "hn.ico",
+    }.get(host)
+    return QIcon(str(Path(__file__).parent / "assets" / "buds" / asset)) if asset else QIcon()
+
+
+def site_icon(logo):
+    label = caption("", "site")
+    label.setFixedSize(20, 20)
+    label.setAlignment(Qt.AlignCenter)
+    label.setStyleSheet("background:white;border-radius:6px")
+    label.setPixmap(logo.pixmap(16, 16))
+    return label
+
+
+class Activity(QFrame):
+    def __init__(self, chat):
+        super().__init__()
+        self.setObjectName("Sources")
+        self.items = {}
+        self.chat = chat
+        column = QVBoxLayout(self)
+        column.setContentsMargins(14, 10, 14, 10)
+        self.toggle = QPushButton()
+        self.toggle.setProperty("part", "activity")
+        self.toggle.setCheckable(True)
+        self.toggle.setChecked(False)
+        self.list = QWidget()
+        self.lines = QVBoxLayout(self.list)
+        self.lines.setContentsMargins(5, 1, 4, 3)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setStyleSheet("QScrollArea, QWidget {background:transparent;}")
+        self.scroll.setWidget(self.list)
+        self.scroll.hide()
+        self.toggle.toggled.connect(self.scroll.setVisible)
+        self.toggle.toggled.connect(self.update_heading)
+        heading = QHBoxLayout()
+        self.logos = QHBoxLayout()
+        self.logos.setSpacing(3)
+        heading.addLayout(self.logos)
+        heading.addWidget(self.toggle)
+        heading.addStretch()
+        column.addLayout(heading)
+        column.addWidget(self.scroll)
+        self.hide()
+
+    def update_source(self, event):
+        key = event["id"]
+        url = safe_url(event.get("url"))
+        status = event["status"]
+        if key in self.items:
+            label, previous = self.items[key]
+            if (
+                previous in ("Completed", "Unavailable", "Stopped", "Cited", "Opened")
+                or previous == status
+            ):
+                return
+        else:
+            line = QHBoxLayout()
+            host = urlsplit(url).hostname if url else event["name"]
+            title = event.get("title")
+            text = host + ("  ·  " + title if title else "")
+            link = QPushButton(
+                self.fontMetrics().elidedText(text, Qt.ElideRight, 300).replace("&", "&&")
+            )
+            if event.get("title"):
+                link.setToolTip(event["title"])
+            logo = favicon(event)
+            if not logo.isNull():
+                line.addWidget(site_icon(logo))
+                if self.logos.count() < 3:
+                    mark = site_icon(logo)
+                    mark.setToolTip(host)
+                    self.logos.addWidget(mark)
+            link.setProperty("part", "source")
+            if url:
+                link.setToolTip((event.get("title") or "") + "\n" + url)
+                link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
+            else:
+                link.setEnabled(False)
+            line.addWidget(link)
+            line.addStretch()
+            label = caption("", "quiet")
+            line.addWidget(label)
+            self.lines.addLayout(line)
+        label.setText(status + "  ·  " + datetime.now().strftime("%H:%M"))
+        self.items[key] = (label, status)
+        self.scroll.setFixedHeight(min(132, len(self.items) * 30 + 6))
+        self.update_heading()
+        self.show()
+
+    def update_heading(self):
+        arrow = "▾" if self.toggle.isChecked() else "▸"
+        count = len(self.items)
+        self.toggle.setText(f"{count} web {'source' if count == 1 else 'sources'}   {arrow}")
+
+    def finish(self, status):
+        for key in list(self.items):
+            self.update_source(dict(id=key, status=status, name="Search"))
+
+
+class Thinking(QFrame):
+    def __init__(self, chat):
+        super().__init__()
+        self.setObjectName("ReplyBubble")
+        self.setFixedHeight(40)
+        self.setAccessibleName(chat.bud["name"] + " is typing")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(14, 8, 14, 8)
+        row.setSpacing(5)
+        self.line = caption("", "quiet")
+        row.addWidget(self.line)
+        self.dots = [caption("●", "quiet") for _ in range(3)]
+        for dot in self.dots:
+            row.addWidget(dot)
+        self.phase = 0
+        self.tick()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.setInterval(260)
+        self.animate = not chat.host.reduced_motion
+        self.hide()
+
+    def begin(self, text):
+        greeting = re.fullmatch(r"(hey|hi|hello|yo|hiya|hey there)[!.? ]*", text.strip(), re.I)
+        self.line.setStyleSheet("")
+        self.line.setText("👋" if greeting else "")
+        self.line.setVisible(bool(greeting))
+        self.show()
+
+    def source(self, event):
+        icon = favicon(event)
+        if not icon.isNull():
+            self.line.setStyleSheet("background:white;border-radius:5px;padding:1px")
+            self.line.setPixmap(icon.pixmap(16, 16))
+        else:
+            self.line.setText("◎")
+        self.line.setToolTip(event["name"])
+        self.line.show()
+
+    def tick(self):
+        for i, dot in enumerate(self.dots):
+            alpha = (185, 125, 78)[(i - self.phase) % 3]
+            dot.setStyleSheet(f"color:rgba(145,145,145,{alpha});font-size:13px")
+        self.phase += 1
+
+    def showEvent(self, event):
+        if self.animate:
+            self.timer.start()
+
+    def hideEvent(self, event):
+        self.timer.stop()
+
+
+class SendButton(QPushButton):
+    """Keep arrow and circle on the same center, independent of OS font metrics."""
+
+    def __init__(self, chat):
+        super().__init__()
+        self.colors = chat.send_colors
+        self.setFixedSize(32, 32)
+
+    def paintEvent(self, event):
+        hue, soft, active = self.colors
+        paint = QPainter(self)
+        paint.setRenderHint(QPainter.Antialiasing)
+        paint.translate(QRectF(self.rect()).center())
+        paint.setPen(Qt.NoPen)
+        fill = QColor(hue if self.isEnabled() else soft)
+        paint.setBrush(fill.darker(110) if self.isDown() else fill)
+        paint.drawEllipse(QPointF(), 16, 16)
+        paint.setPen(
+            QPen(
+                QColor("#101116" if self.isEnabled() else active),
+                1.8,
+                Qt.SolidLine,
+                Qt.RoundCap,
+                Qt.RoundJoin,
+            )
+        )
+        paint.drawLine(QPointF(0, 6), QPointF(0, -6))
+        paint.drawLine(QPointF(-5.5, -0.5), QPointF(0, -6))
+        paint.drawLine(QPointF(0, -6), QPointF(5.5, -0.5))
+        if self.hasFocus() and self.isEnabled():
+            paint.setBrush(Qt.NoBrush)
+            paint.setPen(QPen(QColor("#101116"), 1))
+            paint.drawEllipse(QPointF(), 14, 14)
+        paint.end()
+
+
+class Input(QFrame):
+    submitted = Signal(str)
+
+    def __init__(self, chat):
+        from aedrova.desktop.conversation import MessageEditor
+        from aedrova.desktop.icons import assign
+
+        super().__init__(chat)
+        self.setObjectName("Composer")
+        line = QHBoxLayout(self)
+        line.setContentsMargins(11, 9, 9, 9)
+        line.setSpacing(10)
+        self.editor = MessageEditor()
+        self.editor.setObjectName("ComposerEditor")
+        self.editor.setStyleSheet(
+            "QPlainTextEdit, QPlainTextEdit:focus { padding:2px 0px; border:none;"
+            " background:transparent; }"
+        )
+        self.editor.setAccessibleName("Private message")
+        self.editor.setPlaceholderText("Message " + chat.bud["name"] + "…")
+        self.editor.setFixedHeight(32)
+        self.setMinimumHeight(52)
+        self.editor.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.editor.setAcceptDrops(False)
+        self.context = context = QPushButton("+")
+        context.setObjectName("Plus")
+        context.setProperty("part", "small")
+        context.setCheckable(True)
+        context.setAccessibleName("Workspace context and connected apps")
+        context.setToolTip(context.accessibleName())
+        context.toggled.connect(chat.workspace_context.setVisible)
+        context.toggled.connect(chat.source.setVisible)
+        context.toggled.connect(lambda checked: context.setText("−" if checked else "+"))
+        context.setFixedSize(30, 30)
+        line.addWidget(context)
+        line.addWidget(self.editor, 1)
+        self.web = QPushButton()
+        self.web.setProperty("part", "small")
+        self.web.setFixedSize(30, 30)
+        self.web.setAccessibleName("Research public sources")
+        self.web.setToolTip(self.web.accessibleName())
+        self.web.clicked.connect(chat.public_search)
+        assign(self.web, "globe")
+        line.addWidget(self.web)
+        self.send = SendButton(chat)
+        self.send.setAccessibleName("Send message")
+        self.send.setObjectName("BudSend")
+        self.send.setEnabled(False)
+        line.addWidget(self.send, 0, Qt.AlignVCenter)
+        self.editor.textChanged.connect(self.changed)
+        self.send.clicked.connect(self.submit)
+        self.editor.submitted.connect(self.submit)
+        for child in (self.web, self.send, context):
+            child.setAutoDefault(False)
+
+    def changed(self):
+        self.send.setEnabled(bool(self.editor.toPlainText().strip()))
+        count = self.editor.document().lineCount()
+        self.editor.setFixedHeight(min(120, 32 + max(0, count - 1) * 20))
+
+    def submit(self):
+        self.submitted.emit(self.editor.toPlainText().strip())
+
+    def clear_submission(self, text):
+        if self.editor.toPlainText().strip() == text:
+            self.clear()
+
+    def clear(self):
+        self.editor.clear()

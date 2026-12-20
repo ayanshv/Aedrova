@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QIcon, QImage, QPainter, QPalette
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QHBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
 
 ASSETS = Path(__file__).parent / "assets"
 
@@ -25,7 +25,13 @@ def wordmark_artwork(ink):
 
 
 def paint_brand_wordmark(painter, bounds, color):
-    wordmark_artwork(color.name()).render(painter, bounds)
+    painter.save()
+    painter.translate(bounds.left() + bounds.height() * 0.1, bounds.top())
+    painter.shear(-0.1, 0)
+    wordmark_artwork(color.name()).render(
+        painter, QRectF(0, 0, bounds.width() - bounds.height() * 0.1, bounds.height())
+    )
+    painter.restore()
 
 
 def paint_brand_lockup(painter, center, mark_size, text_height, color):
@@ -33,7 +39,11 @@ def paint_brand_lockup(painter, center, mark_size, text_height, color):
     canvas_height = text_height * WORDMARK_CANVAS_SCALE
     gap = mark_size * 0.2
     left = center.x() - (mark_size + gap + text_width) / 2
-    paint_brand_mark(painter, QRectF(left, center.y() - mark_size / 2, mark_size, mark_size))
+    paint_brand_mark(
+        painter,
+        QRectF(left, center.y() - mark_size / 2, mark_size, mark_size),
+        light=color.lightness() < 128,
+    )
     paint_brand_wordmark(
         painter,
         QRectF(left + mark_size + gap, center.y() - canvas_height / 2, text_width, canvas_height),
@@ -68,21 +78,20 @@ class BrandLockup(QWidget):
         self.setFixedSize(layout.sizeHint())
 
 
-@lru_cache(maxsize=1)
-def brand_image():
-    image = QImage(str(ASSETS / "aedrova.png"))
-    if image.isNull():
-        raise RuntimeError("Aedrova brand artwork is missing")
+def brand_image(*, light=None):
+    if light is None:
+        light = QApplication.palette().window().color().lightness() >= 128
+    return _render_mark(light)
 
-    points = [
-        (x, y)
-        for y in range(image.height())
-        for x in range(image.width())
-        if image.pixelColor(x, y).alpha() > 8
-    ]
-    left, right = min(x for x, _ in points), max(x for x, _ in points)
-    top, bottom = min(y for _, y in points), max(y for _, y in points)
-    return image.copy(left - 28, top - 28, right - left + 57, bottom - top + 57)
+
+@lru_cache(maxsize=2)
+def _render_mark(light):
+    image = QImage(416, 208, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    with QPainter(image) as painter:
+        asset = "graphite-light.svg" if light else "graphite.svg"
+        QSvgRenderer(str(ASSETS / asset)).render(painter)
+    return image
 
 
 def app_icon():
@@ -97,11 +106,11 @@ def app_icon():
     return QIcon(str(ASSETS / ("aedrova.ico" if sys.platform == "win32" else "aedrova.icns")))
 
 
-def paint_brand_mark(painter, rect):
-    image = brand_image()
+def paint_brand_mark(painter, rect, *, light):
+    image = brand_image(light=light)
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-    area = rect.adjusted(3, 3, -3, -3)
+    area = rect.adjusted(1, 1, -1, -1)
     size = image.size().scaled(area.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
     target = QRectF(0, 0, size.width(), size.height())
     target.moveCenter(area.center())
@@ -120,4 +129,5 @@ class BrandMark(QWidget):
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
-        paint_brand_mark(painter, QRectF(self.rect()))
+        light = self.palette().windowText().color().lightness() < 128
+        paint_brand_mark(painter, QRectF(self.rect()), light=light)
