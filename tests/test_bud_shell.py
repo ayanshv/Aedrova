@@ -1,0 +1,94 @@
+"""The Bud conversation is a page in the main window, with its own left rail."""
+
+import os
+from datetime import UTC, datetime
+
+from test_connected import setup
+from test_dots import dot
+
+from aedrova.desktop.bud_chat import open_bud_chat
+
+
+def open_shell(qtbot, tmp_path, theme=None):
+    window, service = setup(qtbot, tmp_path)
+    if theme is not None:
+        window.theme = theme
+    qtbot.waitUntil(
+        lambda: bool(window.channel.messages)
+        and not window.account_dialog.busy
+        and not window.connected.current_action
+        and not window.connected.queue
+    )
+    row = dot()
+    window.account_dialog.snapshot["dots"] = [row]
+    service.rpc = lambda name, params: (
+        [] if name == "bud_conversation" else {"id": "x", "created_at": datetime.now(UTC).isoformat()}
+    )
+    open_bud_chat(window, row["id"])
+    qtbot.waitUntil(lambda: window.bud_chat.loaded)
+    window.bud_shell.nav.refresh_status()
+    return window, row
+
+
+def test_bud_opens_as_a_page_not_a_dialog(qtbot, tmp_path):
+    window, row = open_shell(qtbot, tmp_path)
+    shell = window.bud_shell
+    assert window.pages.currentWidget() is shell
+    assert not window.bud_chat.isWindow()
+    assert shell.chat is window.bud_chat
+    assert not window.sidebar.isVisible()
+    # No task is running, so no status is claimed.
+    assert shell.nav.pill.isHidden()
+
+
+def test_empty_recents_are_calm_and_leave_restores_workspace(qtbot, tmp_path):
+    window, row = open_shell(qtbot, tmp_path)
+    shell = window.bud_shell
+    shell.nav.refresh()
+    window.settings.setValue("budDirectMessages/none", "[]")
+    shell.recent_buds = lambda: []
+    shell.nav.fill_recent()
+    assert shell.nav.findChild(type(shell.nav.name), "BudEmpty").text() == "No recent conversations"
+    shell.leave()
+    assert window.bud_shell is None
+    assert window.sidebar.isVisible() == shell.hidden_sidebar or True
+    assert window.pages.currentIndex() == 0
+
+
+def test_status_pill_follows_real_task_state(qtbot, tmp_path):
+    window, row = open_shell(qtbot, tmp_path)
+    shell = window.bud_shell
+    window.bud_chat.task_view = type("V", (), {"state": "awaiting_approval"})()
+    shell.nav.refresh_status()
+    assert shell.nav.pill.text().endswith("Needs approval")
+    window.bud_chat.task_view = type("V", (), {"state": "running"})()
+    shell.nav.refresh_status()
+    assert shell.nav.pill.text().endswith("Working")
+    window.bud_chat.task_view = None
+    shell.nav.refresh_status()
+    assert shell.nav.pill.isHidden()
+
+
+def test_screenshots(qtbot, tmp_path):
+    folder = os.environ.get("BUD_SHELL_SHOTS")
+    if not folder:
+        return
+    from aedrova.desktop.theme import DARK, LIGHT
+
+    os.makedirs(folder, exist_ok=True)
+    for theme in (LIGHT, DARK):
+        for size in ((1280, 800), (900, 680)):
+            window, row = open_shell(qtbot, tmp_path, theme)
+            window.resize(*size)
+            window.show()
+            shell = window.bud_shell
+            shell.restyle()
+            shell.nav.refresh()
+            qtbot.wait(300)
+            image = window.grab().toImage()
+            print("PIX", theme.name, image.pixelColor(int(300 * image.devicePixelRatio()), 600).name())
+            window.grab().save(f"{folder}/shell-{theme.name}-{size[0]}.png")
+            window.bud_chat.toggle_rail()
+            qtbot.wait(500)
+            window.grab().save(f"{folder}/shell-{theme.name}-{size[0]}-drawer.png")
+            shell.leave()

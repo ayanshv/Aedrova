@@ -13,6 +13,8 @@ source.connections       -> the Bud's connection rows (name, provider, status)
 
 from datetime import UTC, datetime
 
+from types import SimpleNamespace
+
 from PySide6.QtCore import Qt, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -804,8 +806,13 @@ class BudRail(QFrame):
             from aedrova.desktop.theme import LIGHT
 
             theme = LIGHT
-        accent = getattr(self.chat, "accent", theme.accent)
-        ink, muted, line = theme.text, theme.muted, theme.border
+        from aedrova.desktop.bud_shell import EMERALD, tokens
+
+        t = tokens(theme.name == "dark")
+        # Monochrome drawer; emerald only marks a finished step.
+        accent = EMERALD
+        ink, muted, line = t["text"], t["muted"], t["line"]
+        theme = SimpleNamespace(bg=t["side"], hover=t["hover"], surface=t["canvas"])
         self.setStyleSheet(f"""
           QFrame#BudRail {{background:{theme.bg};border-left:1px solid {line};}}
           QFrame#BudRail QLabel {{background:transparent;color:{ink};font-size:13px;}}
@@ -832,7 +839,7 @@ class BudRail(QFrame):
             border-radius:14px;padding:5px 12px;font-size:13px;font-weight:550;}}
           QPushButton#RailTab:checked {{background:{theme.hover};color:{ink};}}
           QPushButton#RailTab:focus, QPushButton#RailRow:focus, QPushButton#RailTool:focus,
-          QPushButton#RailGhost:focus, QPushButton#RailChip:focus {{border:1px solid {accent};}}
+          QPushButton#RailGhost:focus, QPushButton#RailChip:focus {{border:1px solid {muted};}}
           QPushButton#RailTool {{background:transparent;color:{ink};border:1px solid transparent;
             border-radius:14px;font-size:16px;padding:0;min-width:0;}}
           QPushButton#RailTool:hover {{background:{theme.hover};}}
@@ -842,12 +849,12 @@ class BudRail(QFrame):
           QPushButton#RailGhost, QPushButton#RailChip {{background:transparent;color:{ink};
             border:1px solid {line};border-radius:14px;padding:6px 12px;font-size:13px;}}
           QPushButton#RailGhost:hover, QPushButton#RailChip:hover {{background:{theme.hover};}}
-          QPushButton#RailPrimary {{background:{accent};color:#101116;border:none;
+          QPushButton#RailPrimary {{background:{ink};color:{theme.surface};border:none;
             border-radius:14px;padding:7px 16px;font-size:13px;font-weight:600;}}
           QPushButton#RailPrimary:disabled {{background:{theme.hover};color:{muted};}}
           QPushButton#RailTile {{background:transparent;color:{ink};border:1px solid {line};
             border-radius:12px;font-size:12px;padding:6px;}}
-          QPushButton#RailTile:checked {{border:2px solid {accent};}}
+          QPushButton#RailTile:checked {{border:2px solid {ink};}}
           QPushButton#RailTile:disabled {{color:{muted};}}
           QPushButton#RailSwatch {{border:2px solid transparent;border-radius:13px;
             font-size:14px;color:{ink};background:transparent;padding:0;min-width:0;}}

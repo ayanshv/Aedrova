@@ -1794,6 +1794,10 @@ class AedrovaWindow(QMainWindow):
         self._sync_tools()
 
     def _sync_tools(self):
+        shell = getattr(self, "bud_shell", None)
+        if shell is not None and self.pages.currentWidget() is shell:
+            self.primary_navigation.hide()  # the Bud shell has its own left rail
+            return
         available = self.width() - (0 if self.sidebar.isHidden() else self.sidebar.width())
         browser = getattr(self, "browser_panel", None)
         # Conversation is the centre: the page rail opens by itself only on a wide window, or

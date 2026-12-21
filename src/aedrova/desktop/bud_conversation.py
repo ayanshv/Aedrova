@@ -114,7 +114,11 @@ def style(chat):
     dark = theme.name == "dark"
     portrait_face = chat.bud.get("portrait")
     hue = HUES[portrait_face[0]] if portrait_face else team_hue(chat.bud)
-    ink, muted, bg, surface, line = theme.text, theme.muted, theme.bg, theme.surface, theme.border
+    from aedrova.desktop.bud_shell import tokens
+
+    t = tokens(dark)
+    # Reference palette: white / #212121 canvas, #F9F9F9 / #171717 cards, hairline borders.
+    ink, muted, bg, surface, line = t["text"], t["muted"], t["canvas"], t["side"], t["line"]
     active = blend(hue, "#ffffff" if dark else "#121729", 0.32 if dark else 0.55)
     soft = blend(bg, hue, 0.32 if dark else 0.13)
     # One calm blue for what you send, whatever the Bud's hue; white text passes contrast.
@@ -131,10 +135,10 @@ def style(chat):
       QLabel[part="name"] {{font-size:19px;font-weight:650;}}
       QLabel[part="bubble"] {{background:{bubble};color:#FFFFFF;border-radius:18px;
         padding:8px 14px;font-size:14px;}}
-      QFrame#Composer {{background:{theme.composer};
-        border:1px solid {line};border-radius:18px;}}
+      QFrame#Composer {{background:{bg};
+        border:1px solid {line};border-radius:24px;}}
       QFrame#Sources {{background:{surface};border:1px solid {line};border-radius:16px;}}
-      QFrame#ReplyBubble {{background:{surface};border:none;border-radius:20px;}}
+      QFrame#ReplyBubble {{background:{surface};border:none;border-radius:16px;}}
       QPushButton[part="small"] {{background:transparent;color:{ink};border:0;padding:4px;}}
       QPushButton[part="small"]:hover {{background:{line};}}
       QPushButton#Plus {{font-size:23px;font-weight:400;}}

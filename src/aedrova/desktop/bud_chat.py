@@ -56,8 +56,12 @@ def profile_client(tasks):
 
 
 class BudChat(AppDialog):
-    def __init__(self, window, bud):
+    def __init__(self, window, bud, embedded=False):
         super().__init__(window)
+        # Embedded: a page inside the main window's Bud shell instead of its own window.
+        self.embedded = bool(embedded)
+        if self.embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
         self.host, self.bud = window, dict(bud)
         self.workspace, self.user = window.workspace_id, str(window.current_user().id)
         self.service = window.account_dialog.service
@@ -73,8 +77,9 @@ class BudChat(AppDialog):
         self.daily_tasks, self.daily_call, self.monitor_dialog = None, None, None
         self.profile_dialog = None
         self.setWindowTitle("Aedrova · " + bud["name"])
-        self.resize(760, 760)
-        self.setMinimumSize(520, 520)
+        if not self.embedded:
+            self.resize(760, 760)
+            self.setMinimumSize(520, 520)
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -84,6 +89,7 @@ class BudChat(AppDialog):
         self.root_layout = root
         self.rail = None
         layout = QVBoxLayout(self.main)
+        self.main_layout = layout
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
         header = QHBoxLayout()
@@ -238,7 +244,7 @@ class BudChat(AppDialog):
         self.rows = QVBoxLayout(content)
         self.rows.setContentsMargins(0, 4, 8, 4)
         self.rows.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.rows.setSpacing(12)
+        self.rows.setSpacing(24)
         self.feed.setWidget(content)
         layout.addWidget(self.feed, 1)
         if bud.get("personal"):
@@ -428,13 +434,67 @@ class BudChat(AppDialog):
         self.rail.closed.connect(self.close_rail)
         self.rail.configure_requested.connect(self.configure)
         self.root_layout.addWidget(self.rail)
-        self.setMinimumWidth(self.minimumWidth() + WIDTH)
-        screen = self.screen()
-        room = screen.availableGeometry().width() if screen else 10_000
-        # Grow beside the conversation when the screen allows; otherwise share its width.
-        self.resize(min(self.width() + WIDTH, max(self.minimumWidth(), room)), self.height())
+        if self.embedded:
+            # A drawer inside the page: slide it open, the conversation keeps its room.
+            self.slide_rail(0, WIDTH)
+        else:
+            self.setMinimumWidth(self.minimumWidth() + WIDTH)
+            screen = self.screen()
+            room = screen.availableGeometry().width() if screen else 10_000
+            # Grow beside the conversation when the screen allows; otherwise share its width.
+            self.resize(min(self.width() + WIDTH, max(self.minimumWidth(), room)), self.height())
         self.rail_action.setChecked(True)
+        self.rail_toggled()
         self.scroll_to_end()
+
+    def rail_toggled(self):
+        """Tell the shell the profile drawer opened or closed."""
+        shell = getattr(self, "shell", None)
+        if shell is not None:
+            shell.drawer_changed(self.rail is not None)
+        self.fit_column()
+
+    def slide_rail(self, start, end):
+        """Open the drawer over 200 ms on the calm curve; at once with reduced motion."""
+        from PySide6.QtCore import QEasingCurve, QPropertyAnimation
+
+        rail = self.rail
+        if rail is None or self.host.reduced_motion or not self.isVisible():
+            return
+        rail.setMaximumWidth(start)
+        animation = QPropertyAnimation(rail, b"maximumWidth", rail)
+        animation.setDuration(200)
+        animation.setStartValue(start)
+        animation.setEndValue(end)
+        animation.setEasingCurve(QEasingCurve(QEasingCurve.Type.OutExpo))
+        animation.finished.connect(lambda: rail.setMaximumWidth(16_777_215))
+        animation.start()
+
+    def fit_column(self):
+        """Embedded: keep the conversation in a centred column, never wider than 720."""
+        if not self.embedded:
+            return
+        from aedrova.desktop.bud_rail import WIDTH
+
+        room = self.width() - (WIDTH if self.rail is not None else 0)
+        side = max(24, (room - 720) // 2)
+        self.main_layout.setContentsMargins(side, 16, side, 20)
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self.fit_column()
+
+    def keyPressEvent(self, event):  # noqa: N802
+        # Escape would close a dialog; a page stays where it is.
+        if self.embedded and event.key() == Qt.Key.Key_Escape:
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def showEvent(self, event):  # noqa: N802
+        if self.embedded:
+            self.shown_once = True  # a page does not fade in as a window
+        super().showEvent(event)
 
     def quote_reply(self, text):
         """Start a message that quotes this reply. Sent as ordinary text."""
@@ -489,8 +549,10 @@ class BudChat(AppDialog):
         rail.shutdown()
         self.root_layout.removeWidget(rail)
         rail.deleteLater()
-        self.setMinimumWidth(self.minimumWidth() - WIDTH)
-        self.resize(max(self.minimumWidth(), self.width() - WIDTH), self.height())
+        if not self.embedded:
+            self.setMinimumWidth(self.minimumWidth() - WIDTH)
+            self.resize(max(self.minimumWidth(), self.width() - WIDTH), self.height())
+        self.rail_toggled()
         if self.current():
             self.name_focus()
 
@@ -888,19 +950,8 @@ class BudChat(AppDialog):
         self.scroll_to_end()
 
     def paint_paper(self, empty):
-        """A soft wash of the Bud's colour behind a conversation that has not started."""
-        paper = self.main
-        if not empty:
-            paper.setStyleSheet("")
-            return
-        hue = self.send_colors[0]
-        top = companion.blend(
-            self.host.theme.bg, hue, 0.2 if self.host.theme.name == "dark" else 0.16
-        )
-        paper.setStyleSheet(
-            "QWidget#BudMain {background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-            f"stop:0 {top},stop:0.7 {self.host.theme.bg});}}"
-        )
+        """Monochrome: no coloured wash behind a conversation that has not started."""
+        self.main.setStyleSheet("")
 
     def first_run(self):
         """A first conversation: the Bud introduces itself in bubbles, not a settings page.
@@ -1465,7 +1516,7 @@ def build_handoff(window, text):
         dialog.request_toggle.setChecked(True)
 
 
-def open_bud_chat(window, bud_id):
+def open_bud_chat(window, bud_id, embedded=True):
     if not window.current_user() or not window.connected or not window.connected.active:
         window.notify("Sign in to talk privately with a Bud.")
         return
@@ -1486,10 +1537,22 @@ def open_bud_chat(window, bud_id):
     existing = getattr(window, "bud_chat", None)
     if existing and not existing.closed:
         if existing.bud["id"] == bud_id and existing.current():
+            if existing.embedded:
+                from aedrova.desktop.bud_shell import show_shell
+
+                show_shell(window, existing)
             existing.show()
             existing.raise_()
             existing.composer.editor.setFocus()
             return
+        if getattr(existing, "shell", None) is not None:
+            existing.shell = None  # switching Buds keeps the shell page open
         existing.reject()
-    window.bud_chat = BudChat(window, bud)
-    window.bud_chat.open()
+    if not embedded:
+        window.bud_chat = BudChat(window, bud)
+        window.bud_chat.open()
+        return
+    from aedrova.desktop.bud_shell import show_shell
+
+    window.bud_chat = BudChat(window, bud, embedded=True)
+    show_shell(window, window.bud_chat)
