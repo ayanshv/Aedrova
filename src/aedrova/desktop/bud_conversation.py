@@ -117,6 +117,8 @@ def style(chat):
     ink, muted, bg, surface, line = theme.text, theme.muted, theme.bg, theme.surface, theme.border
     active = blend(hue, "#ffffff" if dark else "#121729", 0.32 if dark else 0.55)
     soft = blend(bg, hue, 0.32 if dark else 0.13)
+    # One calm blue for what you send, whatever the Bud's hue; white text passes contrast.
+    bubble = "#2F6FE0" if dark else "#2563EB"
     chat.setObjectName("PersonalConversation")
     chat.setStyleSheet(f"""
       QDialog#PersonalConversation {{background:{bg};color:{ink};}}
@@ -127,7 +129,7 @@ def style(chat):
         border-radius:11px;padding:2px 9px;font-size:12px;}}
       QLabel[part="byline"] {{color:{active};font-weight:600;font-size:14px;}}
       QLabel[part="name"] {{font-size:19px;font-weight:650;}}
-      QLabel[part="bubble"] {{background:{hue};color:#101116;border-radius:18px;
+      QLabel[part="bubble"] {{background:{bubble};color:#FFFFFF;border-radius:18px;
         padding:8px 14px;font-size:14px;}}
       QFrame#Composer {{background:{theme.composer};
         border:1px solid {line};border-radius:18px;}}
