@@ -548,6 +548,8 @@ class BudShell(QWidget):
             window.primary_navigation.show()
         window.pages.removeWidget(self)
         window.bud_shell = None
+        window.notice.setMinimumHeight(30)
+        window._reset_notice()
         window.select_tab(self.previous if self.previous < window.pages.count() else 0)
         self.deleteLater()
 
@@ -565,6 +567,9 @@ def show_shell(window, chat):
         window.header.hide()
         shell.hidden_tools = window.primary_navigation.isVisible()
         window.primary_navigation.hide()
+        window.notice.setMinimumHeight(0)
+        if not window.notice.text() or window.notice.text().startswith("Demo workspace"):
+            window.notice.hide()
     if shell.chat is not chat:
         shell.attach(chat)
     window.pages.setCurrentWidget(shell)

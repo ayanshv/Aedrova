@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QMenu,
     QPushButton,
     QScrollArea,
@@ -122,7 +123,7 @@ class BudChat(AppDialog):
         else:
             # Dots-style header: the Bud centred, actions to the right. The name opens the
             # profile rail without leaving the conversation.
-            avatar.setFixedSize(82, 82)
+            avatar.setFixedSize(124, 124)
             right = QWidget()
             self.team_right = QHBoxLayout(right)
             self.team_right.setContentsMargins(0, 16, 0, 0)
@@ -135,6 +136,23 @@ class BudChat(AppDialog):
             self.name_button = button(bud["name"], "Open " + bud["name"] + "’s profile", "outline")
             self.name_button.clicked.connect(self.toggle_rail)
             self.name_button.setProperty("part", "identity")
+            self.name_button.setText("")
+            chip = QVBoxLayout(self.name_button)
+            chip.setContentsMargins(14, 4, 14, 4)
+            chip.setSpacing(0)
+            self.chip_name = QLabel(bud["name"])
+            self.chip_name.setProperty("part", "chipname")
+            self.chip_status = QLabel("")
+            self.chip_status.setProperty("part", "quiet")
+            for part in (self.chip_name, self.chip_status):
+                part.setAlignment(Qt.AlignHCenter)
+                part.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                chip.addWidget(part)
+            self.chip_status.hide()
+            self.chip_timer = QTimer(self)
+            self.chip_timer.setInterval(150)
+            self.chip_timer.timeout.connect(self.sync_chip)
+            self.chip_timer.start()
             centre.addWidget(self.name_button)
             header.addStretch(1)
             header.addLayout(centre)
@@ -531,6 +549,23 @@ class BudChat(AppDialog):
         self.root_layout.addWidget(self.reader, 1)
         self.fit_column()
 
+    CHIP_STATES = (
+        ("is thinking…", "Thinking…"),
+        ("Replying…", "Replying…"),
+        ("Sending…", "Sending…"),
+    )
+
+    def sync_chip(self):
+        """Under the name: only what this conversation is really doing right now."""
+        text = self.status.text()
+        word = next((short for tail, short in self.CHIP_STATES if text.endswith(tail)), "")
+        if word != self.chip_status.text():
+            self.chip_status.setText(word)
+            self.chip_status.setVisible(bool(word))
+        metrics = self.chip_name.fontMetrics()
+        width = max(metrics.horizontalAdvance(self.chip_name.text()), 76 if word else 0) + 36
+        self.name_button.setFixedSize(max(84, width), 54 if word else 34)
+
     def toggle_rail(self, *_):
         """Open or close the profile rail beside the conversation; the chat stays visible."""
         from aedrova.desktop.bud_rail import WIDTH, BudRail
@@ -633,7 +668,8 @@ class BudChat(AppDialog):
         )
         self.setWindowTitle("Aedrova · " + self.bud["name"])
         if hasattr(self, "name_button"):
-            self.name_button.setText(self.bud["name"])
+            self.chip_name.setText(self.bud["name"])
+            self.sync_chip()
         self.avatar.config.update(
             name=self.bud["name"],
             color=self.bud["color"],

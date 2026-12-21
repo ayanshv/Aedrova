@@ -165,8 +165,9 @@ def style(chat):
         border-radius:11px;padding:2px 9px;font-size:12px;}}
       QLabel[part="byline"] {{color:{active};font-weight:600;font-size:14px;}}
       QLabel[part="name"] {{font-size:19px;font-weight:650;}}
+      QLabel[part="chipname"] {{font-size:16px;font-weight:500;}}
       QLabel[part="bubble"] {{background:{bubble};color:{foreground};border-radius:21px;
-        padding:11px 17px;font-size:15px;}}
+        padding:12px 18px;font-size:15px;}}
       QFrame#Composer {{background:{bg};
         border:1px solid {composer_line};border-radius:28px;}}
       QFrame#Sources {{background:{surface};border:1px solid {line};border-radius:16px;}}
@@ -176,8 +177,8 @@ def style(chat):
       QPushButton[part="circle"] {{background:{bg};color:{ink};border:1px solid {line};
         text-align:center;padding:0;border-radius:18px;}}
       QPushButton[part="circle"]:hover {{background:{surface};}}
-      QLabel[part="reaction"] {{background:{reply};border:2px solid {bg};border-radius:16px;
-        font-size:17px;padding:0;}}
+      QLabel[part="reaction"] {{background:{reply};border:2px solid {bg};border-radius:19px;
+        font-size:20px;padding:0;}}
       QPushButton[part="identity"]:hover {{background:{surface};}}
       QPushButton#BudSend {{background:{bubble};border:none;border-radius:17px;
         padding:0;color:{foreground};}}
@@ -375,10 +376,10 @@ class Message(QWidget):
                 self.badge = caption(row["reaction"], "reaction")
                 self.badge.setParent(self)
                 self.badge.setAlignment(Qt.AlignCenter)
-                self.badge.setFixedSize(32, 32)
+                self.badge.setFixedSize(38, 38)
                 self.badge.setAccessibleName(chat.bud["name"] + " reacted " + row["reaction"])
                 self.badge.setAttribute(Qt.WA_TransparentForMouseEvents)
-                layout.setContentsMargins(4, 16, 4, 0)
+                layout.setContentsMargins(4, 24, 4, 0)
             body.setFixedWidth(
                 min(
                     int(chat.width() * 0.72),

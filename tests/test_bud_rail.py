@@ -229,4 +229,4 @@ def test_apply_character_updates_open_chat(qtbot, tmp_path):
         {"p_name": "Orbit", "p_color": "#E85D9B", "p_appearance": "designer", "version": 5}
     )
     assert dialog.bud["name"] == "Orbit" and dialog.bud["version"] == 5
-    assert dialog.name_button.text().startswith("Orbit")
+    assert dialog.chip_name.text().startswith("Orbit")

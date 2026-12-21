@@ -2386,7 +2386,7 @@ class Composer(QFrame):
         self.models = ModelPicker()
         if inline:
             self.inline_row = bottom
-            layout.setContentsMargins(10, 9, 10, 9)
+            layout.setContentsMargins(11, 11, 11, 11)
             bottom.addWidget(self.editor, 1)
             self.editor.setFixedHeight(36)
         else:

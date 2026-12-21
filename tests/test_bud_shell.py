@@ -92,3 +92,17 @@ def test_screenshots(qtbot, tmp_path):
             qtbot.wait(500)
             window.grab().save(f"{folder}/shell-{theme.name}-{size[0]}-drawer.png")
             shell.leave()
+
+
+def test_the_name_chip_reports_only_real_activity(qtbot, tmp_path):
+    window, _ = open_shell(qtbot, tmp_path)
+    chat = window.bud_chat
+    chat.status.setText("")
+    chat.sync_chip()
+    assert chat.chip_status.isHidden()
+    chat.status.setText(chat.bud["name"] + " is thinking…")
+    chat.sync_chip()
+    assert chat.chip_status.text() == "Thinking…" and not chat.chip_status.isHidden()
+    chat.status.setText("Enable Research under + → Skills.")  # a hint is not activity
+    chat.sync_chip()
+    assert chat.chip_status.isHidden()

@@ -33,11 +33,12 @@ class ConversationTop(QFrame):
         chat.identity_layout.setDirection(
             direction.LeftToRight if compact else direction.TopToBottom
         )
-        size = 38 if compact else 86
+        size = 38 if compact else 124
         chat.avatar.setFixedSize(size, size)
-        height = 62 if compact else 126
+        height = 62 if compact else 190
         self.setGeometry(0, 0, width, height)
-        chat.rows.setContentsMargins(0, height, 0, 4)
+        # The first message starts under the name chip, as in the reference.
+        chat.rows.setContentsMargins(0, height - (0 if compact else 56), 0, 4)
         self.raise_()
 
     def paintEvent(self, event):

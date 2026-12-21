@@ -1987,6 +1987,9 @@ class AedrovaWindow(QMainWindow):
         self.notice_timer.start(6500)
 
     def _reset_notice(self):
+        if getattr(self, "bud_shell", None) is not None:
+            self.notice.hide()  # a Bud page has no footer row to keep steady
+            return
         if self.connected and self.connected.active:
             self.notice.setText("")  # keep the row: hiding it would shift the composer
             return
