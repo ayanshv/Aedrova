@@ -137,7 +137,7 @@ def test_a_document_reply_shows_an_excerpt_and_a_view_link_that_opens_the_reader
     assert not message.view_link.isHidden()
     message.view_link.click()
     qtbot.wait(300)
-    assert chat.reader is not None and "security review" in chat.reader.answer.toPlainText()
+    assert chat.reader is not None and "security review" in chat.reader.shown_text()
     assert message.full_text == body  # copy and reply keep the whole reply, not the excerpt
 
 
@@ -160,3 +160,33 @@ def test_the_header_blurs_what_scrolls_under_it(qtbot, tmp_path):
     bar.setValue(0)
     qtbot.wait(100)
     assert top.frosted() is not first  # the blur follows the scroll position
+
+
+def test_the_reader_lays_sections_out_as_cards_and_keeps_plain_replies_plain(qtbot, tmp_path):
+    from aedrova.desktop.bud_reader import document_sections
+
+    body = (
+        "## Next steps\n\n**Validate single sign-on**\n\nConfirm access with Alder IT.\n\n"
+        "**Complete security review**\n\nResolve the remaining questions.\n\n"
+        "**Approve commercial terms**\n\nConfirm the seat count."
+    )
+    title, lead, sections = document_sections(body)
+    assert title == "Next steps" and lead == []
+    assert [name for name, _ in sections] == [
+        "Validate single sign-on",
+        "Complete security review",
+        "Approve commercial terms",
+    ]
+    assert document_sections("## Notes\n\nJust one paragraph of text, no sections.") is None
+    window, _ = open_shell(qtbot, tmp_path)
+    chat = window.bud_chat
+    chat.show_reader(body)
+    qtbot.wait(300)
+    reader = chat.reader
+    assert len(reader.cards) == 3 and reader.answer is None
+    assert all(card.height() > 60 for card in reader.cards)
+    assert len({card.height() for card in reader.cards}) == 1  # one row, one height
+    assert "Confirm the seat count." in reader.shown_text()
+    chat.show_reader("A plain reply that is not a document.")
+    qtbot.wait(100)
+    assert chat.reader.cards == [] and chat.reader.answer is not None

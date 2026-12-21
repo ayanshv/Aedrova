@@ -158,7 +158,7 @@ def test_reactions_and_split_reader(qtbot, tmp_path, monkeypatch, look, color):
     chat.preview_action.click()
     qtbot.wait(400)
     assert chat.reader is not None
-    assert "commercial terms" in chat.reader.answer.toPlainText()
+    assert "commercial terms" in chat.reader.shown_text()
     assert any(getattr(m, "badge", None) for m in chat.feed.widget().findChildren(Message))
     if folder := os.getenv("BUD_SHELL_SHOTS"):
         window.grab().save(f"{folder}/side-by-side-{look}.png")
