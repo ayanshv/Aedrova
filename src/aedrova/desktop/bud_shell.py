@@ -105,6 +105,20 @@ def line_icon(name, color, size=18):
     return QIcon(image)
 
 
+def visible_box(pixmap):
+    """(left, top, right, bottom) in pixels of the part of a sprite that is not transparent."""
+    image = pixmap.toImage()
+    left, top, right, bottom = image.width(), image.height(), 0, 0
+    for y in range(image.height()):
+        for x in range(image.width()):
+            if image.pixelColor(x, y).alpha() > 24:
+                left, right = min(left, x), max(right, x + 1)
+                top, bottom = min(top, y), max(bottom, y + 1)
+    if right <= left or bottom <= top:
+        return 0, 0, image.width(), image.height()
+    return left, top, right, bottom
+
+
 def round_avatar(pixmap, size):
     """A bud sprite clipped to a circle on a quiet disc."""
     out = QPixmap(size * 2, size * 2)
@@ -122,9 +136,11 @@ def round_avatar(pixmap, size):
         Qt.AspectRatioMode.KeepAspectRatio,
         Qt.TransformationMode.SmoothTransformation,
     )
+    # Centre what is drawn, not the picture's box: sprites carry uneven transparent padding.
+    left, top, right, bottom = visible_box(scaled)
     painter.drawPixmap(
-        int((size - scaled.width() / 2) / 2),
-        int((size - scaled.height() / 2) / 2),
+        round(size / 2 - (left + right) / 4),
+        round(size / 2 - (top + bottom) / 4),
         scaled.width() // 2,
         scaled.height() // 2,
         scaled,

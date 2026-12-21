@@ -218,3 +218,38 @@ def test_the_reader_saves_the_reply_as_a_file_only_where_chosen(qtbot, tmp_path,
     assert not target.exists()  # cancelling writes nothing
     chat.show_reader("A plain reply.")
     assert chat.reader.file_name() == "Reply-from-" + chat.bud["name"].replace(" ", "-") + ".md"
+
+
+def test_the_rail_avatar_centres_the_drawing_not_its_padding(qtbot):
+    from PySide6.QtGui import QColor, QPixmap
+
+    from aedrova.desktop.bud_shell import round_avatar, visible_box
+
+    lopsided = QPixmap(200, 200)  # a sprite with extra empty space on its left and top
+    lopsided.fill(QColor(0, 0, 0, 0))
+    from PySide6.QtGui import QPainter
+
+    painter = QPainter(lopsided)
+    painter.fillRect(80, 70, 100, 100, QColor(240, 200, 60))
+    painter.end()
+    assert visible_box(lopsided) == (80, 70, 180, 170)
+    avatar = round_avatar(lopsided, 36)
+    left, top, right, bottom = visible_box(_without_disc(avatar))
+    ratio = avatar.devicePixelRatio()
+    assert abs((left + right) / 2 / ratio - 18) <= 1
+    assert abs((top + bottom) / 2 / ratio - 18) <= 1
+
+
+def _without_disc(avatar):
+    """Keep only strongly coloured pixels so the faint grey disc does not count."""
+    from PySide6.QtGui import QColor, QImage
+
+    image = avatar.toImage().convertToFormat(QImage.Format_ARGB32)
+    for y in range(image.height()):
+        for x in range(image.width()):
+            c = image.pixelColor(x, y)
+            if abs(c.red() - c.blue()) < 60:
+                image.setPixelColor(x, y, QColor(0, 0, 0, 0))
+    from PySide6.QtGui import QPixmap
+
+    return QPixmap.fromImage(image)
