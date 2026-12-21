@@ -6,7 +6,7 @@ is the accent on "Needs you". Clicking a row opens that run in the build queue.
 """
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 WAITING = ("paused", "needs_review", "interrupted")
 ACTIVE = ("running", "queued")
@@ -22,22 +22,45 @@ STATUS = {
     "cancelled": "Cancelled",
 }
 FINISHED_LIMIT = 2
-SHOWN_LIMIT = 6
+SHOWN_LIMIT = 4
 
 
-def ordered(rows):
+def ordered(rows, limit=SHOWN_LIMIT):
     """Waiting runs first, then active, then the newest finished, each newest first."""
     result = []
-    for states, limit in ((WAITING, None), (ACTIVE, None), (FINISHED, FINISHED_LIMIT)):
+    for states, cap in ((WAITING, None), (ACTIVE, None), (FINISHED, FINISHED_LIMIT)):
         group = [r for r in rows if r.get("state") in states]
         group.sort(key=lambda r: r.get("updated", 0), reverse=True)
-        result.extend(group if limit is None else group[:limit])
-    return result[:SHOWN_LIMIT]
+        result.extend(group if cap is None else group[:cap])
+    return result[:limit]
 
 
-def short_task(task, limit=21):
+def short_task(task, limit=60):
     line = " ".join(str(task).split())
     return line if len(line) <= limit else line[: limit - 1].rstrip() + "\u2026"
+
+
+class ElidedLabel(QLabel):
+    """One line that shortens to the room it has, so two similar names stay distinguishable."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.full = text
+        self.setMinimumWidth(40)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def fit(self):
+        shown = self.fontMetrics().elidedText(self.full, Qt.TextElideMode.ElideMiddle, self.width())
+        if shown != self.text():
+            self.setText(shown)
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self.fit()
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self.fit()
 
 
 class AgentRuns(QWidget):
@@ -46,9 +69,11 @@ class AgentRuns(QWidget):
         self.window_ = window
         self.setObjectName("AgentRuns")
         self.column = QVBoxLayout(self)
-        self.column.setContentsMargins(0, 0, 0, 0)
-        self.column.setSpacing(1)
+        self.column.setContentsMargins(0, 14, 0, 0)  # the gap above exists only while shown
+        self.column.setSpacing(2)
         self.signature = None
+        self.last_rows = []
+        self.limit = None
         self.hide()
         self.timer = QTimer(self)
         self.timer.setInterval(3000)
@@ -72,9 +97,44 @@ class AgentRuns(QWidget):
         if self.window_.isVisible():
             self.sync(self.rows())
 
+    def refit(self):
+        """The window changed size: try the full list again."""
+        self.limit = None
+        self.sync(self.last_rows)
+
+    HEADING = 24  # the "Agents" label and the gap under it
+    GAPS = 16  # the gap above the section and the layout gap next to it
+
+    def room(self):
+        """How many rows fit above the lists without crowding them (0 when none do).
+
+        Measured with this section hidden, then each row costs a known height, so a stale
+        layout can never over-promise.
+        """
+        side = self.window_.sidebar
+        if not side.isVisible():
+            return SHOWN_LIMIT
+        was = self.isVisible()
+        self.hide()
+        side.layout().invalidate()
+        side.layout().activate()
+        base = side.layout().minimumSize().height()
+        self.setVisible(was)
+        spare = side.height() - base - self.HEADING - self.GAPS
+        return max(0, min(SHOWN_LIMIT, (spare + 2) // 42))
+
     def sync(self, rows):
-        runs = ordered(rows)
+        self.last_rows = rows
         theme = self.window_.theme
+        candidates = ordered(rows)
+        if candidates and self.limit is None:
+            self.limit = self.room()
+        count = min(len(candidates), SHOWN_LIMIT if self.limit is None else self.limit)
+        if count == 0 and candidates and candidates[0]["state"] in WAITING:
+            count = 1  # something waits on you: that is never the row to drop
+        self.build(candidates[:count], theme)
+
+    def build(self, runs, theme):
         signature = (tuple((r["id"], r["state"], r["task"]) for r in runs), theme.name)
         if signature == self.signature:
             return
@@ -82,13 +142,15 @@ class AgentRuns(QWidget):
         while self.column.count():
             part = self.column.takeAt(0).widget()
             if part is not None:
+                part.hide()
+                part.setParent(None)
                 part.deleteLater()
         self.setVisible(bool(runs))
         if not runs:
             return
         heading = QLabel("Agents")
         heading.setProperty("role", "section")
-        heading.setContentsMargins(10, 0, 0, 2)
+        heading.setContentsMargins(10, 0, 0, 4)
         self.column.addWidget(heading)
         for run in runs:
             self.column.addWidget(self.row(run, theme))
@@ -97,22 +159,28 @@ class AgentRuns(QWidget):
         control = QPushButton()
         control.setObjectName("AgentRunRow")
         control.setCursor(Qt.CursorShape.PointingHandCursor)
-        control.setFixedHeight(28)
+        control.setFixedHeight(40)
         word = STATUS.get(run["state"], run["state"])
         control.setAccessibleName(f"{short_task(run['task'])}. {word}.")
         control.setToolTip(f"{run['task']}\n{word}")
-        inner = QHBoxLayout(control)
-        inner.setContentsMargins(10, 0, 6, 0)
-        inner.setSpacing(8)
-        text = QLabel(short_task(run["task"]))
-        status = QLabel(word)
+        inner = QVBoxLayout(control)
+        inner.setContentsMargins(10, 4, 8, 4)
+        inner.setSpacing(0)
+        text = ElidedLabel(" ".join(str(run["task"]).split()))
+        font = text.font()
+        font.setPixelSize(14)
+        text.setFont(font)
+        text.setStyleSheet(f"background:transparent; color:{theme.text};")
         needs = run["state"] in WAITING and run["state"] != "interrupted"
-        color = theme.accent_text if needs else theme.muted
-        status.setStyleSheet(f"color:{color}; font-size:11px; background:transparent;")
+        failed = run["state"] == "failed"
+        color = theme.accent_text if needs else ("#D4474F" if failed else theme.secondary)
+        if theme.name == "dark":
+            color = theme.link if needs else ("#FF8A92" if failed else theme.secondary)
+        status = QLabel(f"\u25cf  {word}")
+        status.setStyleSheet(f"color:{color}; font-size:12px; background:transparent;")
         for part in (text, status):
             part.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        text.setStyleSheet("background:transparent; font-size:13px;")
-        inner.addWidget(text, 1)
+        inner.addWidget(text)
         inner.addWidget(status)
         control.clicked.connect(lambda _=False, r=run["id"]: self.open_run(r))
         return control

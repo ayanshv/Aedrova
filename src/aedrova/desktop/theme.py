@@ -387,7 +387,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QPushButton#RunCardHead QLabel {{ font-weight: 500; }}
     QFrame#RunCardBody {{ border: none; border-top: 1px solid {t.border};
         background: transparent; }}
-    QPushButton#AgentRunRow {{ background: transparent; border: none; border-radius: 6px;
+    QPushButton#AgentRunRow {{ background: transparent; border: none; border-radius: 8px;
         text-align: left; padding: 0; }}
     QPushButton#AgentRunRow:hover {{ background: {t.hover}; }}
     QPushButton#AgentRunRow:focus {{ border: 1px solid {t.accent}; }}
@@ -597,6 +597,12 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QListWidget#MentionPicker::item:selected {{ background: {t.accent_bg}; color: {t.text}; }}
     QListWidget#MentionPicker::item:hover {{ background: {t.hover}; }}
     QListWidget#MentionPicker::item:disabled {{ color: {t.muted}; font-size: 12px; }}
+    QFrame#Sidebar QLabel[role='section'] {{ color: {t.secondary}; font-size: 13px;
+        font-weight: 600; }}
+    QFrame#Sidebar QPushButton[role='icon'] {{ font-size: 18px; font-weight: 400;
+        color: {t.secondary}; border-radius: 8px; }}
+    QFrame#Sidebar QPushButton[role='icon']:hover {{ background: {t.hover}; color: {t.text}; }}
+    QLabel#SidebarEmpty {{ color: {t.muted}; font-size: 13px; }}
     QListWidget#Navigation {{ border: none; background: transparent; outline: none; }}
     QListWidget#Navigation::item {{ height: 34px; border-radius: 8px; padding-left: 10px;
         font-size: 14px; color: {t.secondary}; }}

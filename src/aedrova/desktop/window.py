@@ -236,15 +236,14 @@ class AedrovaWindow(QMainWindow):
         from aedrova.desktop.agent_runs import AgentRuns
 
         self.agent_runs = AgentRuns(self)
-        side.addSpacing(6)
         side.addWidget(self.agent_runs)
-        side.addSpacing(12)
+        side.addSpacing(14)
         from aedrova.desktop.dots import DotSection
 
         self.ai_team_section = DotSection(self)
         self.ai_team_section.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         side.addWidget(self.ai_team_section)
-        side.addSpacing(9)
+        side.addSpacing(14)
         self.workspace_tools_toggle = row_button("spaces", "Workspace tools")
         self.workspace_tools_toggle.setAccessibleName("Show workspace tools")
         self.workspace_tools_toggle.setCheckable(True)
@@ -265,7 +264,7 @@ class AedrovaWindow(QMainWindow):
         channels_header.addWidget(label("Channels", "section"))
         channels_header.addStretch()
         self.create_channel_button = button("+", "Create channel", "icon")
-        self.create_channel_button.setFixedSize(25, 25)
+        self.create_channel_button.setFixedSize(28, 28)
         self.create_channel_button.clicked.connect(self.create_channel)
         channels_header.addWidget(self.create_channel_button)
         side.addLayout(channels_header)
@@ -280,17 +279,21 @@ class AedrovaWindow(QMainWindow):
 
         self.slack_archive = SlackArchiveList(self)
         side.addWidget(self.slack_archive)
-        side.addSpacing(8)
+        side.addSpacing(14)
         dm_header = QHBoxLayout()
         dm_header.setContentsMargins(10, 0, 0, 0)
         dm_header.addWidget(label("Direct messages", "section"))
         dm_header.addStretch()
         self.start_dm_button = button("+", "New direct message", "icon")
-        self.start_dm_button.setFixedSize(25, 25)
+        self.start_dm_button.setFixedSize(28, 28)
         self.start_dm_button.setToolTip("Message a teammate · Ctrl+Shift+M")
         self.start_dm_button.clicked.connect(self.start_direct_message)
         dm_header.addWidget(self.start_dm_button)
         side.addLayout(dm_header)
+        self.dm_empty = label("No direct messages yet", "muted")
+        self.dm_empty.setObjectName("SidebarEmpty")
+        self.dm_empty.setContentsMargins(10, 4, 0, 4)
+        side.addWidget(self.dm_empty)
         self.dm_list = QListWidget()
         self.dm_list.setObjectName("Navigation")
         self.dm_list.setAccessibleName("Direct conversations")
@@ -301,6 +304,13 @@ class AedrovaWindow(QMainWindow):
         self.dm_list.itemClicked.connect(lambda item: open_bud_dm(self, item))
         self.dm_list.itemActivated.connect(lambda item: open_bud_dm(self, item))
         side.addWidget(self.dm_list, 2)
+        for signal in (
+            self.dm_list.model().rowsInserted,
+            self.dm_list.model().rowsRemoved,
+            self.dm_list.model().modelReset,
+        ):
+            signal.connect(self._sync_dm_empty)
+        self.dm_empty.setVisible(self.dm_list.count() == 0)
         side.addStretch(1)
         side.addWidget(self.workspace_quick_actions)
         # Share and settings live in the workspace menu (click the workspace name); their
@@ -749,6 +759,12 @@ class AedrovaWindow(QMainWindow):
             listing.blockSignals(False)
         self.slack_archive.refresh()
 
+    def _sync_dm_empty(self, *_):
+        try:
+            self.dm_empty.setVisible(self.dm_list.count() == 0)
+        except RuntimeError:  # closing: the widgets are already gone
+            pass
+
     def _channel_selected(self, item, previous):
         if item and item.data(Qt.ItemDataRole.UserRole + 1) != "bud":
             self.switch_channel(item.data(Qt.ItemDataRole.UserRole))
@@ -1165,6 +1181,7 @@ class AedrovaWindow(QMainWindow):
             self._adapt_thread()
             QTimer.singleShot(0, self._adapt_thread)
             compact = self.height() < 760
+            QTimer.singleShot(0, self.agent_runs.refit)
             self._sync_tools()
             QTimer.singleShot(0, self.align_reading_column)
             self.conversation_date.setContentsMargins(
