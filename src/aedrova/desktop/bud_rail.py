@@ -12,7 +12,6 @@ source.connections       -> the Bud's connection rows (name, provider, status)
 """
 
 from datetime import UTC, datetime
-
 from types import SimpleNamespace
 
 from PySide6.QtCore import Qt, QThreadPool, Signal
@@ -201,6 +200,8 @@ class BudRail(QFrame):
         close = self.tool("×", "Close " + self.bud["name"] + " profile")
         close.clicked.connect(self.close_rail)
         top.addWidget(self.back)
+        self.portrait = self.avatar(48)
+        top.addWidget(self.portrait)
         top.addWidget(self.heading, 1)
         top.addWidget(close)
         column.addLayout(top)
@@ -743,6 +744,9 @@ class BudRail(QFrame):
 
     def character_saved(self, values):
         self.chat.apply_character(values)
+        updated = self.avatar(48)
+        self.portrait.setPixmap(updated.pixmap())
+        updated.deleteLater()
         self.heading.setText(self.chat.bud["name"])
         self.leave_editor()
         self.render_customize()
@@ -814,7 +818,7 @@ class BudRail(QFrame):
         ink, muted, line = t["text"], t["muted"], t["line"]
         theme = SimpleNamespace(bg=t["side"], hover=t["hover"], surface=t["canvas"])
         self.setStyleSheet(f"""
-          QFrame#BudRail {{background:{theme.bg};border-left:1px solid {line};}}
+          QFrame#BudRail {{background:{theme.surface};border:1px solid {line};border-radius:18px;}}
           QFrame#BudRail QLabel {{background:transparent;color:{ink};font-size:13px;}}
           QWidget#RailBody {{background:transparent;}}
           QLabel#RailTitle {{font-size:15px;font-weight:650;}}
@@ -852,8 +856,9 @@ class BudRail(QFrame):
           QPushButton#RailPrimary {{background:{ink};color:{theme.surface};border:none;
             border-radius:14px;padding:7px 16px;font-size:13px;font-weight:600;}}
           QPushButton#RailPrimary:disabled {{background:{theme.hover};color:{muted};}}
-          QPushButton#RailTile {{background:transparent;color:{ink};border:1px solid {line};
+          QPushButton#RailTile {{background:transparent;color:{ink};border:2px solid transparent;
             border-radius:12px;font-size:12px;padding:6px;}}
+          QPushButton#RailTile:hover, QPushButton#RailTile:focus {{background:{theme.hover};}}
           QPushButton#RailTile:checked {{border:2px solid {ink};}}
           QPushButton#RailTile:disabled {{color:{muted};}}
           QPushButton#RailSwatch {{border:2px solid transparent;border-radius:13px;

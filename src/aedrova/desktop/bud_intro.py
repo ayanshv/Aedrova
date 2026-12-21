@@ -244,6 +244,14 @@ class BudIntro(QWidget):
         words.addWidget(self.status)
         self.column = column
         self.build_extras()
+        from aedrova.desktop.bud_picker import BudPicker
+
+        self.picker = BudPicker(self)
+        self.picker.setMinimumHeight(420)
+        words.insertWidget(0, self.picker)
+        self.picker.hide()
+        self.primary_index = words.indexOf(self.primary)
+        self.heading.setStyleSheet("font-size:28px;font-weight:650")
         self.greeting = QTimer(self)
         self.greeting.setSingleShot(True)
         self.greeting.timeout.connect(self.greet)
@@ -364,8 +372,24 @@ class BudIntro(QWidget):
 
     def show_screen(self, step):
         forward = step >= self.step
+        previous = self.step
         self.step = step
+        picking = step == 1
+        self.stage.setVisible(not picking and self.isVisible())
+        self.fit_picker()
+        self.picker.setVisible(picking)
+        if picking:
+            QTimer.singleShot(0, self, self.fit_picker)
+        self.heading.setVisible(not picking)
+        self.lede.setVisible(not picking)
+        if picking:
+            self.picker.right.addWidget(self.primary)
+            self.primary.setFocus()
+        elif previous == 1:
+            self.column.layout().insertWidget(self.primary_index, self.primary)
+        self.primary.show()
         self.marks.set_current(step)
+        self.stage.tint = self.dialog.color.currentData() if step >= NAME else None
         self.stage.set_scene(SCENES[step], self.chosen)
         label_text = SPECIALTIES[self.chosen].label
         self.heading.setText(
@@ -392,7 +416,7 @@ class BudIntro(QWidget):
             )[step]
         )
         self.extras.setCurrentIndex(step)
-        self.extras.setVisible(step > 0)
+        self.extras.setVisible(step > 1)
         self.quiet.setText(SAFE_NOTE if step == 0 else "")
         self.quiet.setVisible(step == 0)
         self.stage.say("")
@@ -400,7 +424,7 @@ class BudIntro(QWidget):
             self.greeting.start(0 if motion.reduced() else 1150)
         elif step == 1:
             self.load_connectors()
-            if not (self.dialog.current() or {}).get("id"):
+            if previous == 0 and not (self.dialog.current() or {}).get("id"):
                 self.apply_look(self.chosen)  # a new Bud starts with the offered look's color
             self.fill_card()
         elif step == NAME:
@@ -416,6 +440,15 @@ class BudIntro(QWidget):
             motion.fade_in(self.column, motion.FAST)
         self.update_controls()
 
+    def fit_picker(self):
+        width = self.width() - 20
+        self.column.setFixedWidth(max(680, min(820, width)) if self.step == 1 else COLUMN)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.step == 1:
+            self.fit_picker()
+
     def content_top(self):
         targets = self.stage.targets()
         bottom = max(
@@ -426,7 +459,7 @@ class BudIntro(QWidget):
 
     def place_words(self):
         if self.step >= 0:
-            self.spacer.setFixedHeight(max(0, self.content_top()))
+            self.spacer.setFixedHeight(0 if self.step == 1 else max(0, self.content_top()))
 
     def sync_stage(self):
         surface = self.stage.parentWidget()
@@ -445,7 +478,7 @@ class BudIntro(QWidget):
         super().showEvent(event)
         if self.step >= 0:
             self.sync_stage()
-            self.stage.show()
+            self.stage.setVisible(self.step != 1)
 
     def hideEvent(self, event):  # noqa: N802
         self.stage.hide()
@@ -486,6 +519,7 @@ class BudIntro(QWidget):
 
         self.card_name.setText(specialty.label)
         self.card_what.setText(specialty.sentence)
+        self.picker.refresh()
         tools = intro_tools(self.chosen, self.connectors)
         self.card_tools.setText(" · ".join(NAMES.get(key, key) for key in tools))
         self.card_tools.setVisible(bool(tools))

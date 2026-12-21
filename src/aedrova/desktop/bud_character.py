@@ -80,9 +80,8 @@ class CharacterEditor(QWidget):
         column.setSpacing(10)
 
         self.preview = QLabel()
-        self.preview.setFixedSize(88, 88)
+        self.preview.setFixedSize(124, 124)
         self.preview.setAlignment(Qt.AlignCenter)
-        column.addWidget(self.preview, 0, Qt.AlignHCenter)
 
         self.name = QLineEdit(self.bud["name"])
         self.name.setObjectName("RailField")
@@ -91,22 +90,24 @@ class CharacterEditor(QWidget):
         self.name.setAccessibleName("Bud name")
         self.name.textChanged.connect(self.changed)
         column.addWidget(self.name)
+        column.addWidget(self.preview, 0, Qt.AlignHCenter)
 
         column.addWidget(self.heading("Character"))
         grid = QGridLayout()
         grid.setSpacing(8)
         self.tiles = {}
         for index, (look, text) in enumerate(zip(LOOKS, LABELS, strict=True)):
-            tile = QPushButton(text)
+            tile = QPushButton()
+            tile.setToolTip(text)
             tile.setObjectName("RailTile")
             tile.setCheckable(True)
             tile.setAutoDefault(False)
             tile.setAccessibleName(text + " character")
-            tile.setIconSize(QSize(44, 44))
+            tile.setIconSize(QSize(60, 60))
             tile.setMinimumHeight(78)
             tile.clicked.connect(lambda _=False, v=look: self.choose_look(v))
             self.tiles[look] = tile
-            grid.addWidget(tile, index // 2, index % 2)
+            grid.addWidget(tile, index // 3, index % 3)
         column.addLayout(grid)
 
         column.addWidget(self.heading("Colour"))
@@ -198,7 +199,7 @@ class CharacterEditor(QWidget):
         for look, tile in self.tiles.items():
             tile.setChecked(look == self.look)
             tile.setIcon(QIcon(sprite(look, self.color)))
-        self.preview.setPixmap(QIcon(sprite(self.look, self.color)).pixmap(QSize(84, 84)))
+        self.preview.setPixmap(QIcon(sprite(self.look, self.color)).pixmap(QSize(122, 122)))
         self.preview.setAccessibleName(self.name.text() + " preview")
         self.changed()
 

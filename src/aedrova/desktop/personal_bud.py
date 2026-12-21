@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFormLayout,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -78,21 +79,26 @@ class PersonalBud(QDialog):
         layout.setContentsMargins(22, 18, 22, 20)
         self.setStyleSheet("""
             QToolButton { border: 2px solid transparent; border-radius: 18px;
-                background: palette(alternate-base); padding: 8px; color: palette(text); }
+                background: transparent; padding: 6px; color: palette(text); }
             QToolButton:hover, QToolButton:focus { border-color: palette(highlight); }
-            QToolButton:checked { border-color: #198c82; background: rgba(30,175,155,35); }
+            QToolButton:checked { border-color: palette(text); }
             QPushButton { padding: 7px 12px; border-radius: 10px; color: palette(text);
                 background: palette(alternate-base); }
-            QPushButton:default { background: #106b61; color: white; font-weight: bold; }
+            QPushButton:default { background: palette(text); color: palette(base);
+                font-weight: 600; border-radius: 18px; min-height: 22px; min-width: 144px; }
             QPushButton:disabled { background: transparent; color: palette(mid); }
             QPushButton:focus { border: 1px solid palette(highlight); }
+            QFrame#PersonalPreview {background:palette(alternate-base);border-radius:18px;}
+            QLineEdit#PersonalName {font-size:30px;font-weight:600;border:none;
+                padding:6px;background:transparent;}
+            QLineEdit#PersonalName:focus {background:palette(base);border-radius:10px;}
             QLineEdit, QComboBox { min-height: 26px; }
         """)
         self.progress = QLabel()
         layout.addWidget(self.progress)
         self.pages = QStackedWidget()
         layout.addWidget(self.pages)
-        self.resize(600, 530)
+        self.resize(760, 560)
 
         def page(title, description):
             widget = QWidget()
@@ -119,39 +125,78 @@ class PersonalBud(QDialog):
         hero = QLabel()
         hero.setAlignment(Qt.AlignCenter)
         hero.setPixmap(portrait(settings["character"], settings["color"]).pixmap(190, 190))
-        welcome.addWidget(hero)
-        identity = page("Make it yours", "Your character can use any combination of skills.")
-        gallery = QHBoxLayout()
-        identity.addLayout(gallery)
-        self.hero = QLabel()
-        self.hero.setAlignment(Qt.AlignCenter)
-        gallery.addWidget(self.hero, 1)
+        welcome.insertWidget(0, hero)
+        for i in (1, 2):
+            welcome.itemAt(i).widget().setAlignment(Qt.AlignCenter)
+        identity = QWidget()
+        self.pages.addWidget(identity)
+        gallery = QHBoxLayout(identity)
+        gallery.setSpacing(22)
+        options = QVBoxLayout()
+        gallery.addLayout(options, 3)
+        title = QLabel("Customize your Bud")
+        title.setStyleSheet("font-size:23px;font-weight:600")
+        options.addWidget(title)
+        options.addSpacing(14)
+        options.addWidget(QLabel("Characters"))
         row = QGridLayout()
-        gallery.addLayout(row)
+        options.addLayout(row, 1)
         self.group = QButtonGroup(self)
         for i, character in enumerate(CHARACTERS):
             card = QToolButton()
             card.setText(character)
-            card.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            card.setIconSize(QSize(78, 78))
+            card.setAccessibleName(character)
+            card.setToolTip(character)
+            card.setToolButtonStyle(Qt.ToolButtonIconOnly)
+            card.setIconSize(QSize(80, 80))
+            card.setCursor(Qt.PointingHandCursor)
             card.setCheckable(True)
             self.group.addButton(card, i)
             card.setChecked(character == settings["character"])
-            row.addWidget(card, i // 3, i % 3)
-        form = QFormLayout()
-        identity.addLayout(form)
-        self.color = QComboBox()
+            row.addWidget(card, i // 3, i % 3, Qt.AlignCenter)
+        options.addWidget(QLabel("Color"))
+        swatches = QHBoxLayout()
+        options.addLayout(swatches)
+        self.color = QComboBox(identity)
+        self.color.hide()
         self.color.addItems(list(COLORS))
         self.color.setCurrentText(settings["color"])
+        self.swatches = {}
+        for name, value in COLORS.items():
+            chip = QToolButton()
+            chip.setFixedSize(38, 38)
+            chip.setToolTip(name)
+            chip.setAccessibleName(name)
+            chip.setCheckable(True)
+            chip.setCursor(Qt.PointingHandCursor)
+            chip.setStyleSheet(f"""
+                QToolButton {{background:{value};border-radius:19px;border:3px solid transparent;}}
+                QToolButton:checked {{border-color:palette(text);}}
+                QToolButton:focus {{border-color:palette(highlight);}}
+            """)
+            chip.clicked.connect(lambda _, key=name: self.select_color(key))
+            swatches.addWidget(chip)
+            self.swatches[name] = chip
+        swatches.addStretch()
+        panel = QFrame()
+        panel.setObjectName("PersonalPreview")
+        gallery.addWidget(panel, 2)
+        preview = QVBoxLayout(panel)
+        preview.setContentsMargins(14, 30, 14, 30)
+        self.name = QLineEdit(settings["name"])
+        self.name.setObjectName("PersonalName")
+        self.name.setAccessibleName("Bud name")
+        self.name.setAlignment(Qt.AlignCenter)
+        self.name.setMaxLength(40)
+        preview.addWidget(self.name)
+        self.hero = QLabel()
+        self.hero.setAlignment(Qt.AlignCenter)
+        preview.addWidget(self.hero, 1)
         self.color.currentTextChanged.connect(self.preview)
         self.group.buttonToggled.connect(
             lambda _, checked: self.preview(self.color.currentText()) if checked else None
         )
         self.preview(self.color.currentText())
-        form.addRow("&Accent", self.color)
-        self.name = QLineEdit(settings["name"])
-        self.name.setMaxLength(40)
-        form.addRow("&Name", self.name)
         self.notes = QPlainTextEdit()
         self.notes.setPlainText(settings["instructions"])
         self.notes.setMaximumHeight(70)
@@ -270,7 +315,13 @@ class PersonalBud(QDialog):
         self.pages.setCurrentIndex(0 if onboarding else 1)
         update()
 
+    def select_color(self, color):
+        self.color.setCurrentText(color)
+        self.swatches[color].setChecked(True)
+
     def preview(self, color):
+        for key, chip in self.swatches.items():
+            chip.setChecked(key == color)
         name = self.group.checkedButton().text()
         self.hero.setPixmap(portrait(name, color).pixmap(172, 172))
         self.hero.setAccessibleName(name + " preview")

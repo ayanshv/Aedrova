@@ -196,7 +196,7 @@ class BudTaskView(QWidget):
         card.addLayout(actions)
         self.approval_card.hide()
         holder = QHBoxLayout()
-        holder.setContentsMargins(74, 0, 20, 4)
+        holder.setContentsMargins(4, 0, 20, 4)
         holder.addWidget(self.approval_card)
         layout.addLayout(holder)
         self.note = label("", "muted", wrap=True)

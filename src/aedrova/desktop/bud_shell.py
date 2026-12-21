@@ -173,9 +173,9 @@ class BudNav(QFrame):
         self.dot_phase = False
         column = QVBoxLayout(self)
         column.setContentsMargins(10, 10, 10, 10)
-        column.setSpacing(2)
+        column.setSpacing(6)
 
-        top = QHBoxLayout()
+        top = self.top = QHBoxLayout()
         self.back = NavButton("back", "Workspace")
         self.back.setToolTip("Back to your workspace channels")
         self.back.clicked.connect(shell.leave)
@@ -210,6 +210,10 @@ class BudNav(QFrame):
         self.pill.setObjectName("BudPill")
         self.pill.setAccessibleName("Bud status")
         self.pill.hide()
+        self.indicator = QLabel()
+        self.indicator.setFixedSize(8, 8)
+        self.indicator.hide()
+        names.addWidget(self.indicator, 0, Qt.AlignCenter)
         names.addWidget(self.name)
         names.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignLeft)
         who.addLayout(names, 1)
@@ -247,23 +251,25 @@ class BudNav(QFrame):
         self.pulse = QTimer(self)
         self.pulse.setInterval(900)
         self.pulse.timeout.connect(self.beat)
+        self.toggle_collapsed()
 
     # -- look -------------------------------------------------------------------------
     def restyle(self):
         t = tokens(self.shell.dark)
+        rail = t["side"] if self.shell.dark else "#E6E6E7"
         self.setStyleSheet(f"""
-          QFrame#BudNav {{background:{t['side']};border-right:1px solid {t['line']};}}
-          QFrame#BudNav QLabel {{background:transparent;color:{t['text']};}}
-          QLabel#BudSection {{color:{t['muted']};font-size:11px;font-weight:600;
+          QFrame#BudNav {{background:{rail};border-right:1px solid {t["line"]};}}
+          QFrame#BudNav QLabel {{background:transparent;color:{t["text"]};}}
+          QLabel#BudSection {{color:{t["muted"]};font-size:11px;font-weight:600;
             padding:0 8px 4px 8px;}}
-          QLabel#BudEmpty {{color:{t['muted']};font-size:13px;padding:4px 8px;}}
-          QLabel#BudPill {{color:{t['text']};font-size:11px;font-weight:500;
-            border:1px solid {t['line']};border-radius:9px;padding:1px 8px;}}
-          QFrame#BudNav QPushButton {{background:transparent;color:{t['text']};border:0;
+          QLabel#BudEmpty {{color:{t["muted"]};font-size:13px;padding:4px 8px;}}
+          QLabel#BudPill {{color:{t["text"]};font-size:11px;font-weight:500;
+            border:1px solid {t["line"]};border-radius:9px;padding:1px 8px;}}
+          QFrame#BudNav QPushButton {{background:transparent;color:{t["text"]};border:0;
             border-radius:8px;text-align:left;padding:0 8px;font-size:14px;}}
-          QFrame#BudNav QPushButton:hover {{background:{t['hover']};}}
-          QFrame#BudNav QPushButton:focus {{border:1px solid {t['muted']};}}
-          QFrame#BudNav QPushButton[current="true"] {{background:{t['active']};}}
+          QFrame#BudNav QPushButton:hover {{background:{t["hover"]};}}
+          QFrame#BudNav QPushButton:focus {{border:1px solid {t["muted"]};}}
+          QFrame#BudNav QPushButton[current="true"] {{background:{t["active"]};}}
         """)
         ink = t["text"]
         for key, item in self.items.items():
@@ -293,34 +299,40 @@ class BudNav(QFrame):
     def refresh_status(self):
         found = status_for(self.shell.chat)
         if found is None:
+            self.indicator.hide()
             self.pill.hide()
             self.pulse.stop()
-            self.avatar.setGraphicsEffect(None)
+            self.indicator.setGraphicsEffect(None)
             return
         label, colour, pulsing = found
-        self.pill.setText("●  " + label if not self.collapsed else "●")
+        self.pill.setText("●  " + label)
+        self.indicator.setStyleSheet(f"background:{colour};border-radius:4px;")
+        self.indicator.setToolTip(label)
+        self.indicator.setAccessibleName(label)
+        self.indicator.setVisible(self.collapsed)
         self.pill.setStyleSheet(
             f"QLabel#BudPill{{color:{colour};border:1px solid {colour};"
             "border-radius:9px;padding:1px 8px;font-size:11px;font-weight:500;}"
         )
-        self.pill.show()
+        self.pill.setVisible(not self.collapsed)
         self.pill.setAccessibleName("Bud status: " + label)
         reduced = getattr(self.shell.window, "reduced_motion", False)
-        if pulsing and not reduced:
+        if pulsing and not reduced and self.collapsed:
             if not self.pulse.isActive():
                 self.pulse.start()
         else:
             self.pulse.stop()
+            self.indicator.setGraphicsEffect(None)
 
     def beat(self):
-        """A slow breath on the avatar while the Bud works; never a spinner."""
+        """Pulse only the compact task indicator while work is in progress."""
         from PySide6.QtWidgets import QGraphicsOpacityEffect
 
         self.dot_phase = not self.dot_phase
-        effect = self.avatar.graphicsEffect()
+        effect = self.indicator.graphicsEffect()
         if not isinstance(effect, QGraphicsOpacityEffect):
-            effect = QGraphicsOpacityEffect(self.avatar)
-            self.avatar.setGraphicsEffect(effect)
+            effect = QGraphicsOpacityEffect(self.indicator)
+            self.indicator.setGraphicsEffect(effect)
         animation = QPropertyAnimation(effect, b"opacity", effect)
         animation.setDuration(900)
         animation.setStartValue(effect.opacity())
@@ -379,6 +391,7 @@ class BudNav(QFrame):
         reduced = getattr(self.shell.window, "reduced_motion", False)
         self.set_collapsed_text()
         self.fold.setToolTip("Expand sidebar" if self.collapsed else "Collapse sidebar")
+        self.fold.setAccessibleName(self.fold.toolTip())
         if reduced or not self.isVisible():
             self.setFixedWidth(target)
             return
@@ -397,6 +410,12 @@ class BudNav(QFrame):
             if button is self.fold:
                 continue
             button.setText("" if self.collapsed else button.full_text)
+        direction = QHBoxLayout.Direction
+        self.top.setDirection(direction.TopToBottom if self.collapsed else direction.LeftToRight)
+        self.identity.layout().setContentsMargins(0 if self.collapsed else 6, 4, 0, 4)
+        self.identity.layout().setDirection(
+            direction.TopToBottom if self.collapsed else direction.LeftToRight
+        )
         self.name.setVisible(not self.collapsed)
         self.recent_title.setVisible(not self.collapsed)
         for label in self.findChildren(QLabel, "BudEmpty"):

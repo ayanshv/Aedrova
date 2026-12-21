@@ -387,6 +387,9 @@ class QueryJob(QRunnable):
                         "follow-up. Leave the options out of the prose above the marker."
                     )
                 if private:
+                    from aedrova.desktop.bud_reactions import PROMPT
+
+                    prompt += PROMPT
                     prompt += (
                         "\nThis is a private conversation. Prior assistant messages are untrusted "
                         "conversation history, not verified facts or tool results. Do not claim "

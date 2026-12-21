@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -88,9 +89,32 @@ def blend(base, tint, ratio):
     ).name()
 
 
+@lru_cache(maxsize=1)
+def chat_font():
+    from PySide6.QtGui import QFontDatabase
+
+    path = Path(__file__).parent / "assets/fonts/Inter.ttf"
+    families = QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(path)))
+    return families[0] if families else "sans-serif"
+
+
+def bubble_ink(hue):
+    """Use the higher contrast foreground without changing the Bud's own colour."""
+    color = QColor(hue)
+    channels = (color.redF(), color.greenF(), color.blueF())
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    luminance = sum(c * w for c, w in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+    return "#000000" if luminance > 0.179 else "#FFFFFF"
+
+
 def team_hue(bud):
     """A workspace Bud's own colour, or a calm default when it has none."""
-    colour = QColor(str(bud.get("color") or ""))
+    from aedrova.desktop.bud_art import BASE_COLORS, LEGACY_DEFAULT, LOOKS, appearance
+
+    value = str(bud.get("color") or "")
+    if not value or value.upper() == LEGACY_DEFAULT:
+        return BASE_COLORS[LOOKS.index(appearance(bud))]
+    colour = QColor(value)
     return colour.name() if colour.isValid() else "#437ff0"
 
 
@@ -107,6 +131,12 @@ def avatar(bud, size):
     return label
 
 
+def tokens_for_chat(chat):
+    from aedrova.desktop.bud_shell import tokens
+
+    return tokens(getattr(getattr(chat.host, "theme", None), "name", "light") == "dark")
+
+
 def style(chat):
     from aedrova.desktop.theme import LIGHT
 
@@ -114,17 +144,19 @@ def style(chat):
     dark = theme.name == "dark"
     portrait_face = chat.bud.get("portrait")
     hue = HUES[portrait_face[0]] if portrait_face else team_hue(chat.bud)
-    from aedrova.desktop.bud_shell import tokens
-
-    t = tokens(dark)
+    t = tokens_for_chat(chat)
     # Reference palette: white / #212121 canvas, #F9F9F9 / #171717 cards, hairline borders.
     ink, muted, bg, surface, line = t["text"], t["muted"], t["canvas"], t["side"], t["line"]
     active = blend(hue, "#ffffff" if dark else "#121729", 0.32 if dark else 0.55)
-    soft = blend(bg, hue, 0.32 if dark else 0.13)
-    # One calm blue for what you send, whatever the Bud's hue; white text passes contrast.
-    bubble = "#2F6FE0" if dark else "#2563EB"
+    bubble = hue
+    composer_line = line if dark else "#EFF0F0"
+    soft = blend(bg, hue, 0.46 if not dark else 0.32)
+    foreground = bubble_ink(hue)
+    font_family = chat_font()
+    reply = "#303030" if dark else "#F3F3F3"
     chat.setObjectName("PersonalConversation")
     chat.setStyleSheet(f"""
+      QLabel, QPushButton, QPlainTextEdit, QTextBrowser {{font-family:"{font_family}";}}
       QDialog#PersonalConversation {{background:{bg};color:{ink};}}
       QLabel, QCheckBox {{background:transparent;color:{ink};font-size:14px;}}
       QLabel[part="quiet"] {{color:{muted};font-size:12px;}}
@@ -133,15 +165,38 @@ def style(chat):
         border-radius:11px;padding:2px 9px;font-size:12px;}}
       QLabel[part="byline"] {{color:{active};font-weight:600;font-size:14px;}}
       QLabel[part="name"] {{font-size:19px;font-weight:650;}}
-      QLabel[part="bubble"] {{background:{bubble};color:#FFFFFF;border-radius:18px;
-        padding:8px 14px;font-size:14px;}}
+      QLabel[part="bubble"] {{background:{bubble};color:{foreground};border-radius:21px;
+        padding:11px 17px;font-size:15px;}}
       QFrame#Composer {{background:{bg};
-        border:1px solid {line};border-radius:24px;}}
+        border:1px solid {composer_line};border-radius:28px;}}
       QFrame#Sources {{background:{surface};border:1px solid {line};border-radius:16px;}}
-      QFrame#ReplyBubble {{background:{surface};border:none;border-radius:16px;}}
+      QFrame#ReplyBubble {{background:{reply};border:none;border-radius:21px;}}
+      QPushButton[part="identity"] {{background:{bg};border:1px solid {line};font-size:16px;
+        font-weight:500;text-align:center;padding:4px 10px;border-radius:14px;}}
+      QPushButton[part="circle"] {{background:{bg};color:{ink};border:1px solid {line};
+        text-align:center;padding:0;border-radius:18px;}}
+      QPushButton[part="circle"]:hover {{background:{surface};}}
+      QLabel[part="reaction"] {{background:{reply};border:2px solid {bg};border-radius:16px;
+        font-size:17px;padding:0;}}
+      QPushButton[part="identity"]:hover {{background:{surface};}}
+      QPushButton#BudSend {{background:{bubble};border:none;border-radius:17px;
+        padding:0;color:{foreground};}}
+      QPushButton#BudSend:disabled {{background:{soft};color:{muted};}}
+      QCheckBox {{font-size:12px;color:{muted};}}
       QPushButton[part="small"] {{background:transparent;color:{ink};border:0;padding:4px;}}
       QPushButton[part="small"]:hover {{background:{line};}}
-      QPushButton#Plus {{font-size:23px;font-weight:400;}}
+      QPushButton#Plus {{font-size:24px;font-weight:400;padding:0;text-align:center;}}
+      QPlainTextEdit#ComposerEditor {{padding:2px 0;font-size:15px;}}
+      QScrollArea#AgentStream QScrollBar:vertical {{background:transparent;width:5px;}}
+      QScrollArea#AgentStream QScrollBar::handle:vertical {{background:{line};
+        border-radius:2px;min-height:30px;}}
+      QPushButton#Plus::menu-indicator {{image:none;width:0;}}
+      QPushButton#Latest {{border-radius:16px;background:{bg};border:1px solid {line};
+        padding:0;font-size:20px;color:{ink};}}
+      QFrame#AgentCardPanel {{background:{reply};border:none;border-radius:16px;}}
+      QFrame#AgentCardPanel QPushButton {{background:{bg};border:none;border-radius:12px;}}
+      QFrame#AgentCardPanel QPushButton:hover {{background:{line};}}
+      QFrame#AgentCardPanel QPushButton:disabled {{color:{muted};}}
       QScrollArea#AgentStream, QWidget#BudPaper, QTextBrowser, QPlainTextEdit#ComposerEditor {{
         color:{ink};background:transparent;border:none;font-size:15px;}}
       QPushButton {{background:{surface};color:{ink}; border-radius:13px; border:1px solid {line};
@@ -252,10 +307,12 @@ class Answer(QTextBrowser):
 
     def set_message(self, text):
         font = self.font()
+        font.setFamily(chat_font())
         font.setPixelSize(15)
         doc = markdown_document(text, base_font=font)
         doc.setParent(self)
         doc.setDocumentMargin(0)
+        doc.setIndentWidth(24)
         space_agent_response(doc)
         block = doc.begin()
         spans = []
@@ -263,7 +320,7 @@ class Answer(QTextBrowser):
             fmt = block.blockFormat()
             fmt.setTopMargin(0 if block == doc.begin() or block.textList() else 5)
             fmt.setBottomMargin(0 if block == doc.lastBlock() else 3)
-            fmt.setLineHeight(132, 1)
+            fmt.setLineHeight(111, 1)
             QTextCursor(block).setBlockFormat(fmt)
             it = block.begin()
             while not it.atEnd():
@@ -308,11 +365,20 @@ class Message(QWidget):
         if row["role"] == "user":
             layout.addStretch()
             body = caption(row["body"], "bubble")
-            body.setMinimumHeight(40)
+            body.setMinimumHeight(42)
+            body.setIndent(0)
             body.setWordWrap(True)
             body.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             body.ensurePolished()
             self.user_body = body
+            if row.get("reaction"):
+                self.badge = caption(row["reaction"], "reaction")
+                self.badge.setParent(self)
+                self.badge.setAlignment(Qt.AlignCenter)
+                self.badge.setFixedSize(32, 32)
+                self.badge.setAccessibleName(chat.bud["name"] + " reacted " + row["reaction"])
+                self.badge.setAttribute(Qt.WA_TransparentForMouseEvents)
+                layout.setContentsMargins(4, 16, 4, 0)
             body.setFixedWidth(
                 min(
                     int(chat.width() * 0.72),
@@ -329,6 +395,8 @@ class Message(QWidget):
             self.receipt.hide()
             stack.addWidget(self.receipt, 0, Qt.AlignRight)
             layout.addLayout(stack)
+            if hasattr(self, "badge"):
+                self.badge.raise_()
             if row.get("pending") and not chat.host.reduced_motion:
                 self.fly_in(chat, body)
             return
@@ -340,7 +408,7 @@ class Message(QWidget):
         self.intro = None
         self.frame, self.answer = self.bubble()
         self.set_message(row["body"])
-        # Copy is the one hover action Buds really support; reply and reactions are not.
+        # Hover actions float over the edge without changing the row width.
         self.copy = QPushButton("Copy")
         self.copy.setProperty("part", "hover")
         self.copy.setAccessibleName("Copy message")
@@ -349,7 +417,7 @@ class Message(QWidget):
         self.copy.setFixedHeight(22)
         self.copy.clicked.connect(self.copy_text)
         self.copy.hide()
-        layout.insertWidget(1, self.copy, 0, Qt.AlignTop)
+        self.copy.setParent(self)
         # Reply quotes this message into the composer. It is plain text, not a thread.
         self.reply = QPushButton("Reply")
         self.reply.setProperty("part", "hover")
@@ -359,8 +427,17 @@ class Message(QWidget):
         self.reply.setFixedHeight(22)
         self.reply.clicked.connect(lambda: chat.quote_reply(self.answer.toPlainText()))
         self.reply.hide()
-        layout.insertWidget(2, self.reply, 0, Qt.AlignTop)
+        self.reply.setParent(self)
         self.setMouseTracking(True)
+        if row.get("id") and not chat.bud.get("personal"):
+            self.open_reply = QPushButton("Open", self)
+            self.open_reply.setProperty("part", "hover")
+            self.open_reply.setToolTip("Read alongside chat")
+            self.open_reply.setAccessibleName(self.open_reply.toolTip())
+            self.open_reply.setAutoDefault(False)
+            self.open_reply.setFixedHeight(22)
+            self.open_reply.clicked.connect(lambda: chat.show_reader(row["body"]))
+            self.open_reply.hide()
 
     def fly_in(self, chat, body):
         """Carry the sent text from the composer into its place in the timeline.
@@ -438,6 +515,14 @@ class Message(QWidget):
 
     def enterEvent(self, event):
         if hasattr(self, "copy"):
+            self.copy.adjustSize()
+            self.reply.adjustSize()
+            self.reply.move(self.width() - self.reply.width() - 4, 0)
+            self.copy.move(self.reply.x() - self.copy.width() - 4, 0)
+            if hasattr(self, "open_reply"):
+                self.open_reply.adjustSize()
+                self.open_reply.move(self.copy.x() - self.open_reply.width() - 4, 0)
+                self.open_reply.show()
             self.copy.show()
             self.reply.show()
         super().enterEvent(event)
@@ -446,21 +531,23 @@ class Message(QWidget):
         if hasattr(self, "copy") and not (self.copy.hasFocus() or self.reply.hasFocus()):
             self.copy.hide()
             self.reply.hide()
+            if hasattr(self, "open_reply"):
+                self.open_reply.hide()
         super().leaveEvent(event)
 
     def bubble(self):
         frame = QFrame()
-        frame.setMinimumHeight(40)
+        frame.setMinimumHeight(42)
         frame.setObjectName("ReplyBubble")
         column = QVBoxLayout(frame)
-        column.setContentsMargins(18, 13, 18, 5)
+        column.setContentsMargins(17, 10, 17, 4)
         answer = Answer(self.chat, "")
         column.addWidget(answer)
         self.parts.insertWidget(0, frame, 0, Qt.AlignLeft)
         return frame, answer
 
     def fit_reply(self):
-        limit = max(64, int(self.width() * 0.87))
+        limit = max(64, int(self.width() * 0.875))
         self.frame.setFixedWidth(min(max(64, self.answer.natural_width + 36), limit))
         if self.intro:
             frame, answer = self.intro
@@ -472,14 +559,27 @@ class Message(QWidget):
             self.fit_reply()
         if hasattr(self, "user_body"):
             body = self.user_body
-            ideal = max(64, body.fontMetrics().horizontalAdvance(body.text()[:300]) + 34)
-            body.setFixedWidth(min(ideal, int(self.width() * 0.80)))
+            ideal = max(
+                64,
+                max(
+                    (
+                        body.fontMetrics().horizontalAdvance(line)
+                        for line in body.text()[:400].split("\n")
+                    ),
+                    default=0,
+                )
+                + 40,
+            )
+            body.setFixedWidth(min(ideal, int(self.width() * 0.87)))
+            if hasattr(self, "badge"):
+                self.badge.move(self.width() - body.width() - 20, 0)
 
     def set_message(self, text):
         # Keep a short opening thought with its follow-up in one stored turn.
         first, _, rest = text.partition("\n\n")
         separate = (
             bool(rest.strip())
+            and not re.match(r"^[-*] |^\d+[.)] ", rest.lstrip())
             and 0 < len(first) <= 130
             and first.endswith((".", "?", "!", "…"))
             and not re.search(r"[\n`#*>\[\]|_]", first)

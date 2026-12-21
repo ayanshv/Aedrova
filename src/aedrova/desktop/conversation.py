@@ -2300,9 +2300,10 @@ class MessageEditor(QPlainTextEdit):
 class Composer(QFrame):
     submitted = Signal(str)
 
-    def __init__(self, parent=None, *, thread=False):
+    def __init__(self, parent=None, *, thread=False, inline=False):
         super().__init__(parent)
         self.setObjectName("Composer")
+        self.inline = inline
         self.thread = thread
         self.agent_name = "Aedrova"
         self.ai_teammates = []
@@ -2356,7 +2357,8 @@ class Composer(QFrame):
         self.context_hint.hide()
         layout.addWidget(self.context_hint)
         layout.addWidget(self.suggestion)
-        layout.addWidget(self.editor)
+        if not inline:
+            layout.addWidget(self.editor)
         self.message_limit = QLabel("Limit: 10,000 characters")
         self.message_limit.setProperty("role", "muted")
         self.message_limit.hide()
@@ -2382,7 +2384,13 @@ class Composer(QFrame):
         from aedrova.desktop.model_picker import ModelPicker
 
         self.models = ModelPicker()
-        bottom.addStretch()
+        if inline:
+            self.inline_row = bottom
+            layout.setContentsMargins(10, 9, 10, 9)
+            bottom.addWidget(self.editor, 1)
+            self.editor.setFixedHeight(36)
+        else:
+            bottom.addStretch()
         bottom.addWidget(self.models)
         bottom.addSpacing(2)
         self.send = SpringButton("Reply" if thread else "Send")
@@ -2397,7 +2405,7 @@ class Composer(QFrame):
         self.editor.textChanged.connect(self._changed)
         bottom.addWidget(self.send)
         layout.addLayout(bottom)
-        layout.insertWidget(layout.indexOf(self.editor) + 1, self.command_cue)
+        layout.insertWidget(0 if inline else layout.indexOf(self.editor) + 1, self.command_cue)
         from aedrova.desktop.icons import assign
 
         assign(self.mention, "mention")
@@ -2468,7 +2476,7 @@ class Composer(QFrame):
         text = (
             lines * editor.fontMetrics().lineSpacing() + 2 * editor.document().documentMargin() + 2
         )
-        height = max(48, ceil(text) + chrome)
+        height = max(36 if self.inline else 48, ceil(text) + chrome)
         if editor.height() != height:
             editor.setFixedHeight(height)
 

@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
     QHBoxLayout,
+    QMenu,
+    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -88,10 +90,12 @@ class BudChat(AppDialog):
         root.addWidget(self.main, 1)
         self.root_layout = root
         self.rail = None
+        self.reader = None
+        self.latest_reply = ""
         layout = QVBoxLayout(self.main)
         self.main_layout = layout
         layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(14)
+        layout.setSpacing(8)
         header = QHBoxLayout()
         companion.style(self)
         from aedrova.desktop.ai_teammates import Character
@@ -118,21 +122,21 @@ class BudChat(AppDialog):
         else:
             # Dots-style header: the Bud centred, actions to the right. The name opens the
             # profile rail without leaving the conversation.
-            avatar.setFixedSize(56, 52)
-            left, right = QWidget(), QWidget()
+            avatar.setFixedSize(82, 82)
+            right = QWidget()
             self.team_right = QHBoxLayout(right)
-            self.team_right.setContentsMargins(0, 0, 0, 0)
+            self.team_right.setContentsMargins(0, 16, 0, 0)
+            self.team_right.setAlignment(Qt.AlignTop)
             self.team_right.setSpacing(6)
             self.team_right.addStretch()
-            centre = QVBoxLayout()
-            centre.setSpacing(4)
+            centre = self.identity_layout = QVBoxLayout()
+            centre.setSpacing(0)
             centre.addWidget(avatar, 0, Qt.AlignHCenter)
-            self.name_button = button(
-                bud["name"] + "  ›", "Open " + bud["name"] + "’s profile", "outline"
-            )
+            self.name_button = button(bud["name"], "Open " + bud["name"] + "’s profile", "outline")
             self.name_button.clicked.connect(self.toggle_rail)
-            centre.addWidget(self.name_button, 0, Qt.AlignHCenter)
-            header.addWidget(left, 1)
+            self.name_button.setProperty("part", "identity")
+            centre.addWidget(self.name_button)
+            header.addStretch(1)
             header.addLayout(centre)
             header.addWidget(right, 1)
         bar = header if bud.get("personal") else self.team_right
@@ -156,6 +160,17 @@ class BudChat(AppDialog):
             missions = button("Missions", role="outline")
             missions.clicked.connect(lambda: self.missions())
             bar.addWidget(missions)
+        if not bud.get("personal"):
+            from aedrova.desktop.bud_shell import line_icon
+
+            self.preview_action = button("", "Open latest reply alongside chat", "outline")
+            self.preview_action.setToolTip(self.preview_action.accessibleName())
+            self.preview_action.setIcon(line_icon("panel", companion.tokens_for_chat(self)["text"]))
+            self.preview_action.setProperty("part", "circle")
+            self.preview_action.setFixedSize(36, 36)
+            self.preview_action.clicked.connect(self.show_reader)
+            self.preview_action.hide()
+            bar.addWidget(self.preview_action)
         settings = button("Configure", "Configure " + bud["name"], "outline")
         settings.clicked.connect(self.configure)
         bar.addWidget(settings)
@@ -169,20 +184,23 @@ class BudChat(AppDialog):
         close.clicked.connect(self.reject)
         bar.addWidget(close)
         if True:
-            from aedrova.desktop.icons import assign
+            from aedrova.desktop.icons import assign, icon
 
             for control, key, description in (
                 (settings, "settings", "Configure"),
                 (close, "close", "Close"),
             ):
                 control.setText("")
-                control.setFixedSize(28, 28)
-                control.setProperty("part", "small")
+                size = 28 if bud.get("personal") else 36
+                control.setFixedSize(size, size)
+                control.setProperty("part", "small" if bud.get("personal") else "circle")
                 control.setToolTip(description)
                 assign(control, key)
+                control.setIcon(icon(key, companion.tokens_for_chat(self)["text"]))
             if bud.get("personal"):
                 missions.setProperty("part", "small")
-        layout.addLayout(header)
+        if bud.get("personal"):
+            layout.addLayout(header)
         layout.addWidget(
             label(
                 "Only you · Saved to your account · Replies use your AI provider",
@@ -200,6 +218,9 @@ class BudChat(AppDialog):
             "approved meeting transcripts may be sent to your AI provider."
         )
         layout.addWidget(self.workspace_context)
+        if not bud.get("personal"):
+            self.workspace_context.hide()
+            self.workspace_context.toggled.connect(self.workspace_context.setVisible)
         if bud.get("personal"):
             from PySide6.QtWidgets import QComboBox
 
@@ -242,11 +263,15 @@ class BudChat(AppDialog):
         content.setObjectName("BudPaper")
         self.feed.setFrameShape(QScrollArea.NoFrame)
         self.rows = QVBoxLayout(content)
-        self.rows.setContentsMargins(0, 4, 8, 4)
+        self.rows.setContentsMargins(0, 4, 0, 4)
         self.rows.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.rows.setSpacing(24)
+        self.rows.setSpacing(10)
         self.feed.setWidget(content)
         layout.addWidget(self.feed, 1)
+        if not bud.get("personal"):
+            from aedrova.desktop.bud_chrome import ConversationTop
+
+            self.top = ConversationTop(self, header)
         if bud.get("personal"):
             self.activity = companion.Activity(self)
             self.mission_note = companion.caption("", "quiet")
@@ -262,6 +287,7 @@ class BudChat(AppDialog):
         self.work_notes = WorkNotes()
         layout.addWidget(self.work_notes)
         self.status = label("", "muted", wrap=True)
+        self.status.setProperty("part", "quiet")
         layout.addWidget(self.status)
         actions = QHBoxLayout()
         self.retry = button("Retry", role="outline")
@@ -290,15 +316,42 @@ class BudChat(AppDialog):
             self.mode_changed()
             self.status.setProperty("part", "quiet")
         else:
-            self.composer = Composer(self)
+            self.composer = Composer(self, inline=True)
+            self.composer.send.setObjectName("BudSend")
+            self.composer.send.setIcon(icon("send", companion.bubble_ink(self.send_colors[0])))
+            self.composer.send_mode = "send"
+            self.composer.editor.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.composer.editor.document().setDocumentMargin(5)
+            from PySide6.QtGui import QColor
+            from PySide6.QtWidgets import QGraphicsDropShadowEffect
+
+            shadow = QGraphicsDropShadowEffect(self.composer)
+            shadow.setBlurRadius(18)
+            shadow.setOffset(0, 2)
+            shadow.setColor(QColor(0, 0, 0, 18))
+            self.composer.setGraphicsEffect(shadow)
             self.composer.set_agent_name(bud["name"])
             # Approval mode and model choice do nothing in a private Bud chat: hide them
             # rather than imply a control that has no effect.
             self.composer.permissions.hide()
             self.composer.models.hide()
             self.composer.command_cue.hide()
-            self.composer.editor.setPlaceholderText("Ask " + bud["name"] + " anything…")
+            self.composer.editor.setPlaceholderText("Send a message")
             self.composer.mention.hide()
+            self.add_context_menu()
+            layout.removeWidget(self.workspace_context)
+            layout.addWidget(self.workspace_context)
+            self.jump = QPushButton("↓", self.feed.viewport())
+            self.jump.setObjectName("Latest")
+            self.jump.setFixedSize(32, 32)
+            self.jump.setAutoDefault(False)
+            self.jump.setAccessibleName("Jump to latest message")
+            self.jump.setToolTip(self.jump.accessibleName())
+            self.jump.clicked.connect(self.scroll_to_end)
+            self.jump.hide()
+            scroll = self.feed.verticalScrollBar()
+            scroll.valueChanged.connect(self.update_jump)
+            scroll.rangeChanged.connect(self.update_jump)
         self.composer.submitted.connect(self.send)
         layout.addWidget(self.composer)
         self.finished.connect(self.shutdown)
@@ -312,6 +365,37 @@ class BudChat(AppDialog):
             self.inbox_timer.timeout.connect(self.refresh_inbox)
             self.inbox_timer.start(30000)
         self.load()
+
+    def update_jump(self, *_):
+        bar = self.feed.verticalScrollBar()
+        view = self.feed.viewport()
+        self.jump.move((view.width() - 32) // 2, view.height() - 42)
+        self.jump.setVisible(
+            not getattr(self, "starting", True) and bar.maximum() - bar.value() > 80
+        )
+        self.jump.raise_()
+
+    def add_context_menu(self):
+        plus = QPushButton("+")
+        plus.setAutoDefault(False)
+        plus.setObjectName("Plus")
+        plus.setProperty("part", "small")
+        plus.setAccessibleName("Context and apps")
+        plus.setToolTip(plus.accessibleName())
+        plus.setFixedSize(30, 30)
+        menu = QMenu(plus)
+        menu.setToolTipsVisible(True)
+        action = menu.addAction(self.workspace_context.text())
+        action.setToolTip(self.workspace_context.toolTip())
+        action.setCheckable(True)
+        action.toggled.connect(self.workspace_context.setChecked)
+        self.workspace_context.toggled.connect(action.setChecked)
+        menu.addAction("Manage apps", self.configure)
+        menu.addAction("Activity and files", self.toggle_rail)
+        plus.setMenu(menu)
+        self.composer.inline_row.insertWidget(0, plus)
+        self.composer.context = plus
+        self.composer.inline_row.setSpacing(4)
 
     def refresh_inbox(self):
         if (
@@ -421,6 +505,32 @@ class BudChat(AppDialog):
 
         return Unsupported()
 
+    def close_reader(self):
+        if self.reader is not None:
+            self.root_layout.removeWidget(self.reader)
+            self.reader.hide()
+            self.reader.deleteLater()
+            self.reader = None
+            self.fit_column()
+
+    def show_reader(self, text=None):
+        from aedrova.desktop.bud_reader import ReplyReader
+
+        if self.reader is not None:
+            self.close_reader()
+            if not text:
+                return
+        if not self.current():
+            return
+        text = text or self.latest_reply
+        if not text:
+            return
+        if self.rail is not None:
+            self.close_rail()
+        self.reader = ReplyReader(self, text)
+        self.root_layout.addWidget(self.reader, 1)
+        self.fit_column()
+
     def toggle_rail(self, *_):
         """Open or close the profile rail beside the conversation; the chat stays visible."""
         from aedrova.desktop.bud_rail import WIDTH, BudRail
@@ -430,6 +540,7 @@ class BudChat(AppDialog):
             return
         if not self.current():
             return
+        self.close_reader()
         self.rail = BudRail(self, self.rail_source())
         self.rail.closed.connect(self.close_rail)
         self.rail.configure_requested.connect(self.configure)
@@ -471,14 +582,18 @@ class BudChat(AppDialog):
         animation.start()
 
     def fit_column(self):
-        """Embedded: keep the conversation in a centred column, never wider than 720."""
+        """Embedded: keep the conversation in a centred column, never wider than 740."""
         if not self.embedded:
             return
         from aedrova.desktop.bud_rail import WIDTH
 
         room = self.width() - (WIDTH if self.rail is not None else 0)
-        side = max(24, (room - 720) // 2)
-        self.main_layout.setContentsMargins(side, 16, side, 20)
+        if self.reader is not None:
+            room //= 2
+        side = max(16, (room - 740) // 2)
+        self.main_layout.setContentsMargins(side, 0, side, 14)
+        if hasattr(self, "jump"):
+            QTimer.singleShot(0, self, self.update_jump)
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
@@ -518,7 +633,7 @@ class BudChat(AppDialog):
         )
         self.setWindowTitle("Aedrova · " + self.bud["name"])
         if hasattr(self, "name_button"):
-            self.name_button.setText(self.bud["name"] + "  ›")
+            self.name_button.setText(self.bud["name"])
         self.avatar.config.update(
             name=self.bud["name"],
             color=self.bud["color"],
@@ -537,6 +652,13 @@ class BudChat(AppDialog):
         from aedrova.desktop.bud_dms import populate
 
         populate(self.host)
+        companion.style(self)
+        if not self.bud.get("personal"):
+            from aedrova.desktop.icons import icon
+
+            self.composer.send.setIcon(icon("send", companion.bubble_ink(self.send_colors[0])))
+        if getattr(self, "shell", None):
+            self.shell.nav.refresh()
         account.refresh()
 
     def close_rail(self):
@@ -889,10 +1011,20 @@ class BudChat(AppDialog):
             if pending
             else []
         )
-        self.rows.setAlignment(Qt.AlignBottom if visible else Qt.AlignTop)
+        self.rows.setAlignment(
+            Qt.AlignBottom if visible or not self.bud.get("personal") else Qt.AlignTop
+        )
         previous = None
         last_role = None
         new_shown = False
+        from aedrova.desktop.bud_reactions import timeline
+
+        visible = timeline(visible)
+        if hasattr(self, "preview_action"):
+            self.latest_reply = next(
+                (r["body"] for r in reversed(visible) if r["role"] == "assistant"), ""
+            )
+            self.preview_action.setVisible(bool(self.latest_reply))
         for row in visible:
             if row.get("created_at"):
                 stamp = datetime.fromisoformat(
@@ -912,8 +1044,8 @@ class BudChat(AppDialog):
                     new_shown = True
                     self.rows.addWidget(companion.new_divider())
             widget = companion.Message(self, row)
-            if last_role and last_role != row["role"]:
-                widget.layout().setContentsMargins(4, 14, 4, 0)
+            if last_role and last_role != row["role"] and not row.get("reaction"):
+                widget.layout().setContentsMargins(4, 7, 4, 0)
             last_role = row["role"]
             if last_role == "user":
                 self.last_user = widget
@@ -963,7 +1095,6 @@ class BudChat(AppDialog):
         stack = QVBoxLayout(page)
         stack.setContentsMargins(4, 8, 4, 12)
         stack.setSpacing(10)
-        stack.addSpacing(24)
         purpose = " ".join(str(purpose_from(self.bud.get("role")) or "").split())
         for text in (
             "Hi, I’m " + self.bud["name"] + ".",
@@ -972,8 +1103,8 @@ class BudChat(AppDialog):
             stack.addWidget(companion.Message(self, {"role": "assistant", "body": text}))
         holder = QHBoxLayout()
         holder.setContentsMargins(4, 0, 4, 0)
-        holder.addWidget(self.first_run_card())
-        holder.addStretch()
+        holder.addWidget(self.first_run_card(), 1)
+        holder.setAlignment(Qt.AlignLeft)
         stack.addLayout(holder)
         chips = QHBoxLayout()
         chips.setContentsMargins(4, 4, 4, 0)
@@ -998,9 +1129,7 @@ class BudChat(AppDialog):
             c for c in (self.bud.get("connections") or ()) if c.get("status") == "Connected"
         ]
         text = (
-            self.bud["name"]
-            + " can read from tools you choose, only after you sign in to each one. "
-            + "You can disconnect any time. Nothing is connected until you do it."
+            "Choose which apps " + self.bud["name"] + " can read. You can disconnect them anytime."
         )
         if connected:
             text = (
@@ -1013,13 +1142,13 @@ class BudChat(AppDialog):
             )
         note = companion.caption(text, "quiet")
         note.setWordWrap(True)
-        note.setFixedWidth(388)
+        note.setMaximumWidth(388)
         note.setMinimumHeight(note.heightForWidth(388))
         column.addWidget(note)
         choose = button("Choose apps", "Choose apps for " + self.bud["name"], "outline")
         choose.clicked.connect(self.configure)
         column.addWidget(choose, 0, Qt.AlignLeft)
-        card.setFixedWidth(420)
+        card.setMaximumWidth(420)
         return card
 
     def public_search(self):
@@ -1388,6 +1517,9 @@ class BudChat(AppDialog):
     def preview_reply(self, job, text):
         if not self.current() or self.job is not job or job.runner.cancelled.is_set():
             return
+        from aedrova.desktop.bud_reactions import split_reaction
+
+        _, text = split_reaction(text)
         if self.reply_preview is None:
             self.work_notes.clear()
             self.thinking.hide()

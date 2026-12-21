@@ -720,7 +720,15 @@ class DotDialog(AppDialog):
         # Hide the list first: hiding the panel moves focus, and a focused list with no
         # current row selects its first Bud, which would close this flow.
         self.programmatic += 1
-        for widget in (self.list, self.setup_panel, self.dots, self.new, self.capacity_note):
+        for widget in (
+            self.list,
+            self.setup_panel,
+            self.dots,
+            self.new,
+            self.capacity_note,
+            self.brand,
+            self.personal,
+        ):
             widget.hide()
         self.programmatic -= 1
         self.intro.start()
@@ -731,6 +739,8 @@ class DotDialog(AppDialog):
             return
         self.intro_active = False
         self.intro.hide_flow()
+        self.brand.show()
+        self.personal.show()
         self.setup_panel.show()
         self.new.show()
 
@@ -861,8 +871,6 @@ class DotDialog(AppDialog):
         self.exit_button.setText("Close" if self.current() else "Finish later")
         self.next.setAccessibleName(self.next.text())
         self.update_controls()
-        self.surface.set_active(True)
-        self.surface.set_stage(step)
         if getattr(self, "intro_active", False):
             self.setup_panel.hide()
             self.dots.hide()

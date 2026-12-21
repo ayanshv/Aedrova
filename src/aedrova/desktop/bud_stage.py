@@ -476,7 +476,9 @@ class BudStage(QWidget):
         paint_bud(
             painter,
             QRectF(x - size / 2, y - size / 2, size, size),
-            {"appearance": key},
+            {"appearance": key, "color": getattr(self, "tint", None) or ""}
+            if key == self.chosen
+            else {"appearance": key},
             blink=blink,
         )
         if self.scene == "pick":
