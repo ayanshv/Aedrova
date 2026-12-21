@@ -346,6 +346,16 @@ class Message(QWidget):
         self.copy.clicked.connect(self.copy_text)
         self.copy.hide()
         layout.insertWidget(1, self.copy, 0, Qt.AlignTop)
+        # Reply quotes this message into the composer. It is plain text, not a thread.
+        self.reply = QPushButton("Reply")
+        self.reply.setProperty("part", "hover")
+        self.reply.setAccessibleName("Reply to this message")
+        self.reply.setAutoDefault(False)
+        self.reply.setCursor(Qt.PointingHandCursor)
+        self.reply.setFixedHeight(22)
+        self.reply.clicked.connect(lambda: chat.quote_reply(self.answer.toPlainText()))
+        self.reply.hide()
+        layout.insertWidget(2, self.reply, 0, Qt.AlignTop)
         self.setMouseTracking(True)
 
     def fly_in(self, chat, body):
@@ -425,11 +435,13 @@ class Message(QWidget):
     def enterEvent(self, event):
         if hasattr(self, "copy"):
             self.copy.show()
+            self.reply.show()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        if hasattr(self, "copy") and not self.copy.hasFocus():
+        if hasattr(self, "copy") and not (self.copy.hasFocus() or self.reply.hasFocus()):
             self.copy.hide()
+            self.reply.hide()
         super().leaveEvent(event)
 
     def bubble(self):

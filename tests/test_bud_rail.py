@@ -169,3 +169,64 @@ def test_separator_and_new_divider():
     assert companion.separator(now, None).text() == "Today"
     assert companion.separator(now, now) is None
     assert companion.new_divider().accessibleName() == "New messages"
+
+
+def test_reply_quotes_into_composer(qtbot, tmp_path):
+    from datetime import UTC, datetime
+
+    window, service, dialog, history, calls = ready_chat(qtbot, tmp_path)
+    now = datetime.now(UTC).isoformat()
+    dialog.history = [
+        {"id": "1", "role": "assistant", "body": "Synthetic reply text", "created_at": now}
+    ]
+    dialog.render()
+    message = next(
+        dialog.rows.itemAt(i).widget()
+        for i in range(dialog.rows.count())
+        if type(dialog.rows.itemAt(i).widget()).__name__ == "Message"
+    )
+    message.reply.click()
+    assert dialog.composer.editor.toPlainText().startswith("> Synthetic reply text")
+
+
+def test_character_editor_saves_through_service_and_keeps_draft_on_failure(qtbot, tmp_path):
+    from aedrova.desktop.bud_character import CharacterEditor
+
+    window, service, dialog, history, calls = ready_chat(qtbot, tmp_path)
+    dialog.bud.update(instructions="keep", role="Builder")
+    sent = []
+    service.save_bud = lambda params: sent.append(params) or {"id": params["p_id"], "version": 2}
+    editor = CharacterEditor(dialog)
+    qtbot.addWidget(editor)
+    assert not editor.save.isEnabled()
+    editor.name.setText("Orbit")
+    editor.choose_look("designer")
+    editor.choose_color("#E85D9B")
+    assert editor.save.isEnabled()
+    saved = []
+    editor.saved.connect(saved.append)
+    editor.save.click()
+    qtbot.waitUntil(lambda: bool(saved))
+    assert sent[0]["p_name"] == "Orbit" and sent[0]["p_appearance"] == "designer"
+    assert sent[0]["p_instructions"] == "keep" and sent[0]["p_version"] == dialog.bud["version"]
+
+    def broken(params):
+        raise RuntimeError("down")
+
+    service.save_bud = broken
+    editor.name.setText("Orbit2")
+    editor.save.click()
+    qtbot.waitUntil(lambda: "kept" in editor.note.text())
+    assert editor.name.text() == "Orbit2"
+    editor.name.setText("!bad")
+    assert not editor.save.isEnabled()
+
+
+def test_apply_character_updates_open_chat(qtbot, tmp_path):
+    window, service, dialog, history, calls = ready_chat(qtbot, tmp_path)
+    window.account_dialog.refresh = lambda: None
+    dialog.apply_character(
+        {"p_name": "Orbit", "p_color": "#E85D9B", "p_appearance": "designer", "version": 5}
+    )
+    assert dialog.bud["name"] == "Orbit" and dialog.bud["version"] == 5
+    assert dialog.name_button.text().startswith("Orbit")

@@ -436,6 +436,49 @@ class BudChat(AppDialog):
         self.rail_action.setChecked(True)
         self.scroll_to_end()
 
+    def quote_reply(self, text):
+        """Start a message that quotes this reply. Sent as ordinary text."""
+        quoted = " ".join(str(text).split())
+        if not quoted or self.busy or self.job:
+            return
+        shown = quoted if len(quoted) <= 160 else quoted[:159].rstrip() + "…"
+        editor = self.composer.editor
+        editor.setPlainText("> " + shown + "\n\n")
+        editor.moveCursor(QTextCursor.MoveOperation.End)
+        editor.setFocus()
+
+    def apply_character(self, values):
+        """A saved name, look or colour: the open chat and the app's Bud list follow it."""
+        self.bud.update(
+            name=values["p_name"],
+            color=values["p_color"],
+            shape=values.get("p_shape", self.bud.get("shape")),
+            appearance=values["p_appearance"],
+            version=values.get("version", self.bud.get("version", 0) + 1),
+        )
+        self.setWindowTitle("Aedrova · " + self.bud["name"])
+        if hasattr(self, "name_button"):
+            self.name_button.setText(self.bud["name"] + "  ›")
+        self.avatar.config.update(
+            name=self.bud["name"],
+            color=self.bud["color"],
+            appearance=self.bud["appearance"],
+        )
+        self.avatar.update()
+        account = self.host.account_dialog
+        for row in account.snapshot.get("dots", []):
+            if row["id"] == self.bud["id"]:
+                row.update(
+                    name=self.bud["name"],
+                    color=self.bud["color"],
+                    appearance=self.bud["appearance"],
+                    version=self.bud["version"],
+                )
+        from aedrova.desktop.bud_dms import populate
+
+        populate(self.host)
+        account.refresh()
+
     def close_rail(self):
         from aedrova.desktop.bud_rail import WIDTH
 
@@ -881,11 +924,13 @@ class BudChat(AppDialog):
             )
         note = companion.caption(text, "quiet")
         note.setWordWrap(True)
+        note.setFixedWidth(388)
+        note.setMinimumHeight(note.heightForWidth(388))
         column.addWidget(note)
         choose = button("Choose apps", "Choose apps for " + self.bud["name"], "outline")
         choose.clicked.connect(self.configure)
         column.addWidget(choose, 0, Qt.AlignLeft)
-        card.setMaximumWidth(420)
+        card.setFixedWidth(420)
         return card
 
     def public_search(self):

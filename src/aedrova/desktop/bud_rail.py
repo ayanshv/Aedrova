@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from PySide6.QtCore import Qt, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -319,6 +320,7 @@ class BudRail(QFrame):
         area, self.custom_rows = self.scroller()
         self.custom_pages.addWidget(area)
         self.custom_pages.addWidget(self.build_instructions())
+        self.editor_area = None
         return self.custom_pages
 
     def build_instructions(self):
@@ -636,11 +638,14 @@ class BudRail(QFrame):
         label.setAlignment(Qt.AlignHCenter)
         label.setTextFormat(Qt.PlainText)
         rows.addWidget(label)
-        change = QPushButton("Change name, character or skills")
+        personal = bool(self.bud.get("personal"))
+        change = QPushButton("Change name, character or skills" if personal else "Edit character")
         change.setObjectName("RailGhost")
         change.setAutoDefault(False)
-        change.setAccessibleName("Change name, character or skills for " + name)
-        change.clicked.connect(self.configure_requested.emit)
+        change.setAccessibleName(
+            ("Change name, character or skills for " if personal else "Edit character for ") + name
+        )
+        change.clicked.connect(self.configure_requested.emit if personal else self.edit_character)
         rows.addWidget(change)
 
         # Behaviour: instructions.
@@ -686,10 +691,10 @@ class BudRail(QFrame):
             rows.addWidget(self.note(name + " has no apps connected. Connections are optional."))
         for connection in connections:
             rows.addWidget(self.connection_row(connection))
-        manage = QPushButton("Manage connections")
+        manage = QPushButton("Add or manage apps")
         manage.setObjectName("RailGhost")
         manage.setAutoDefault(False)
-        manage.clicked.connect(self.configure_requested.emit)
+        manage.clicked.connect(self.explain_access)
         rows.addWidget(manage, 0, Qt.AlignLeft)
 
     def connection_row(self, connection):
@@ -708,6 +713,38 @@ class BudRail(QFrame):
         layout.addWidget(status)
         return row
 
+    def explain_access(self):
+        """What connecting means, before anything is connected. Continue opens Configure."""
+        sheet = AccessSheet(self.chat, self.bud["name"])
+        sheet.accepted.connect(self.configure_requested.emit)
+        self.access_sheet = sheet
+        sheet.open()
+
+    def edit_character(self):
+        from aedrova.desktop.bud_character import CharacterEditor
+
+        if self.editor_area is not None:
+            self.custom_pages.removeWidget(self.editor_area)
+            self.editor_area.deleteLater()
+        self.character = CharacterEditor(self.chat)
+        self.character.saved.connect(self.character_saved)
+        self.character.cancelled.connect(self.leave_editor)
+        area, layout = self.scroller()
+        layout.addWidget(self.character)
+        self.editor_area = area
+        self.custom_pages.addWidget(area)
+        self.custom_pages.setCurrentWidget(area)
+        self.back.show()
+        self.back.clicked.disconnect()
+        self.back.clicked.connect(self.leave_editor)
+        self.heading.setText("Character")
+
+    def character_saved(self, values):
+        self.chat.apply_character(values)
+        self.heading.setText(self.chat.bud["name"])
+        self.leave_editor()
+        self.render_customize()
+
     def edit_instructions(self):
         self.custom_pages.setCurrentIndex(1)
         self.back.show()
@@ -720,6 +757,7 @@ class BudRail(QFrame):
         self.counted()
 
     def leave_editor(self):
+        self.heading.setText(self.bud["name"])
         self.back.clicked.disconnect()
         self.back.clicked.connect(self.show_list)
         self.show_customize()
@@ -807,6 +845,15 @@ class BudRail(QFrame):
           QPushButton#RailPrimary {{background:{accent};color:#101116;border:none;
             border-radius:14px;padding:7px 16px;font-size:13px;font-weight:600;}}
           QPushButton#RailPrimary:disabled {{background:{theme.hover};color:{muted};}}
+          QPushButton#RailTile {{background:transparent;color:{ink};border:1px solid {line};
+            border-radius:12px;font-size:12px;padding:6px;}}
+          QPushButton#RailTile:checked {{border:2px solid {accent};}}
+          QPushButton#RailTile:disabled {{color:{muted};}}
+          QPushButton#RailSwatch {{border:2px solid transparent;border-radius:13px;
+            font-size:14px;color:{ink};background:transparent;padding:0;min-width:0;}}
+          QPushButton#RailSwatch:checked {{border:2px solid {ink};}}
+          QLineEdit#RailField {{background:{theme.surface};color:{ink};border:1px solid {line};
+            border-radius:12px;padding:7px;font-size:15px;font-weight:600;}}
           QPlainTextEdit#RailEditor {{background:{theme.surface};color:{ink};
             border:1px solid {line};border-radius:12px;padding:8px;font-size:13px;}}
         """)
@@ -899,3 +946,44 @@ class PersonalSource:
 
     def save_profile(self, text):
         raise RuntimeError("Not supported")
+
+
+class AccessSheet(QDialog):
+    """Plain words about access, shown before the sign-in flow for any app."""
+
+    def __init__(self, chat, name):
+        super().__init__(chat)
+        self.setWindowTitle("Connect apps")
+        self.setModal(True)
+        self.setMinimumWidth(400)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(24, 20, 24, 20)
+        column.setSpacing(10)
+        title = QLabel("What connecting means")
+        font = title.font()
+        font.setBold(True)
+        font.setPointSize(font.pointSize() + 2)
+        title.setFont(font)
+        column.addWidget(title)
+        for line in (
+            "Each app signs in on its own page, in your browser. " + name + " never sees "
+            "your password.",
+            name + " only gets what you approve there. You can see each app’s access in Configure.",
+            "Nothing is connected until you finish signing in, and you can disconnect any time.",
+            "Anything that sends, publishes, deletes or spends money asks you first.",
+        ):
+            note = QLabel(line)
+            note.setWordWrap(True)
+            note.setTextFormat(Qt.PlainText)
+            column.addWidget(note)
+        row = QHBoxLayout()
+        row.addStretch()
+        cancel = QPushButton("Not now")
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        go = QPushButton("Continue to Configure")
+        go.setDefault(True)
+        go.clicked.connect(self.accept)
+        row.addWidget(cancel)
+        row.addWidget(go)
+        column.addLayout(row)
