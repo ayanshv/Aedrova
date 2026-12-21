@@ -171,6 +171,7 @@ def work_page(window):
                 "Start a build",
                 "Plan, code and test in a separate local copy",
                 lambda: open_build(window),
+                primary=True,
             )
         ],
     )

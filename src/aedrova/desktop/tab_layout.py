@@ -53,8 +53,10 @@ def tab_page(title, subtitle):
     return scroll, column
 
 
-def row(symbol, title, detail, action):
+def row(symbol, title, detail, action, *, primary=False):
+    """A row of actions. One row on a page is primary, the thing most people came to do."""
     control = InsetRow(symbol, title, detail)
+    control.setProperty("primary", primary)
     # Run after the click: an action may redraw this page, which would delete the row under it.
     control.clicked.connect(lambda: QTimer.singleShot(0, control.window(), action))
     return control

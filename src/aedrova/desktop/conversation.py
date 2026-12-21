@@ -605,9 +605,9 @@ class MessageDelegate(QStyledItemDelegate):
         return rect.x() + 74
 
     def body_offset(self, index):
-        base = 5 if self.grouped(index) else 14 + QFontMetrics(font(15, True)).height() + 6
+        base = 5 if self.grouped(index) else 12 + QFontMetrics(font(15, True)).height() + 6
         message = index.data(MESSAGE_ROLE)
-        return base + self.unread_extra(index) + (10 if message.mine and not message.agent else 0)
+        return base + self.unread_extra(index) + (9 if message.mine and not message.agent else 0)
 
     def sizeHint(self, option, index):  # noqa: N802
         message = index.data(MESSAGE_ROLE)
@@ -619,7 +619,7 @@ class MessageDelegate(QStyledItemDelegate):
             26 if message.replies and self.view.allow_threads else 0
         )
         if message.mine and not message.agent:
-            extra += 10
+            extra += 4
         chips = reaction_chips(message, width, 0)
         reaction_height = int(chips[-1][0].bottom()) + 8 if chips else 0
         options = self.view.interactive_choices(message)
@@ -627,7 +627,7 @@ class MessageDelegate(QStyledItemDelegate):
             extra += choice_card_height(len(options))
         return QSize(
             width,
-            self.body_offset(index) + ceil(document.size().height()) + extra + 10 + reaction_height,
+            self.body_offset(index) + ceil(document.size().height()) + extra + 8 + reaction_height,
         )
 
     def paint(self, painter: QPainter, option, index):
@@ -776,9 +776,9 @@ class MessageDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(
                 QRectF(
                     text_x - 12,
-                    rect.y() + offset - 7,
+                    rect.y() + offset - 9,  # leading sits below the text: lift the box to centre it
                     ceil(document.idealWidth()) + 24,
-                    document.size().height() + 14,
+                    document.size().height() + 12,
                 ),
                 15,
                 15,
@@ -793,7 +793,7 @@ class MessageDelegate(QStyledItemDelegate):
         document.documentLayout().draw(painter, context)
         painter.restore()
         x = rect.x() + 74
-        bottom = rect.y() + offset + document.size().height() + (10 if outgoing else 0)
+        bottom = rect.y() + offset + document.size().height() + (4 if outgoing else 0)
         if outgoing:
             x = rect.x() + rect.width() - 28 - min(350, rect.width() - 96)
         if message.attachment:

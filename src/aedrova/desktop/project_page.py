@@ -67,6 +67,7 @@ def project_page(window):
         "Choose a folder",
         "Use a project already on this computer",
         lambda: choose_folder(window),
+        primary=not folder,
     )
     start = row(
         "plus",
@@ -83,7 +84,11 @@ def project_page(window):
     )
     if folder:
         editor = row(
-            "terminal", "Open project in IDE", short_path(folder), lambda: edit_project(window)
+            "terminal",
+            "Open project in IDE",
+            short_path(folder),
+            lambda: edit_project(window),
+            primary=True,
         )
         editor.setToolTip(str(folder))
         section(column, folder.name or str(folder), [editor, settings])

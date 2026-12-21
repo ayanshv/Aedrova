@@ -356,9 +356,15 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QPushButton#InsetRow {{ background: transparent; border: none; border-radius: 12px;
         padding: 0; text-align: left; }}
     QPushButton#InsetRow:hover {{ background: {t.hover}; }}
+    QPushButton#InsetRow QLabel#InsetTitle {{ font-size: 14px; font-weight: 500; }}
+    QPushButton#InsetRow[primary="true"] {{ background: {t.accent_bg};
+        border: 1px solid {t.accent if t.name == "dark" else t.accent_bg}; }}
+    QPushButton#InsetRow[primary="true"]:hover {{ background: {t.accent_bg}; }}
+    QPushButton#InsetRow[primary="true"] QLabel#InsetTitle {{
+        color: {t.link if t.name == "dark" else t.accent_text}; font-weight: 600; }}
     QPushButton#InsetRow QLabel {{ background: transparent; }}
     QPushButton#SidebarRow {{ padding: 7px 10px; border-radius: 8px; font-weight: 500;
-        text-align: left; color: {t.secondary}; font-size: 13px; min-height: 20px; }}
+        text-align: left; color: {t.secondary}; font-size: 14px; min-height: 20px; }}
     QPushButton#SidebarRow:hover {{ background: {t.hover}; }}
     QLabel[role='section'] {{ color: {t.secondary}; font-size: 12px; font-weight: 600; }}
     QLabel[role='muted'] {{ font-size: 13px; }}
@@ -394,7 +400,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QPushButton#WorkspaceAction:disabled {{ background: transparent; }}
     QComboBox {{ background: {control}; border: 1px solid transparent;
         border-radius: 8px; padding: 10px; min-width: 75px; }}
-    QComboBox#AgentPermissions {{ padding: 4px 8px; font-size: 12px; min-width: 0px; }}
+    QComboBox#AgentPermissions {{ padding: 4px 8px; font-size: 13px; min-width: 0px; }}
     QComboBox#AgentPermissions[permissionMode="full"] {{
         background: {permission_bg}; color: {permission_ink}; }}
     QDialog#FullAccessConfirmation QLabel[role="heading"] {{
@@ -448,15 +454,15 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QLabel {{ background: transparent; border: none; }}
     QLabel#OutgoingMessage {{ background: {t.hover}; color: {t.text}; padding: 8px 12px;
         border-radius: 15px; }}
-    QLabel[role='muted'] {{ color: {t.muted}; font-size: 12px; }}
+    QLabel[role='muted'] {{ color: {t.muted}; font-size: 13px; }}
     QLabel[update='older'] {{ color: {t.secondary}; }}
-    QLabel#MessageTimestamp {{ color: {t.secondary}; font-size: 12px; }}
+    QLabel#MessageTimestamp {{ color: {t.secondary}; font-size: 13px; }}
     QLabel#ShortcutFooter {{ color: {t.secondary}; font-size: 12px; }}
-    QLabel[role='section'] {{ color: {t.muted}; font-size: 12px; font-weight: 500; }}
+    QLabel[role='section'] {{ color: {t.secondary}; font-size: 12px; font-weight: 600; }}
     QLabel[role='title'] {{ font-family: "{family}"; font-size: 16px; font-weight: 600; }}
     QLabel[role='display'] {{ font-family: "{family}"; font-size: 24px; font-weight: 600; }}
     QLabel[role='heading'] {{ font-family: "{family}"; font-size: 20px; font-weight: 600; }}
-    QLabel[role='badge'] {{ color: {t.secondary}; font-size: 12px; font-weight: 500; }}
+    QLabel[role='badge'] {{ color: {t.secondary}; font-size: 13px; font-weight: 500; }}
     QLabel[role='error'] {{ color: {"#B4232F" if white else "#FF8A92"}; font-size: 12px; }}
     QFrame#Composer {{ background: {composer}; border: 1px solid {t.border}; border-radius: 18px; }}
     QFrame#Composer[focused='true'] {{ border: 1px solid {t.muted}; }}
@@ -465,7 +471,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QWidget#Segments QPushButton#SidebarRow:checked {{ background: {t.hover}; color: {t.text}; }}
     QWidget#Segments {{ background: {t.bg}; border-left: 1px solid {t.border}; }}
     QFrame#Composer QComboBox#AgentPermissions, QFrame#Composer QPushButton#AskAgent {{
-        color: {t.muted}; font-weight: 500; }}
+        color: {t.muted}; font-weight: 500; font-size: 13px; }}
     QFrame#Composer QComboBox#AgentPermissions:hover,
     QFrame#Composer QPushButton#AskAgent:hover {{ color: {t.text}; }}
     QFrame#Composer QComboBox#AgentPermissions[permissionMode="full"] {{
@@ -475,8 +481,8 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QFrame#AttachmentDraft {{ background: {"transparent" if white else t.surface};
         border: {"none" if white else "1px solid " + t.border};
         border-radius: 8px; }}
-    QLabel#ComposerCue {{ color: {t.muted}; font-size: 12px; font-weight: 500; padding-left: 8px; }}
-    QWidget#WorkspaceTools QPushButton {{ padding: 5px 9px; font-size: 12px; min-height: 22px; }}
+    QLabel#ComposerCue {{ color: {t.muted}; font-size: 13px; font-weight: 500; padding-left: 8px; }}
+    QWidget#WorkspaceTools QPushButton {{ padding: 5px 9px; font-size: 13px; min-height: 22px; }}
     QLabel#SpaceSymbol {{ color: {t.link}; font-size: 20px; }}
     QFrame#Quiet {{ background: transparent; border-top: 1px solid {t.border}; }}
     QFrame#AudioCallStage {{ background: {t.surface}; border: 1px solid {t.border};

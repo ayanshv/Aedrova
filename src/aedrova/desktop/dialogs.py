@@ -268,6 +268,7 @@ class InsetRow(QPushButton):
         text = QVBoxLayout()
         text.setSpacing(1)
         self.title = QLabel(title)
+        self.title.setObjectName("InsetTitle")
         self.title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         text.addWidget(self.title)
         self.detail = QLabel(detail)
