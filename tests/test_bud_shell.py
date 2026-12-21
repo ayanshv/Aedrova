@@ -1,8 +1,10 @@
 """The Bud conversation is a page in the main window, with its own left rail."""
 
 import os
+import sys
 from datetime import UTC, datetime
 
+import pytest
 from test_connected import setup
 from test_dots import dot
 
@@ -253,3 +255,42 @@ def _without_disc(avatar):
     from PySide6.QtGui import QPixmap
 
     return QPixmap.fromImage(image)
+
+
+@pytest.mark.parametrize(
+    "look", ["builder", "designer", "marketing", "finance", "research", "product"]
+)
+def test_the_name_card_sits_under_the_drawn_bud_for_every_character(
+    qtbot, tmp_path, monkeypatch, look
+):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor, QPixmap, QRegion
+
+    from aedrova.desktop.ai_teammates import Character
+    from aedrova.desktop.bud_shell import visible_box
+    from aedrova.desktop.dots import shelf_rows
+
+    original = dot
+    monkeypatch.setattr(
+        sys.modules[__name__], "dot", lambda: dict(original(), name="Sunny", appearance=look)
+    )
+    window, _ = open_shell(qtbot, tmp_path)
+    window.resize(1420, 900)
+    qtbot.wait(600)  # the header re-measures once the Bud has repainted at full size
+    chat = window.bud_chat
+    # An independent copy of the same Bud, painted on its own, says where the drawing really is.
+    twin = Character(shelf_rows([chat.bud])[0]["config"], reduced_motion=True)
+    qtbot.addWidget(twin)
+    twin.setFixedSize(chat.avatar.size())
+    twin.show()
+    qtbot.wait(200)
+    pixmap = QPixmap(twin.width() * 2, twin.height() * 2)
+    pixmap.setDevicePixelRatio(2)
+    pixmap.fill(QColor(0, 0, 0, 0))
+    twin.render(pixmap, QPoint(0, 0), QRegion(twin.rect()), twin.RenderFlag.DrawChildren)
+    left, _, right, bottom = (v / 2 for v in visible_box(pixmap))
+    avatar, chip = chat.avatar.geometry(), chat.name_button.geometry()
+    assert abs((chip.x() + chip.width() / 2) - (avatar.x() + (left + right) / 2)) <= 3
+    assert abs(chip.y() - (avatar.y() + bottom - 26)) <= 3
+    if folder := os.getenv("BUD_SHELL_SHOTS"):
+        window.grab().save(f"{folder}/header-{look}.png")

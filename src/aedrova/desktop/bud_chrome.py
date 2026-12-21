@@ -1,10 +1,12 @@
 """Floating conversation identity and a frosted scroll fade for workspace Buds."""
 
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QFrame
 
 from aedrova.desktop.bud_conversation import tokens_for_chat
+
+MAX_LOOKS = 40
 
 
 class ConversationTop(QFrame):
@@ -19,15 +21,58 @@ class ConversationTop(QFrame):
         self.setAutoFillBackground(False)
         viewport.installEventFilter(self)
         self.frost = None
+        self.art_key = None
+        self.art_tries = 0
+        self.art = (0, 0, 0, 0)
+        self.art_timer = QTimer(self)  # owned by the header, so it dies with it
+        self.art_timer.setSingleShot(True)
+        self.art_timer.setInterval(60)
+        self.art_timer.timeout.connect(self.place)
         self.frost_key = None
         chat.feed.verticalScrollBar().valueChanged.connect(self.update)
         chat.feed.verticalScrollBar().rangeChanged.connect(self.update)
         self.place()
 
     def eventFilter(self, watched, event):
-        if event.type() == QEvent.Resize:
+        if event.type() == QEvent.Show:
+            self.art_tries = 0
+        if event.type() in (QEvent.Resize, QEvent.Show):
             self.place()
         return super().eventFilter(watched, event)
+
+    def look_again(self):
+        """Measure again shortly; gives up after a couple of seconds and keeps the box centre."""
+        if self.art_tries < MAX_LOOKS:
+            self.art_tries += 1
+            self.art_timer.start()
+
+    def art_box(self):
+        """(left, top, right, bottom) of the drawn Bud inside its widget, in logical pixels."""
+        from aedrova.desktop.bud_shell import visible_box
+
+        avatar = self.chat.avatar
+        key = (avatar.width(), avatar.height(), id(avatar))
+        if self.art_key != key:
+            if not avatar.isVisible():
+                # A hidden Bud renders at whatever size it last painted; wait until it is shown.
+                self.look_again()
+                return (0, 0, avatar.width(), avatar.height())
+            pixmap = QPixmap(avatar.width() * 2, avatar.height() * 2)
+            pixmap.setDevicePixelRatio(2)
+            pixmap.fill(Qt.transparent)
+            avatar.render(
+                pixmap, QPoint(0, 0), QRegion(avatar.rect()), avatar.RenderFlag.DrawChildren
+            )
+            left, top, right, bottom = visible_box(pixmap)
+            drawn = (right - left) / 2
+            if drawn < avatar.width() * 0.4 and self.art_tries < MAX_LOOKS:
+                # The Bud has not repainted at its new size yet: use the box now, look again soon.
+                self.look_again()
+                return (0, 0, avatar.width(), avatar.height())
+            self.art = (left / 2, top / 2, right / 2, bottom / 2)
+            self.art_key = key
+            self.art_tries = 0
+        return self.art
 
     def place(self):
         width = self.parentWidget().width()
@@ -51,9 +96,12 @@ class ConversationTop(QFrame):
         if compact:
             chip.move(avatar.right() + 10, avatar.center().y() - chip.height() // 2)
         else:
-            # The name tucks 34px under the Bud's feet, as in the reference.
-            # The Bud's drawing sits slightly left of its box; line the card up with the drawing.
-            chip.move((self.width() - chip.width()) // 2 - 7, avatar.bottom() - 34)
+            # The card lines up with the Bud's drawing, not its padded box (each character's art
+            # sits differently in its box), and overlaps the drawing's feet by 26px.
+            left, _, right, bottom = self.art_box()
+            chip.move(
+                avatar.x() + round((left + right) / 2 - chip.width() / 2), avatar.y() + bottom - 26
+            )
         chip.show()
         chip.raise_()
         chat.avatar.raise_()  # over the top of the name chip
