@@ -139,3 +139,24 @@ def test_a_document_reply_shows_an_excerpt_and_a_view_link_that_opens_the_reader
     qtbot.wait(300)
     assert chat.reader is not None and "security review" in chat.reader.answer.toPlainText()
     assert message.full_text == body  # copy and reply keep the whole reply, not the excerpt
+
+
+def test_the_header_blurs_what_scrolls_under_it(qtbot, tmp_path):
+    window, _ = open_shell(qtbot, tmp_path)
+    window.resize(1420, 900)
+    chat = window.bud_chat
+    chat.history = [
+        dict(id=str(n), role="user" if n % 2 else "assistant", body=f"Message {n}. " * 6)
+        for n in range(1, 16)
+    ]
+    chat.render()
+    qtbot.wait(200)
+    bar = chat.feed.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    qtbot.wait(200)
+    top = chat.top
+    first = top.frosted()
+    assert not first.isNull() and first.width() >= top.width()
+    bar.setValue(0)
+    qtbot.wait(100)
+    assert top.frosted() is not first  # the blur follows the scroll position
