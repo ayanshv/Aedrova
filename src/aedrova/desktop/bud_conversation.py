@@ -165,15 +165,19 @@ def style(chat):
         border-radius:11px;padding:2px 9px;font-size:12px;}}
       QLabel[part="byline"] {{color:{active};font-weight:600;font-size:14px;}}
       QLabel[part="name"] {{font-size:19px;font-weight:650;}}
-      QLabel[part="chipname"] {{font-size:16px;font-weight:500;}}
+      QPushButton[part="viewlink"] {{background:transparent;border:none;color:{ink};
+        font-size:15px;font-weight:400;text-decoration:underline;text-align:left;
+        padding:6px 0 8px 0;}}
+      QLabel[part="chipname"] {{font-size:18px;font-weight:400;color:{muted};}}
+      QPushButton[part="identity"] QLabel[part="quiet"] {{font-size:14px;color:{muted};}}
       QLabel[part="bubble"] {{background:{bubble};color:{foreground};border-radius:21px;
         padding:12px 18px;font-size:15px;}}
       QFrame#Composer {{background:{bg};
         border:1px solid {composer_line};border-radius:28px;}}
       QFrame#Sources {{background:{surface};border:1px solid {line};border-radius:16px;}}
       QFrame#ReplyBubble {{background:{reply};border:none;border-radius:21px;}}
-      QPushButton[part="identity"] {{background:{bg};border:1px solid {line};font-size:16px;
-        font-weight:500;text-align:center;padding:4px 10px;border-radius:14px;}}
+      QPushButton[part="identity"] {{background:{bg};border:none;font-size:16px;
+        font-weight:500;text-align:center;padding:4px 10px;border-radius:18px;}}
       QPushButton[part="circle"] {{background:{bg};color:{ink};border:1px solid {line};
         text-align:center;padding:0;border-radius:18px;}}
       QPushButton[part="circle"]:hover {{background:{surface};}}
@@ -357,6 +361,34 @@ class Answer(QTextBrowser):
         )
 
 
+def document_parts(text):
+    """(title, excerpt) when a reply is a written document, else None.
+
+    A document opens with, or contains, a markdown heading. The excerpt is the real start of
+    the content under it, so the bubble stays short without saying anything the reply didn't.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    heading = next((i for i, line in enumerate(lines) if re.match(r"#{1,3}\s+\S", line)), None)
+    if heading is None or len(text) <= 120:
+        return None
+    clean = re.compile(r"[#*_`>]+|^[-+]\s+|^\d+[.)]\s+")
+    title = clean.sub("", lines[heading]).strip()
+    words = [clean.sub("", line).strip() for line in lines[heading + 1 :]]
+    excerpt = " ".join(w.rstrip(".") + "." if w and w[-1] not in ".?!:…" else w for w in words if w)
+    if len(excerpt) > 150:
+        excerpt = excerpt[:150].rsplit(" ", 1)[0].rstrip(".,;:") + "…"
+    return title, excerpt
+
+
+def view_label(title):
+    short = title if len(title) <= 34 else title[:33].rstrip() + "…"
+    first = short.split(" ")[0]
+    lowered = (
+        short[:1].lower() + short[1:] if first[:1].isupper() and first[1:].islower() else short
+    )
+    return "View " + lowered
+
+
 class Message(QWidget):
     def __init__(self, chat, row):
         super().__init__()
@@ -408,6 +440,18 @@ class Message(QWidget):
         layout.addStretch()
         self.intro = None
         self.frame, self.answer = self.bubble()
+        self.full_text = row["body"]
+        self.view_link = QPushButton("", self.frame)
+        self.view_link.setProperty("part", "viewlink")
+        self.view_link.setFlat(True)
+        underlined = self.view_link.font()
+        underlined.setUnderline(True)
+        self.view_link.setFont(underlined)
+        self.view_link.setCursor(Qt.PointingHandCursor)
+        self.view_link.setAutoDefault(False)
+        self.view_link.clicked.connect(lambda: chat.show_reader(self.full_text))
+        self.frame.layout().addWidget(self.view_link, 0, Qt.AlignLeft)
+        self.view_link.hide()
         self.set_message(row["body"])
         # Hover actions float over the edge without changing the row width.
         self.copy = QPushButton("Copy")
@@ -426,7 +470,11 @@ class Message(QWidget):
         self.reply.setAutoDefault(False)
         self.reply.setCursor(Qt.PointingHandCursor)
         self.reply.setFixedHeight(22)
-        self.reply.clicked.connect(lambda: chat.quote_reply(self.answer.toPlainText()))
+        self.reply.clicked.connect(
+            lambda: chat.quote_reply(
+                self.full_text if self.view_link.isVisible() else self.answer.toPlainText()
+            )
+        )
         self.reply.hide()
         self.reply.setParent(self)
         self.setMouseTracking(True)
@@ -508,7 +556,9 @@ class Message(QWidget):
         from PySide6.QtGui import QGuiApplication
 
         text = self.answer.toPlainText()
-        if self.intro and self.intro[0].isVisible():
+        if self.view_link.isVisible():
+            text = self.full_text
+        elif self.intro and self.intro[0].isVisible():
             text = self.intro[1].toPlainText() + "\n\n" + text
         QGuiApplication.clipboard().setText(text)
         self.copy.setText("Copied")
@@ -549,7 +599,12 @@ class Message(QWidget):
 
     def fit_reply(self):
         limit = max(64, int(self.width() * 0.875))
-        self.frame.setFixedWidth(min(max(64, self.answer.natural_width + 36), limit))
+        natural = self.answer.natural_width if not self.answer.isHidden() else 0
+        if self.view_link.isVisible():
+            natural = max(
+                natural, self.view_link.fontMetrics().horizontalAdvance(self.view_link.text())
+            )
+        self.frame.setFixedWidth(min(max(64, natural + 36), limit))
         if self.intro:
             frame, answer = self.intro
             frame.setFixedWidth(min(max(64, answer.natural_width + 36), limit))
@@ -576,6 +631,25 @@ class Message(QWidget):
                 self.badge.move(self.width() - body.width() - 20, 0)
 
     def set_message(self, text):
+        self.full_text = text
+        parts = None if self.chat.bud.get("personal") else document_parts(text)
+        if parts is not None:
+            title, excerpt = parts
+            if self.intro:
+                self.intro[0].hide()
+            self.answer.setVisible(bool(excerpt))
+            if excerpt:
+                self.answer.set_message(excerpt)
+            self.view_link.setText(view_label(title))
+            self.view_link.setAccessibleName("Read " + title + " beside the chat")
+            self.view_link.show()
+            self.fit_reply()
+            return
+        self.answer.show()
+        self.view_link.hide()
+        self.set_message_text(text)
+
+    def set_message_text(self, text):
         # Keep a short opening thought with its follow-up in one stored turn.
         first, _, rest = text.partition("\n\n")
         separate = (

@@ -14,15 +14,19 @@ def open_shell(qtbot, tmp_path, theme=None):
     if theme is not None:
         window.theme = theme
     qtbot.waitUntil(
-        lambda: bool(window.channel.messages)
-        and not window.account_dialog.busy
-        and not window.connected.current_action
-        and not window.connected.queue
+        lambda: (
+            bool(window.channel.messages)
+            and not window.account_dialog.busy
+            and not window.connected.current_action
+            and not window.connected.queue
+        )
     )
     row = dot()
     window.account_dialog.snapshot["dots"] = [row]
     service.rpc = lambda name, params: (
-        [] if name == "bud_conversation" else {"id": "x", "created_at": datetime.now(UTC).isoformat()}
+        []
+        if name == "bud_conversation"
+        else {"id": "x", "created_at": datetime.now(UTC).isoformat()}
     )
     open_bud_chat(window, row["id"])
     qtbot.waitUntil(lambda: window.bud_chat.loaded)
@@ -86,7 +90,9 @@ def test_screenshots(qtbot, tmp_path):
             shell.nav.refresh()
             qtbot.wait(300)
             image = window.grab().toImage()
-            print("PIX", theme.name, image.pixelColor(int(300 * image.devicePixelRatio()), 600).name())
+            print(
+                "PIX", theme.name, image.pixelColor(int(300 * image.devicePixelRatio()), 600).name()
+            )
             window.grab().save(f"{folder}/shell-{theme.name}-{size[0]}.png")
             window.bud_chat.toggle_rail()
             qtbot.wait(500)
@@ -106,3 +112,30 @@ def test_the_name_chip_reports_only_real_activity(qtbot, tmp_path):
     chat.status.setText("Enable Research under + → Skills.")  # a hint is not activity
     chat.sync_chip()
     assert chat.chip_status.isHidden()
+
+
+def test_a_document_reply_shows_an_excerpt_and_a_view_link_that_opens_the_reader(qtbot, tmp_path):
+    from aedrova.desktop.bud_conversation import Message, document_parts, view_label
+
+    assert document_parts("A short answer with no heading.") is None
+    assert document_parts("# Tiny\nok") is None  # too short to be a document
+    body = (
+        "## Next steps\n\n**Validate single sign-on**\n\nConfirm access with Alder IT.\n\n"
+        "**Complete security review**\n\nResolve the remaining questions with security."
+    )
+    title, excerpt = document_parts(body)
+    assert title == "Next steps" and excerpt.startswith("Validate single sign-on")
+    assert view_label(title) == "View next steps"
+    window, _ = open_shell(qtbot, tmp_path)
+    chat = window.bud_chat
+    chat.history = [dict(id="1", role="assistant", body=body)]
+    chat.render()
+    message = next(
+        m for m in chat.feed.widget().findChildren(Message) if getattr(m, "full_text", "") == body
+    )
+    assert message.view_link.text() == "View next steps"
+    assert not message.view_link.isHidden()
+    message.view_link.click()
+    qtbot.wait(300)
+    assert chat.reader is not None and "security review" in chat.reader.answer.toPlainText()
+    assert message.full_text == body  # copy and reply keep the whole reply, not the excerpt

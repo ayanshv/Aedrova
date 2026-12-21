@@ -133,12 +133,13 @@ class BudChat(AppDialog):
             centre = self.identity_layout = QVBoxLayout()
             centre.setSpacing(0)
             centre.addWidget(avatar, 0, Qt.AlignHCenter)
+            centre.addStretch(1)  # the Bud stays at the top; its name is placed under it
             self.name_button = button(bud["name"], "Open " + bud["name"] + "’s profile", "outline")
             self.name_button.clicked.connect(self.toggle_rail)
             self.name_button.setProperty("part", "identity")
             self.name_button.setText("")
             chip = QVBoxLayout(self.name_button)
-            chip.setContentsMargins(14, 4, 14, 4)
+            chip.setContentsMargins(16, 30, 16, 8)  # the top tucks under the avatar
             chip.setSpacing(0)
             self.chip_name = QLabel(bud["name"])
             self.chip_name.setProperty("part", "chipname")
@@ -153,7 +154,16 @@ class BudChat(AppDialog):
             self.chip_timer.setInterval(150)
             self.chip_timer.timeout.connect(self.sync_chip)
             self.chip_timer.start()
-            centre.addWidget(self.name_button)
+            from PySide6.QtGui import QColor
+            from PySide6.QtWidgets import QGraphicsDropShadowEffect
+
+            lift = QGraphicsDropShadowEffect(self.name_button)
+            lift.setBlurRadius(18)
+            lift.setOffset(0, 2)
+            lift.setColor(QColor(0, 0, 0, 34))
+            self.name_button.setGraphicsEffect(lift)
+            # Placed by the header (it tucks under the Bud, which layouts cannot do).
+            avatar.raise_()  # the Bud sits over the top edge of its name, as in the reference
             header.addStretch(1)
             header.addLayout(centre)
             header.addWidget(right, 1)
@@ -563,8 +573,10 @@ class BudChat(AppDialog):
             self.chip_status.setText(word)
             self.chip_status.setVisible(bool(word))
         metrics = self.chip_name.fontMetrics()
-        width = max(metrics.horizontalAdvance(self.chip_name.text()), 76 if word else 0) + 36
-        self.name_button.setFixedSize(max(84, width), 54 if word else 34)
+        width = max(metrics.horizontalAdvance(self.chip_name.text()), 84 if word else 0) + 44
+        self.name_button.setFixedSize(max(118, width), 90 if word else 64)
+        if hasattr(self, "top"):
+            self.top.place()
 
     def toggle_rail(self, *_):
         """Open or close the profile rail beside the conversation; the chat stays visible."""

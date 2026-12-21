@@ -35,11 +35,23 @@ class ConversationTop(QFrame):
         )
         size = 38 if compact else 124
         chat.avatar.setFixedSize(size, size)
-        height = 62 if compact else 190
+        height = 62 if compact else 200
         self.setGeometry(0, 0, width, height)
         # The first message starts under the name chip, as in the reference.
-        chat.rows.setContentsMargins(0, height - (0 if compact else 56), 0, 4)
+        chat.rows.setContentsMargins(0, height - (0 if compact else 84), 0, 4)
         self.raise_()
+        self.layout().activate()
+        chip = chat.name_button
+        chip.setParent(self)
+        avatar = chat.avatar.geometry()
+        if compact:
+            chip.move(avatar.right() + 10, avatar.center().y() - chip.height() // 2)
+        else:
+            # The name tucks 34px under the Bud's feet, as in the reference.
+            chip.move(avatar.center().x() - chip.width() // 2, avatar.bottom() - 34)
+        chip.show()
+        chip.raise_()
+        chat.avatar.raise_()  # over the top of the name chip
 
     def paintEvent(self, event):
         color = QColor(tokens_for_chat(self.chat)["canvas"])
