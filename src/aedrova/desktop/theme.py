@@ -700,8 +700,8 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         border-radius: 8px; padding: 8px 10px; font-size: 12px;
         font-family: "SF Mono", Menlo, Consolas, Monaco, "Courier New", monospace; }}
     QAbstractButton {{ outline: none; }}
-    QToolTip {{ background: {t.surface}; color: {t.text}; border: 1px solid {t.border};
-        border-radius: 8px; padding: 5px 9px; font-size: 12px; }}
+    QToolTip {{ background: {t.text}; color: {t.bg}; border: none;
+        border-radius: 6px; padding: 5px 9px; font-size: 12px; font-weight: 500; }}
     QListWidget#DotList {{ border: none; border-radius: 12px;
         background: {t.surface}; padding: 5px; }}
     QListWidget#DotList::item {{ padding: 8px 10px; border: none; border-radius: 8px; }}

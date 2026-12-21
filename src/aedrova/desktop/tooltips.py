@@ -1,10 +1,8 @@
-"""Borderless tooltips using the same painted depth as native dropdowns."""
+"""Compact inverted tooltips: a small dark chip on light, a light chip on dark."""
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QLabel, QVBoxLayout, QWidget
-
-from aedrova.desktop.popup_depth import paint_depth
 
 
 class Tooltip(QWidget):
@@ -21,7 +19,7 @@ class Tooltip(QWidget):
         self.setObjectName("DepthTooltip")
         self.setStyleSheet("QWidget#DepthTooltip { background: transparent; border: none; }")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 24, 32, 32)
+        layout.setContentsMargins(9, 5, 9, 5)
         self.text = QLabel()
         self.text.setTextFormat(Qt.TextFormat.PlainText)
         self.text.setWordWrap(True)
@@ -29,8 +27,12 @@ class Tooltip(QWidget):
         layout.addWidget(self.text)
 
     def paintEvent(self, event):  # noqa: N802
+        theme = getattr(self, "theme", None)
         painter = QPainter(self)
-        paint_depth(painter, self.rect(), self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(theme.text if theme else "#202124"))
+        painter.drawRoundedRect(QRectF(self.rect()), 6, 6)
 
 
 class Tooltips(QObject):
@@ -56,18 +58,18 @@ class Tooltips(QObject):
         self.tip.theme = theme
         self.tip.setFont(watched.font())
         self.tip.text.setStyleSheet(
-            f"background: transparent; border: none; color: {theme.text};"
-            "font-size: 12px; padding: 0;"
+            f"background: transparent; border: none; color: {theme.bg};"
+            "font-size: 12px; font-weight: 500; padding: 0;"
         )
         self.tip.text.setText(text)
         metrics = self.tip.text.fontMetrics()
         width = max((metrics.horizontalAdvance(line) for line in text.splitlines()), default=80)
-        self.tip.text.setFixedWidth(min(340, max(80, width + 2)))
+        self.tip.text.setFixedWidth(min(340, max(80, width + 14)))
         self.tip.layout().activate()
         self.tip.adjustSize()
         screen = QApplication.screenAt(position) or watched.screen()
         bounds = screen.availableGeometry()
-        point = position + QPoint(-12, 8)
+        point = position + QPoint(-8, 12)
         x = max(bounds.left(), min(point.x(), bounds.right() - self.tip.width() + 1))
         y = point.y()
         if y + self.tip.height() > bounds.bottom():
@@ -79,7 +81,7 @@ class Tooltips(QObject):
             # Keep the draft and its controls readable together.
             parent = watched.parentWidget()
             anchor = parent if parent and parent.objectName() == "Composer" else watched
-            y = anchor.mapToGlobal(anchor.rect().topLeft()).y() - self.tip.height() + 12
+            y = anchor.mapToGlobal(anchor.rect().topLeft()).y() - self.tip.height() - 2
             if y < bounds.top():
                 y = anchor.mapToGlobal(anchor.rect().bottomLeft()).y() + 1
                 if y + self.tip.height() > bounds.bottom():
