@@ -140,6 +140,11 @@ def icon(name, color):
     elif name == "chevron_right":
         p.drawLine(8, 5, 13, 10)
         p.drawLine(13, 10, 8, 15)
+    elif name == "download":
+        p.drawLine(10, 3, 10, 12)
+        p.drawLine(6, 8.5, 10, 12.5)
+        p.drawLine(14, 8.5, 10, 12.5)
+        p.drawLine(4, 16.5, 16, 16.5)
     elif name == "close":
         p.drawLine(5, 5, 15, 15)
         p.drawLine(15, 5, 5, 15)

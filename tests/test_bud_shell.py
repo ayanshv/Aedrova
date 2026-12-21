@@ -190,3 +190,31 @@ def test_the_reader_lays_sections_out_as_cards_and_keeps_plain_replies_plain(qtb
     chat.show_reader("A plain reply that is not a document.")
     qtbot.wait(100)
     assert chat.reader.cards == [] and chat.reader.answer is not None
+
+
+def test_the_reader_saves_the_reply_as_a_file_only_where_chosen(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    window, _ = open_shell(qtbot, tmp_path)
+    chat = window.bud_chat
+    body = "## Next steps\n\n**One**\n\nA.\n\n**Two**\n\nB."
+    chat.show_reader(body)
+    reader = chat.reader
+    asked = []
+    target = tmp_path / "out.md"
+
+    def pick(parent, title, name, filters):
+        asked.append(name)
+        return str(target), "Markdown (*.md)"
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", pick)
+    assert reader.download.accessibleName() == "Save reply as a file"
+    reader.download.click()
+    assert asked == ["Next-steps.md"]
+    assert target.read_text(encoding="utf-8") == body + "\n"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: ("", ""))
+    target.unlink()
+    reader.download.click()
+    assert not target.exists()  # cancelling writes nothing
+    chat.show_reader("A plain reply.")
+    assert chat.reader.file_name() == "Reply-from-" + chat.bud["name"].replace(" ", "-") + ".md"

@@ -5,6 +5,7 @@ import re
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -54,6 +55,7 @@ class ReplyReader(QFrame):
         super().__init__(chat)
         self.setObjectName("ReplyReader")
         self.text = text
+        self.bud_name = chat.bud["name"]
         t = tokens_for_chat(chat)
         self.document = document_sections(text)
         self.setStyleSheet(f"""
@@ -91,6 +93,9 @@ class ReplyReader(QFrame):
         self.copy = self.circle("Copy reply", "copy", ink)
         self.copy.clicked.connect(lambda: QApplication.clipboard().setText(text))
         top.addWidget(self.copy)
+        self.download = self.circle("Save reply as a file", "download", ink)
+        self.download.clicked.connect(self.save_as_file)
+        top.addWidget(self.download)
         self.close_button = self.circle("Close reply preview", "close", ink)
         self.close_button.clicked.connect(chat.close_reader)
         top.addWidget(self.close_button)
@@ -111,6 +116,28 @@ class ReplyReader(QFrame):
             self.page.addWidget(self.answer)
         self.page.addStretch()
         self.scroll.setWidget(sheet)
+
+    def file_name(self):
+        """A safe file name from the document title, else from the Bud's name."""
+        base = (self.document[0] if self.document else "") or "Reply from " + self.bud_name
+        slug = re.sub(r"[^\w\- ]+", "", base).strip().replace(" ", "-")
+        return (slug or "reply") + ".md"
+
+    def save_as_file(self):
+        """Write exactly the reply the Bud wrote, where the person chooses; nothing is sent."""
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save reply", self.file_name(), "Markdown (*.md);;Text (*.txt)"
+        )
+        if not path:
+            return False
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(self.text if self.text.endswith("\n") else self.text + "\n")
+        except OSError as error:
+            self.download.setToolTip(f"Could not save: {error.strerror or error}")
+            return False
+        self.download.setToolTip(f"Saved to {path}")
+        return True
 
     @staticmethod
     def circle(description, key, color):
