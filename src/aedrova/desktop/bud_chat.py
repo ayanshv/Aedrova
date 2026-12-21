@@ -56,6 +56,8 @@ class BudChat(AppDialog):
         self.workspace, self.user = window.workspace_id, str(window.current_user().id)
         self.service = window.account_dialog.service
         self.history, self.job = [], None
+        self.seen_ids = set()
+        self.last_seen = companion.read_mark(window, bud["id"])
         self.closed, self.busy = False, False
         self.loaded = False
         self.unsaved_reply = None
@@ -67,7 +69,15 @@ class BudChat(AppDialog):
         self.setWindowTitle("Aedrova · " + bud["name"])
         self.resize(760, 760)
         self.setMinimumSize(520, 520)
-        layout = QVBoxLayout(self)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self.main = QWidget()
+        self.main.setObjectName("BudMain")
+        root.addWidget(self.main, 1)
+        self.root_layout = root
+        self.rail = None
+        layout = QVBoxLayout(self.main)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
         header = QHBoxLayout()
@@ -101,6 +111,13 @@ class BudChat(AppDialog):
         self.profile_action.clicked.connect(self.open_profile)
         self.profile_action.hide()
         header.addWidget(self.profile_action)
+        self.rail_action = button(
+            "Activity", bud["name"] + "’s activity and customization", "outline"
+        )
+        self.rail_action.setCheckable(True)
+        self.rail_action.clicked.connect(self.toggle_rail)
+        if not bud.get("personal"):
+            header.addWidget(self.rail_action)
         # Shown once the server says Bud tasks are on; the daily update runs as tasks.
         self.daily_update = button("Daily update", bud["name"] + "’s daily update", "outline")
         self.daily_update.clicked.connect(self.open_daily_update)
@@ -342,6 +359,71 @@ class BudChat(AppDialog):
         else:
             open_dots(self.host, self.bud["id"])
 
+    def rail_source(self):
+        from aedrova.desktop.bud_rail import PersonalSource, ServerSource, connection_rows
+
+        if self.bud.get("personal"):
+            return PersonalSource(self)
+        tasks = self.tasks or self.daily_tasks
+        if tasks:
+            return ServerSource(tasks, profile_client(tasks), self.workspace, self.bud)
+
+        class Unsupported:
+            """Bud tasks are off on this service: nothing to list, nothing to edit."""
+
+            connections = connection_rows(self.bud.get("connections"))
+
+            def activity(self):
+                return []
+
+            def detail(self, item_id):
+                return None
+
+            def profile(self):
+                return None
+
+        return Unsupported()
+
+    def toggle_rail(self, *_):
+        """Open or close the profile rail beside the conversation; the chat stays visible."""
+        from aedrova.desktop.bud_rail import WIDTH, BudRail
+
+        if self.rail is not None:
+            self.close_rail()
+            return
+        if not self.current():
+            return
+        self.rail = BudRail(self, self.rail_source())
+        self.rail.closed.connect(self.close_rail)
+        self.rail.configure_requested.connect(self.configure)
+        self.root_layout.addWidget(self.rail)
+        self.setMinimumWidth(self.minimumWidth() + WIDTH)
+        screen = self.screen()
+        room = screen.availableGeometry().width() if screen else 10_000
+        # Grow beside the conversation when the screen allows; otherwise share its width.
+        self.resize(min(self.width() + WIDTH, max(self.minimumWidth(), room)), self.height())
+        self.rail_action.setChecked(True)
+        self.scroll_to_end()
+
+    def close_rail(self):
+        from aedrova.desktop.bud_rail import WIDTH
+
+        rail, self.rail = self.rail, None
+        self.rail_action.setChecked(False)
+        if rail is None:
+            return
+        rail.shutdown()
+        self.root_layout.removeWidget(rail)
+        rail.deleteLater()
+        self.setMinimumWidth(self.minimumWidth() - WIDTH)
+        self.resize(max(self.minimumWidth(), self.width() - WIDTH), self.height())
+        if self.current():
+            self.name_focus()
+
+    def name_focus(self):
+        target = getattr(self, "name_lens", None) or self.rail_action
+        target.setFocus()
+
     def offer_daily_update(self):
         """Show "Daily update" when the server runs Bud tasks. Checked once, off the GUI thread."""
         if self.daily_call is not None:
@@ -479,6 +561,11 @@ class BudChat(AppDialog):
                 if self.bud.get("personal"):
                     self.thinking.hide()
                     self.expression("waiting")
+                if getattr(self, "pending_message", None) and self.bud.get("personal"):
+                    # Truthful: the message did not reach the server. The draft is kept.
+                    self.last_user.receipt.setText("Not sent · Retry below")
+                    self.last_user.receipt.setProperty("failed", True)
+                    self.last_user.receipt.show()
                 self.status.setText(
                     "Couldn’t save or load this private conversation. Check your connection "
                     "and access, then retry. Contact support if this continues."
@@ -670,23 +757,25 @@ class BudChat(AppDialog):
             self.rows.setAlignment(Qt.AlignBottom if visible else Qt.AlignTop)
         previous = None
         last_role = None
+        new_shown = False
         for row in visible:
             if self.bud.get("personal") and row.get("created_at"):
                 stamp = datetime.fromisoformat(
                     row["created_at"].replace("Z", "+00:00")
                 ).astimezone()
-                if previous is None or (stamp - previous).total_seconds() >= 1800:
-                    day = (
-                        "Today"
-                        if stamp.date() == datetime.now().date()
-                        else stamp.strftime("%b %d")
-                    )
-                    date = companion.caption(
-                        day + "   " + stamp.strftime("%I:%M %p").lstrip("0"), "quiet"
-                    )
-                    date.setContentsMargins(0, 14, 0, 8)
-                    self.rows.addWidget(date, 0, Qt.AlignHCenter)
+                separator = companion.separator(stamp, previous)
+                if separator:
+                    self.rows.addWidget(separator, 0, Qt.AlignHCenter)
                 previous = stamp
+                if (
+                    row["role"] == "assistant"
+                    and not new_shown
+                    and self.last_seen
+                    and row.get("id") not in self.seen_ids
+                    and row["created_at"] > self.last_seen
+                ):
+                    new_shown = True
+                    self.rows.addWidget(companion.new_divider())
             if self.bud.get("personal"):
                 widget = companion.Message(self, row)
                 if last_role and last_role != row["role"]:
@@ -856,7 +945,7 @@ class BudChat(AppDialog):
         self.retry.hide()
         if self.bud.get("personal"):
             self.turn_mode = self.mode_for_reply(question)
-            self.last_user.receipt.setText("Delivered")
+            self.last_user.receipt.setText("Sent")
             self.last_user.receipt.show()
             self.rows.removeWidget(self.thinking)
             self.rows.addWidget(self.thinking, 0, Qt.AlignLeft)
@@ -864,7 +953,8 @@ class BudChat(AppDialog):
             self.activity.hide()
             self.activity.deleteLater()
             self.activity = companion.Activity(self)
-            self.layout().insertWidget(self.layout().indexOf(self.mission_note), self.activity)
+            column = self.main.layout()
+            column.insertWidget(column.indexOf(self.mission_note), self.activity)
         self.expression("thinking")
         self.status.setText("" if self.bud.get("personal") else self.bud["name"] + " is thinking…")
         include_workspace = self.workspace_context.isChecked()
@@ -1049,7 +1139,9 @@ class BudChat(AppDialog):
             def reading():
                 if not self.current() or self.job is not job or job.runner.cancelled.is_set():
                     return
-                self.last_user.receipt.setText("Read")
+                self.last_user.receipt.setText(
+                    "Read " + datetime.now().strftime("%I:%M %p").lstrip("0")
+                )
                 self.last_user.receipt.show()
                 self.scroll_to_end()
 
@@ -1152,6 +1244,7 @@ class BudChat(AppDialog):
             self.expression("completed")
             self.unsaved_reply = None
             self.history.append(row)
+            self.seen_ids.add(row.get("id"))
             self.status.setText("")
             self.waiting(False)
             self.render()
@@ -1184,6 +1277,8 @@ class BudChat(AppDialog):
             self.request_timer = None
         self.set_loading(self.feed, False)
         self.guard.stop()
+        if self.rail is not None:
+            self.rail.shutdown()
         if self.monitor_dialog is not None and not self.monitor_dialog.closed:
             self.monitor_dialog.reject()
         if self.profile_dialog is not None and not self.profile_dialog.closed:
@@ -1195,6 +1290,7 @@ class BudChat(AppDialog):
             self.task_view.deleteLater()
             self.task_view = None
         self.cancel()
+        companion.write_mark(self.host, self.bud["id"], self.history)
         self.history.clear()
         self.composer.clear()
         self.unsaved_reply = None

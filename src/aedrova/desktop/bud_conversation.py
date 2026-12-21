@@ -101,6 +101,9 @@ def style(chat):
       QDialog#PersonalConversation {{background:{bg};color:{ink};}}
       QLabel, QCheckBox {{background:transparent;color:{ink};font-size:14px;}}
       QLabel[part="quiet"] {{color:{muted};font-size:12px;}}
+      QLabel[failed="true"] {{color:#C2412D;}}
+      QPushButton[part="hover"] {{background:{surface};border:1px solid {line};
+        border-radius:11px;padding:2px 9px;font-size:12px;}}
       QLabel[part="byline"] {{color:{active};font-weight:600;font-size:14px;}}
       QLabel[part="name"] {{font-size:19px;font-weight:650;}}
       QLabel[part="bubble"] {{background:{theme.hover};color:{ink};border-radius:15px;
@@ -130,6 +133,63 @@ def style(chat):
     """)
     chat.accent = active
     chat.send_colors = (hue, soft, active)
+
+
+def separator(stamp, previous):
+    """A centred day heading when the day changes; just the time after a 30 minute pause."""
+    now = datetime.now().astimezone()
+    if previous is None or previous.date() != stamp.date():
+        days = (now.date() - stamp.date()).days
+        day = "Today" if days == 0 else "Yesterday" if days == 1 else stamp.strftime("%b %d")
+        text = day
+    elif (stamp - previous).total_seconds() >= 1800:
+        text = stamp.strftime("%I:%M %p").lstrip("0")
+    else:
+        return None
+    label = caption(text, "quiet")
+    label.setContentsMargins(0, 14, 0, 8)
+    label.setAccessibleName("Conversation date " + text)
+    return label
+
+
+def new_divider():
+    """A quiet rule marking replies that arrived since the chat was last open."""
+    row = QWidget()
+    line = QHBoxLayout(row)
+    line.setContentsMargins(0, 8, 0, 4)
+    for side in (0, 1):
+        if side:
+            line.addWidget(caption("New", "byline"))
+        rule = QFrame()
+        rule.setFrameShape(QFrame.HLine)
+        rule.setStyleSheet("color:rgba(128,128,128,70)")
+        line.addWidget(rule, 1)
+    row.setAccessibleName("New messages")
+    return row
+
+
+def mark_key(window, bud_id):
+    from hashlib import sha256
+
+    user = window.current_user()
+    scope = (str(user.id) if user else "") + ":" + window.workspace_id + ":" + str(bud_id)
+    return "budLastSeen/" + sha256(scope.encode()).hexdigest()
+
+
+def read_mark(window, bud_id):
+    """ISO time of the newest reply seen last time, or ''."""
+    try:
+        return str(window.settings.value(mark_key(window, bud_id), "") or "")
+    except Exception:  # noqa: BLE001 - an unreadable mark only hides the divider
+        return ""
+
+
+def write_mark(window, bud_id, history):
+    stamps = [
+        r["created_at"] for r in history if r.get("role") == "assistant" and r.get("created_at")
+    ]
+    if stamps:
+        window.settings.setValue(mark_key(window, bud_id), max(stamps))
 
 
 def caption(text, part):
@@ -237,6 +297,7 @@ class Message(QWidget):
             stack.setSpacing(6)
             stack.addWidget(body, 0, Qt.AlignRight)
             self.receipt = caption("", "quiet")
+            self.receipt.setAccessibleName("Delivery status")
             self.receipt.setContentsMargins(0, 0, 12, 0)
             self.receipt.hide()
             stack.addWidget(self.receipt, 0, Qt.AlignRight)
@@ -260,6 +321,37 @@ class Message(QWidget):
         self.intro = None
         self.frame, self.answer = self.bubble()
         self.set_message(row["body"])
+        # Copy is the one hover action Buds really support; reply and reactions are not.
+        self.copy = QPushButton("Copy")
+        self.copy.setProperty("part", "hover")
+        self.copy.setAccessibleName("Copy message")
+        self.copy.setAutoDefault(False)
+        self.copy.setCursor(Qt.PointingHandCursor)
+        self.copy.setFixedHeight(22)
+        self.copy.clicked.connect(self.copy_text)
+        self.copy.hide()
+        layout.insertWidget(1, self.copy, 0, Qt.AlignTop)
+        self.setMouseTracking(True)
+
+    def copy_text(self):
+        from PySide6.QtGui import QGuiApplication
+
+        text = self.answer.toPlainText()
+        if self.intro and self.intro[0].isVisible():
+            text = self.intro[1].toPlainText() + "\n\n" + text
+        QGuiApplication.clipboard().setText(text)
+        self.copy.setText("Copied")
+        QTimer.singleShot(1400, self.copy, lambda: self.copy.setText("Copy"))
+
+    def enterEvent(self, event):
+        if hasattr(self, "copy"):
+            self.copy.show()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if hasattr(self, "copy") and not self.copy.hasFocus():
+            self.copy.hide()
+        super().leaveEvent(event)
 
     def bubble(self):
         frame = QFrame()
@@ -428,8 +520,9 @@ class Thinking(QFrame):
         self.setFixedHeight(40)
         self.setAccessibleName(chat.bud["name"] + " is typing")
         row = QHBoxLayout(self)
-        row.setContentsMargins(14, 8, 14, 8)
+        row.setContentsMargins(10, 8, 14, 8)
         row.setSpacing(5)
+        row.addWidget(icon(chat.bud, 22))
         self.line = caption("", "quiet")
         row.addWidget(self.line)
         self.dots = [caption("●", "quiet") for _ in range(3)]

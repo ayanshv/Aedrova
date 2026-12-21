@@ -82,7 +82,7 @@ def test_companion_surface(qtbot, tmp_path, mode, character, monkeypatch):
     chat.selector.choose("general")
     chat.composer.editor.clear()
     lens = chat.name_lens
-    assert lens.accessibleName() == "Customize Pip"
+    assert lens.accessibleName() == "Open Pip’s profile"
     assert abs(lens.mapTo(chat, lens.rect().center()).x() - chat.width() / 2) < 3
     if os.getenv("BUD_SHOTS"):
         from PySide6.QtCore import QPoint
