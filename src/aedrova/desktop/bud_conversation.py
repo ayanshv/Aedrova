@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
     QEasingCurve,
+    QPoint,
     QPointF,
     QPropertyAnimation,
     QRectF,
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from aedrova.desktop.conversation import markdown_document, space_agent_response
 from aedrova.desktop.personal_bud import portrait
@@ -86,13 +88,32 @@ def blend(base, tint, ratio):
     ).name()
 
 
+def team_hue(bud):
+    """A workspace Bud's own colour, or a calm default when it has none."""
+    colour = QColor(str(bud.get("color") or ""))
+    return colour.name() if colour.isValid() else "#437ff0"
+
+
+def avatar(bud, size):
+    """The Bud's portrait: a personal Bud's character, or a workspace Bud's sprite."""
+    if bud.get("portrait"):
+        return icon(bud, size)
+    from aedrova.desktop.bud_art import appearance, sprite
+
+    label = caption("", "portrait")
+    label.setPixmap(QIcon(sprite(appearance(bud), str(bud.get("color", "")))).pixmap(size, size))
+    label.setFixedSize(size, size)
+    label.setAccessibleName(bud["name"])
+    return label
+
+
 def style(chat):
     from aedrova.desktop.theme import LIGHT
 
     theme = getattr(chat.host, "theme", None) or LIGHT
     dark = theme.name == "dark"
-    face, _ = chat.bud["portrait"]
-    hue = HUES[face]
+    portrait_face = chat.bud.get("portrait")
+    hue = HUES[portrait_face[0]] if portrait_face else team_hue(chat.bud)
     ink, muted, bg, surface, line = theme.text, theme.muted, theme.bg, theme.surface, theme.border
     active = blend(hue, "#ffffff" if dark else "#121729", 0.32 if dark else 0.55)
     soft = blend(bg, hue, 0.32 if dark else 0.13)
@@ -106,8 +127,8 @@ def style(chat):
         border-radius:11px;padding:2px 9px;font-size:12px;}}
       QLabel[part="byline"] {{color:{active};font-weight:600;font-size:14px;}}
       QLabel[part="name"] {{font-size:19px;font-weight:650;}}
-      QLabel[part="bubble"] {{background:{theme.hover};color:{ink};border-radius:15px;
-        padding:8px 12px;font-size:14px;}}
+      QLabel[part="bubble"] {{background:{hue};color:#101116;border-radius:18px;
+        padding:8px 14px;font-size:14px;}}
       QFrame#Composer {{background:{theme.composer};
         border:1px solid {line};border-radius:18px;}}
       QFrame#Sources {{background:{surface};border:1px solid {line};border-radius:16px;}}
@@ -289,7 +310,7 @@ class Message(QWidget):
             body.setFixedWidth(
                 min(
                     int(chat.width() * 0.72),
-                    max(64, body.fontMetrics().horizontalAdvance(row["body"][:300]) + 48),
+                    max(64, body.fontMetrics().horizontalAdvance(row["body"][:300]) + 34),
                 )
             )
             body.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
@@ -303,15 +324,7 @@ class Message(QWidget):
             stack.addWidget(self.receipt, 0, Qt.AlignRight)
             layout.addLayout(stack)
             if row.get("pending") and not chat.host.reduced_motion:
-                effect = QGraphicsOpacityEffect(body)
-                body.setGraphicsEffect(effect)
-                fade = QPropertyAnimation(effect, b"opacity", effect)
-                fade.setDuration(175)
-                fade.setStartValue(0.18)
-                fade.setEndValue(1.0)
-                fade.setEasingCurve(QEasingCurve.OutCubic)
-                fade.finished.connect(lambda: body.setGraphicsEffect(None))
-                fade.start()
+                self.fly_in(chat, body)
             return
         self.chat = chat
         self.parts = QVBoxLayout()
@@ -332,6 +345,70 @@ class Message(QWidget):
         self.copy.hide()
         layout.insertWidget(1, self.copy, 0, Qt.AlignTop)
         self.setMouseTracking(True)
+
+    def fly_in(self, chat, body):
+        """Carry the sent text from the composer into its place in the timeline.
+
+        A real, short move of a snapshot: the message is already saved or saving, so this is
+        only motion, never a claim about delivery. Falls back to a quick fade."""
+        source = getattr(chat, "fly_from", None)
+        chat.fly_from = None
+        effect = QGraphicsOpacityEffect(body)
+        effect.setOpacity(0.0)
+        body.setGraphicsEffect(effect)
+
+        def land():
+            if isValid(body):
+                body.setGraphicsEffect(None)
+
+        if source is None:
+            fade = QPropertyAnimation(effect, b"opacity", effect)
+            fade.setDuration(175)
+            fade.setStartValue(0.0)
+            fade.setEndValue(1.0)
+            fade.setEasingCurve(QEasingCurve.OutCubic)
+            fade.finished.connect(land)
+            fade.start()
+            return
+        ghost = QLabel(chat)
+        ghost.setAttribute(Qt.WA_TransparentForMouseEvents)
+        ghost.setAccessibleName("Sending message")
+        ghost.setStyleSheet(body.styleSheet())
+        ghost.setProperty("part", "bubble")
+        ghost.setText(body.text())
+        ghost.setFixedSize(body.size())
+        ghost.move(source.x(), source.y() + max(0, (source.height() - body.height()) // 2))
+        ghost.show()
+        ghost.raise_()
+        state = {}
+
+        def cleanup(*_):
+            if "anim" in state and isValid(state["anim"]):
+                state["anim"].stop()
+            if isValid(ghost):
+                ghost.deleteLater()
+
+        def start():
+            if not isValid(body) or not isValid(ghost):
+                cleanup()
+                return
+            target = body.mapTo(chat, QPoint(0, 0))
+            move = QPropertyAnimation(ghost, b"pos", ghost)
+            move.setDuration(240)
+            move.setStartValue(ghost.pos())
+            move.setEndValue(target)
+            move.setEasingCurve(QEasingCurve.OutCubic)
+
+            def done():
+                land()
+                cleanup()
+
+            move.finished.connect(done)
+            state["anim"] = move
+            move.start()
+
+        body.destroyed.connect(cleanup)
+        QTimer.singleShot(90, ghost, start)
 
     def copy_text(self):
         from PySide6.QtGui import QGuiApplication
@@ -377,7 +454,7 @@ class Message(QWidget):
             self.fit_reply()
         if hasattr(self, "user_body"):
             body = self.user_body
-            ideal = max(64, body.fontMetrics().horizontalAdvance(body.text()[:300]) + 48)
+            ideal = max(64, body.fontMetrics().horizontalAdvance(body.text()[:300]) + 34)
             body.setFixedWidth(min(ideal, int(self.width() * 0.80)))
 
     def set_message(self, text):
@@ -522,7 +599,7 @@ class Thinking(QFrame):
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 8, 14, 8)
         row.setSpacing(5)
-        row.addWidget(icon(chat.bud, 22))
+        row.addWidget(avatar(chat.bud, 22))
         self.line = caption("", "quiet")
         row.addWidget(self.line)
         self.dots = [caption("●", "quiet") for _ in range(3)]

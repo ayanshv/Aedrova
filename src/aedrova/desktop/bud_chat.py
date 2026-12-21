@@ -3,14 +3,13 @@
 from datetime import datetime
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer
+from PySide6.QtCore import QPoint, QRect, Qt, QThreadPool, QTimer
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
 from aedrova.desktop import bud_conversation as companion
 from aedrova.desktop.agent_activity import WorkNotes
-from aedrova.desktop.agent_stream import ActivityRow
 from aedrova.desktop.bud_modes import MODES, connector_allowed, switch_request
 from aedrova.desktop.bud_task_view import POLL_INTERVAL, BudTaskView, Call
 from aedrova.desktop.controls import AppDialog
@@ -81,13 +80,13 @@ class BudChat(AppDialog):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
         header = QHBoxLayout()
+        companion.style(self)
         from aedrova.desktop.ai_teammates import Character
 
         avatar = Character(shelf_rows([bud])[0]["config"], reduced_motion=window.reduced_motion)
         self.avatar = avatar
         avatar.setFixedSize(48, 44)
         if bud.get("personal"):
-            companion.style(self)
             self.resize(876, 818)
             layout.setContentsMargins(38, 10, 38, 22)
             header.addSpacing(134)
@@ -160,8 +159,10 @@ class BudChat(AppDialog):
                 wrap=True,
             )
         )
-        if bud.get("personal"):
-            layout.itemAt(layout.count() - 1).widget().hide()
+        # The privacy line moves into tooltips so the conversation is the focus.
+        privacy = layout.itemAt(layout.count() - 1).widget()
+        privacy.hide()
+        self.privacy_note = privacy.text()
         self.workspace_context = QCheckBox("Include workspace context for this reply")
         self.workspace_context.setToolTip(
             "Off by default. When enabled, permitted chats, files, product memory and "
@@ -194,8 +195,8 @@ class BudChat(AppDialog):
                 wrap=True,
             )
         )
+        layout.itemAt(layout.count() - 1).widget().hide()
         if bud.get("personal"):
-            layout.itemAt(layout.count() - 1).widget().hide()
             self.source.hide()
             self.workspace_context.hide()
         self.feed = QScrollArea()
@@ -205,11 +206,10 @@ class BudChat(AppDialog):
         self.feed.setAccessibleDescription(
             "Shows the latest 100 saved messages. Replies use up to 40 recent messages."
         )
-        self.feed.setToolTip(self.feed.accessibleDescription())
+        self.feed.setToolTip(self.privacy_note + "\n" + self.feed.accessibleDescription())
         content = QWidget()
-        if bud.get("personal"):
-            content.setObjectName("BudPaper")
-            self.feed.setFrameShape(QScrollArea.NoFrame)
+        content.setObjectName("BudPaper")
+        self.feed.setFrameShape(QScrollArea.NoFrame)
         self.rows = QVBoxLayout(content)
         self.rows.setContentsMargins(0, 4, 8, 4)
         self.rows.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -224,6 +224,9 @@ class BudChat(AppDialog):
             layout.addWidget(self.mission_note)
             self.thinking = companion.Thinking(self)
             layout.addWidget(self.activity)
+            self.thinking.setParent(content)
+        if not bud.get("personal"):
+            self.thinking = companion.Thinking(self)
             self.thinking.setParent(content)
         self.work_notes = WorkNotes()
         layout.addWidget(self.work_notes)
@@ -558,10 +561,10 @@ class BudChat(AppDialog):
             self.waiting(False)
             if result.get("error"):
                 self.set_loading(self.feed, False)
+                self.thinking.hide()
                 if self.bud.get("personal"):
-                    self.thinking.hide()
                     self.expression("waiting")
-                if getattr(self, "pending_message", None) and self.bud.get("personal"):
+                if getattr(self, "pending_message", None) and getattr(self, "last_user", None):
                     # Truthful: the message did not reach the server. The draft is kept.
                     self.last_user.receipt.setText("Not sent · Retry below")
                     self.last_user.receipt.setProperty("failed", True)
@@ -753,13 +756,12 @@ class BudChat(AppDialog):
             if pending
             else []
         )
-        if self.bud.get("personal"):
-            self.rows.setAlignment(Qt.AlignBottom if visible else Qt.AlignTop)
+        self.rows.setAlignment(Qt.AlignBottom if visible else Qt.AlignTop)
         previous = None
         last_role = None
         new_shown = False
         for row in visible:
-            if self.bud.get("personal") and row.get("created_at"):
+            if row.get("created_at"):
                 stamp = datetime.fromisoformat(
                     row["created_at"].replace("Z", "+00:00")
                 ).astimezone()
@@ -776,73 +778,49 @@ class BudChat(AppDialog):
                 ):
                     new_shown = True
                     self.rows.addWidget(companion.new_divider())
-            if self.bud.get("personal"):
-                widget = companion.Message(self, row)
-                if last_role and last_role != row["role"]:
-                    widget.layout().setContentsMargins(4, 14, 4, 0)
-                last_role = row["role"]
-                if last_role == "user":
-                    self.last_user = widget
-            elif row["role"] == "assistant":
-                widget = ActivityRow(
-                    row["body"],
-                    author=self.bud["name"],
-                    character_config=shelf_rows([self.bud])[0]["config"],
-                )
-
-                sent = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")).astimezone()
-                widget.timestamp.setText(sent.strftime("%I:%M %p · %b %d"))
-                widget.timestamp.setToolTip(sent.isoformat())
-            else:
-                widget = QWidget()
-                column = QVBoxLayout(widget)
-                column.setContentsMargins(28, 6, 20, 6)
-                column.addWidget(
-                    label("You · Sending…" if row.get("pending") else "You", "section"),
-                    0,
-                    Qt.AlignRight,
-                )
-                body = label(row["body"], wrap=True)
-                body.setTextInteractionFlags(
-                    Qt.TextInteractionFlag.TextSelectableByMouse
-                    | Qt.TextInteractionFlag.TextSelectableByKeyboard
-                )
-                body.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-                body.setObjectName("OutgoingMessage")
-                body.setMaximumWidth(580)
-                column.addWidget(body, 0, Qt.AlignRight)
+            widget = companion.Message(self, row)
+            if last_role and last_role != row["role"]:
+                widget.layout().setContentsMargins(4, 14, 4, 0)
+            last_role = row["role"]
+            if last_role == "user":
+                self.last_user = widget
+                if row.get("pending"):
+                    widget.receipt.setText("Sending…")
+                    widget.receipt.show()
             self.rows.addWidget(widget)
             if self.task_view and row.get("id") == self.task_question:
                 self.rows.addWidget(self.task_view)
         if self.task_view and self.rows.indexOf(self.task_view) < 0:
             self.rows.addWidget(self.task_view)
-        if not visible and self.bud.get("personal"):
+        if not visible:
             welcome = QWidget()
             stack = QVBoxLayout(welcome)
             stack.setContentsMargins(12, 22, 12, 18)
             stack.setSpacing(14)
-            stack.addWidget(companion.icon(self.bud, 140), 0, Qt.AlignHCenter)
+            stack.addWidget(companion.avatar(self.bud, 140), 0, Qt.AlignHCenter)
             stack.addWidget(
                 companion.caption("Hi, I’m " + self.bud["name"] + ".", "name"), 0, Qt.AlignHCenter
             )
-            stack.addWidget(
-                companion.caption(MODES[self.selector.mode].summary, "quiet"), 0, Qt.AlignHCenter
-            )
-            for suggestion in MODES[self.selector.mode].prompts:
+            if self.bud.get("personal"):
+                summary, prompts = (
+                    MODES[self.selector.mode].summary,
+                    MODES[self.selector.mode].prompts,
+                )
+            else:
+                from aedrova.dots.roles import purpose_from
+
+                summary = " ".join(str(purpose_from(self.bud.get("role")) or "").split())
+                summary = summary or "Ask a question or work through an idea."
+                prompts = ()
+            note = companion.caption(summary, "quiet")
+            note.setWordWrap(True)
+            note.setAlignment(Qt.AlignHCenter)
+            stack.addWidget(note)
+            for suggestion in prompts:
                 choice = button(suggestion, role="outline")
                 choice.clicked.connect(lambda _, q=suggestion: self.composer.editor.setPlainText(q))
                 stack.addWidget(choice, 0, Qt.AlignHCenter)
             self.rows.addWidget(welcome)
-        elif not visible:
-            self.rows.addWidget(
-                label(
-                    "Try “Track developer tools” or “Help me plan this week’s launch.”"
-                    if self.bud.get("personal")
-                    else "Ask a question or work through an idea.",
-                    "muted",
-                    wrap=True,
-                )
-            )
         self.scroll_to_end()
 
     def public_search(self):
@@ -909,6 +887,12 @@ class BudChat(AppDialog):
         }
         if self.bud.get("personal"):
             self.pending_message["specialist"] = self.selector.mode
+        editor = self.composer.editor
+        self.fly_from = (
+            None
+            if self.host.reduced_motion or not self.isVisible()
+            else QRect(editor.mapTo(self, QPoint(0, 0)), editor.size())
+        )
         self.composer.clear_submission(text)
         self.render()
         self.save_question()
@@ -945,8 +929,10 @@ class BudChat(AppDialog):
         self.retry.hide()
         if self.bud.get("personal"):
             self.turn_mode = self.mode_for_reply(question)
+        if getattr(self, "last_user", None):
             self.last_user.receipt.setText("Sent")
             self.last_user.receipt.show()
+        if self.bud.get("personal"):
             self.rows.removeWidget(self.thinking)
             self.rows.addWidget(self.thinking, 0, Qt.AlignLeft)
             self.rows.setAlignment(Qt.AlignBottom)
@@ -1055,6 +1041,7 @@ class BudChat(AppDialog):
         self.task_view, self.task_question = view, question["id"]
         view.settled_signal.connect(lambda task, v=view: self.task_settled(v, task))
         view.changed.connect(lambda _state, v=view: self.task_changed(v))
+        view.changed.connect(lambda state, v=view: self.task_read(v, state))
         view.changed.connect(
             lambda state, v=view: bud_task_state(self.host, self.bud, v.task, state)
         )
@@ -1079,6 +1066,15 @@ class BudChat(AppDialog):
         chat.composer.editor.setPlainText(text)
         chat.composer.editor.moveCursor(QTextCursor.MoveOperation.End)
 
+    def task_read(self, view, state):
+        """A server task starting work is the real signal that the Bud has the message."""
+        user = getattr(self, "last_user", None)
+        if view is self.task_view and user and state in ("planning", "running"):
+            if not user.receipt.text().startswith("Read"):
+                stamp = datetime.now().strftime("%I:%M %p").lstrip("0")
+                user.receipt.setText("Read " + stamp)
+                user.receipt.show()
+
     def task_changed(self, view):
         if view is not self.task_view or not self.current():
             return
@@ -1089,8 +1085,7 @@ class BudChat(AppDialog):
         bar = self.feed.verticalScrollBar()
         # Tied to the scrollbar, so Qt drops it if the chat closes first.
         QTimer.singleShot(0, bar, lambda: bar.setValue(bar.maximum()))
-        if self.bud.get("personal"):
-            QTimer.singleShot(60, bar, lambda: bar.setValue(bar.maximum()))
+        QTimer.singleShot(60, bar, lambda: bar.setValue(bar.maximum()))
 
     def task_settled(self, view, task):
         """Following ended. A blocked task can still be stopped; anything else is final."""
@@ -1135,10 +1130,13 @@ class BudChat(AppDialog):
     def start_reply(self, job, question):
         if self.bud.get("personal"):
             job.signals.live.connect(lambda event: self.web_event(job, event))
+        if True:
 
             def reading():
                 if not self.current() or self.job is not job or job.runner.cancelled.is_set():
                     return
+                self.rows.removeWidget(self.thinking)
+                self.rows.addWidget(self.thinking, 0, Qt.AlignLeft)
                 self.last_user.receipt.setText(
                     "Read " + datetime.now().strftime("%I:%M %p").lstrip("0")
                 )
@@ -1153,7 +1151,7 @@ class BudChat(AppDialog):
                         and not job.runner.cancelled.is_set()
                     ):
                         self.thinking.begin(question["body"])
-                        if self.activity.items:
+                        if self.bud.get("personal") and self.activity.items:
                             self.thinking.source(self.latest_search)
                         self.scroll_to_end()
 
@@ -1189,22 +1187,14 @@ class BudChat(AppDialog):
             return
         if self.reply_preview is None:
             self.work_notes.clear()
-            if self.bud.get("personal"):
-                self.thinking.hide()
-                self.reply_preview = companion.Message(self, dict(role="assistant", body=text))
-            else:
-                self.reply_preview = ActivityRow(
-                    text,
-                    author=self.bud["name"],
-                    character_config=shelf_rows([self.bud])[0]["config"],
-                )
+            self.thinking.hide()
+            self.reply_preview = companion.Message(self, dict(role="assistant", body=text))
             self.rows.addWidget(self.reply_preview)
         else:
             self.reply_preview.set_message(text)
-        if self.bud.get("personal"):
-            bar = self.feed.verticalScrollBar()
-            if bar.maximum() - bar.value() < 90:
-                self.scroll_to_end()
+        bar = self.feed.verticalScrollBar()
+        if bar.maximum() - bar.value() < 90:
+            self.scroll_to_end()
         self.expression("working")
         self.status.setText("" if self.bud.get("personal") else "Replying…")
 
@@ -1218,8 +1208,8 @@ class BudChat(AppDialog):
         if not self.current():
             return
         self.waiting(False)
+        self.thinking.hide()
         if self.bud.get("personal"):
-            self.thinking.hide()
             self.activity.finish(
                 "Stopped" if cancelled else "Unavailable" if result.get("error") else "Ended"
             )
