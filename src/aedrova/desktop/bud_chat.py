@@ -5,7 +5,14 @@ from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRect, Qt, QThreadPool, QTimer
 from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFrame,
+    QHBoxLayout,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 from shiboken6 import isValid
 
 from aedrova.desktop import bud_conversation as companion
@@ -103,42 +110,59 @@ class BudChat(AppDialog):
             self.presence.setGeometry(44, 63, 160, 20)
             header.addStretch()
         else:
-            header.addWidget(avatar)
-            header.addWidget(label(bud["name"], "title"), 1)
+            # Dots-style header: the Bud centred, actions to the right. The name opens the
+            # profile rail without leaving the conversation.
+            avatar.setFixedSize(56, 52)
+            left, right = QWidget(), QWidget()
+            self.team_right = QHBoxLayout(right)
+            self.team_right.setContentsMargins(0, 0, 0, 0)
+            self.team_right.setSpacing(6)
+            self.team_right.addStretch()
+            centre = QVBoxLayout()
+            centre.setSpacing(4)
+            centre.addWidget(avatar, 0, Qt.AlignHCenter)
+            self.name_button = button(
+                bud["name"] + "  ›", "Open " + bud["name"] + "’s profile", "outline"
+            )
+            self.name_button.clicked.connect(self.toggle_rail)
+            centre.addWidget(self.name_button, 0, Qt.AlignHCenter)
+            header.addWidget(left, 1)
+            header.addLayout(centre)
+            header.addWidget(right, 1)
+        bar = header if bud.get("personal") else self.team_right
         # Shown with "Daily update": the profile is read from the same task service.
         self.profile_action = button("Profile", bud["name"] + "’s profile", "outline")
         self.profile_action.clicked.connect(self.open_profile)
         self.profile_action.hide()
-        header.addWidget(self.profile_action)
+        bar.addWidget(self.profile_action)
         self.rail_action = button(
             "Activity", bud["name"] + "’s activity and customization", "outline"
         )
         self.rail_action.setCheckable(True)
         self.rail_action.clicked.connect(self.toggle_rail)
-        if not bud.get("personal"):
-            header.addWidget(self.rail_action)
+        self.rail_action.setVisible(False)
         # Shown once the server says Bud tasks are on; the daily update runs as tasks.
         self.daily_update = button("Daily update", bud["name"] + "’s daily update", "outline")
         self.daily_update.clicked.connect(self.open_daily_update)
         self.daily_update.hide()
-        header.addWidget(self.daily_update)
+        bar.addWidget(self.daily_update)
         if bud.get("personal"):
             missions = button("Missions", role="outline")
             missions.clicked.connect(lambda: self.missions())
-            header.addWidget(missions)
+            bar.addWidget(missions)
         settings = button("Configure", "Configure " + bud["name"], "outline")
         settings.clicked.connect(self.configure)
-        header.addWidget(settings)
+        bar.addWidget(settings)
         from aedrova.dots.roles import role_for
 
         if role_for(bud.get("role", "")) == "marketing":
             social = button("Social", "Social accounts, drafts and publishing", "outline")
             social.clicked.connect(self.open_social)
-            header.addWidget(social)
+            bar.addWidget(social)
         close = button("Close", role="outline")
         close.clicked.connect(self.reject)
-        header.addWidget(close)
-        if bud.get("personal"):
+        bar.addWidget(close)
+        if True:
             from aedrova.desktop.icons import assign
 
             for control, key, description in (
@@ -150,7 +174,8 @@ class BudChat(AppDialog):
                 control.setProperty("part", "small")
                 control.setToolTip(description)
                 assign(control, key)
-            missions.setProperty("part", "small")
+            if bud.get("personal"):
+                missions.setProperty("part", "small")
         layout.addLayout(header)
         layout.addWidget(
             label(
@@ -261,8 +286,11 @@ class BudChat(AppDialog):
         else:
             self.composer = Composer(self)
             self.composer.set_agent_name(bud["name"])
-            self.composer.command_cue.show()
-            self.composer.command_cue.setText("PRIVATE · " + bud["name"])
+            # Approval mode and model choice do nothing in a private Bud chat: hide them
+            # rather than imply a control that has no effect.
+            self.composer.permissions.hide()
+            self.composer.models.hide()
+            self.composer.command_cue.hide()
             self.composer.editor.setPlaceholderText("Ask " + bud["name"] + " anything…")
             self.composer.mention.hide()
         self.composer.submitted.connect(self.send)
@@ -816,12 +844,49 @@ class BudChat(AppDialog):
             note.setWordWrap(True)
             note.setAlignment(Qt.AlignHCenter)
             stack.addWidget(note)
+            if not self.bud.get("personal"):
+                stack.addWidget(self.first_run_card(), 0, Qt.AlignHCenter)
             for suggestion in prompts:
                 choice = button(suggestion, role="outline")
                 choice.clicked.connect(lambda _, q=suggestion: self.composer.editor.setPlainText(q))
                 stack.addWidget(choice, 0, Qt.AlignHCenter)
             self.rows.addWidget(welcome)
         self.scroll_to_end()
+
+    def first_run_card(self):
+        """What access means, before any app is connected. Connecting stays optional."""
+        card = QFrame()
+        card.setObjectName("Sources")
+        card.setAccessibleName("Optional: connect apps")
+        column = QVBoxLayout(card)
+        column.setContentsMargins(16, 14, 16, 14)
+        column.setSpacing(6)
+        column.addWidget(companion.caption("Optional · Connect apps", "byline"))
+        connected = [
+            c for c in (self.bud.get("connections") or ()) if c.get("status") == "Connected"
+        ]
+        text = (
+            self.bud["name"]
+            + " can read from tools you choose, only after you sign in to each one. "
+            + "You can disconnect any time. Nothing is connected until you do it."
+        )
+        if connected:
+            text = (
+                self.bud["name"]
+                + " has "
+                + str(len(connected))
+                + " connected app"
+                + ("s" if len(connected) != 1 else "")
+                + ". Manage them any time."
+            )
+        note = companion.caption(text, "quiet")
+        note.setWordWrap(True)
+        column.addWidget(note)
+        choose = button("Choose apps", "Choose apps for " + self.bud["name"], "outline")
+        choose.clicked.connect(self.configure)
+        column.addWidget(choose, 0, Qt.AlignLeft)
+        card.setMaximumWidth(420)
+        return card
 
     def public_search(self):
         if "research" not in self.bud["skills"]:
