@@ -863,7 +863,11 @@ class BudChat(AppDialog):
                 self.rows.addWidget(self.task_view)
         if self.task_view and self.rows.indexOf(self.task_view) < 0:
             self.rows.addWidget(self.task_view)
-        if not visible:
+        self.paint_paper(not visible)
+        self.starting = not visible
+        if not visible and not self.bud.get("personal"):
+            self.rows.addWidget(self.first_run())
+        elif not visible:
             welcome = QWidget()
             stack = QVBoxLayout(welcome)
             stack.setContentsMargins(12, 22, 12, 18)
@@ -872,29 +876,63 @@ class BudChat(AppDialog):
             stack.addWidget(
                 companion.caption("Hi, I’m " + self.bud["name"] + ".", "name"), 0, Qt.AlignHCenter
             )
-            if self.bud.get("personal"):
-                summary, prompts = (
-                    MODES[self.selector.mode].summary,
-                    MODES[self.selector.mode].prompts,
-                )
-            else:
-                from aedrova.dots.roles import purpose_from
-
-                summary = " ".join(str(purpose_from(self.bud.get("role")) or "").split())
-                summary = summary or "Ask a question or work through an idea."
-                prompts = ()
-            note = companion.caption(summary, "quiet")
+            note = companion.caption(MODES[self.selector.mode].summary, "quiet")
             note.setWordWrap(True)
             note.setAlignment(Qt.AlignHCenter)
             stack.addWidget(note)
-            if not self.bud.get("personal"):
-                stack.addWidget(self.first_run_card(), 0, Qt.AlignHCenter)
-            for suggestion in prompts:
+            for suggestion in MODES[self.selector.mode].prompts:
                 choice = button(suggestion, role="outline")
                 choice.clicked.connect(lambda _, q=suggestion: self.composer.editor.setPlainText(q))
                 stack.addWidget(choice, 0, Qt.AlignHCenter)
             self.rows.addWidget(welcome)
         self.scroll_to_end()
+
+    def paint_paper(self, empty):
+        """A soft wash of the Bud's colour behind a conversation that has not started."""
+        paper = self.main
+        if not empty:
+            paper.setStyleSheet("")
+            return
+        hue = self.send_colors[0]
+        top = companion.blend(
+            self.host.theme.bg, hue, 0.2 if self.host.theme.name == "dark" else 0.16
+        )
+        paper.setStyleSheet(
+            "QWidget#BudMain {background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            f"stop:0 {top},stop:0.7 {self.host.theme.bg});}}"
+        )
+
+    def first_run(self):
+        """A first conversation: the Bud introduces itself in bubbles, not a settings page.
+
+        These lines are product copy shown before any history exists; none is saved."""
+        from aedrova.dots.roles import purpose_from
+
+        page = QWidget()
+        stack = QVBoxLayout(page)
+        stack.setContentsMargins(4, 8, 4, 12)
+        stack.setSpacing(10)
+        stack.addSpacing(24)
+        purpose = " ".join(str(purpose_from(self.bud.get("role")) or "").split())
+        for text in (
+            "Hi, I’m " + self.bud["name"] + ".",
+            purpose or "Ask me a question, or work through an idea together.",
+        ):
+            stack.addWidget(companion.Message(self, {"role": "assistant", "body": text}))
+        holder = QHBoxLayout()
+        holder.setContentsMargins(4, 0, 4, 0)
+        holder.addWidget(self.first_run_card())
+        holder.addStretch()
+        stack.addLayout(holder)
+        chips = QHBoxLayout()
+        chips.setContentsMargins(4, 4, 4, 0)
+        for suggestion in ("What can you help me with?", "How should I work with you?"):
+            choice = button(suggestion, role="outline")
+            choice.clicked.connect(lambda _, q=suggestion: self.composer.editor.setPlainText(q))
+            chips.addWidget(choice)
+        chips.addStretch()
+        stack.addLayout(chips)
+        return page
 
     def first_run_card(self):
         """What access means, before any app is connected. Connecting stays optional."""
@@ -1193,6 +1231,10 @@ class BudChat(AppDialog):
 
     def scroll_to_end(self):
         bar = self.feed.verticalScrollBar()
+        if getattr(self, "starting", False):
+            # A conversation that has not started reads from its top.
+            QTimer.singleShot(0, bar, lambda: bar.setValue(0))
+            return
         # Tied to the scrollbar, so Qt drops it if the chat closes first.
         QTimer.singleShot(0, bar, lambda: bar.setValue(bar.maximum()))
         QTimer.singleShot(60, bar, lambda: bar.setValue(bar.maximum()))

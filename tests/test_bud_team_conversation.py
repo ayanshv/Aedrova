@@ -37,10 +37,13 @@ def test_team_history_renders_bubbles_with_day_heading(qtbot, tmp_path):
     assert "Today" in headings
 
 
-def test_empty_team_chat_welcomes_without_inventing_prompts(qtbot, tmp_path):
+def test_empty_team_chat_introduces_itself_in_bubbles(qtbot, tmp_path):
     window, service, dialog, history, calls = ready_chat(qtbot, tmp_path)
-    texts = [w.text() for w in dialog.feed.widget().findChildren(QLabel)]
-    assert "Hi, I’m " + dialog.bud["name"] + "." in texts
+    intro = [m.answer.toPlainText() for m in dialog.feed.widget().findChildren(Message)]
+    assert "Hi, I’m " + dialog.bud["name"] + "." in intro
+    assert dialog.history == [] and history == []  # nothing about the intro is saved
+    buttons = [b.text() for b in dialog.feed.widget().findChildren(type(dialog.retry))]
+    assert "Choose apps" in buttons
 
 
 def test_send_flies_into_timeline_then_settles(qtbot, tmp_path):
