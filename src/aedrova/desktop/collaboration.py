@@ -427,6 +427,7 @@ class Collaboration(QObject):
                     )
                 ),
             )
+            composer._changed()  # an empty composer's send control now dictates
             attach = button("＋", "Attach files or images", "icon")
             attach.setFixedSize(30, 29)
             attach.clicked.connect(lambda checked=False, c=composer: self.attach(c))

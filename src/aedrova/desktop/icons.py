@@ -181,6 +181,10 @@ def icon(name, color):
         p.drawLine(10, 16, 10, 4)
         p.drawLine(4, 10, 10, 4)
         p.drawLine(16, 10, 10, 4)
+    elif name == "waveform":
+        # Vertical bars of different heights: the voice mark, drawn like the other glyphs.
+        for x, top in ((3.5, 8), (7, 5), (10.5, 3), (14, 5.5), (17.5, 8)):
+            p.drawLine(x, top, x, 20 - top)
     elif name == "arrow":
         path = QPainterPath()
         path.moveTo(5, 14)

@@ -147,6 +147,7 @@ def paint_unread_line(painter, rect, theme):
 # Extra space on each side of the message list, added to the 28px each row already keeps.
 SIDE_ROOM = 16
 
+
 class ConversationModel(QAbstractListModel):
     def __init__(self, messages=None, parent=None, *, allow_threads=True):
         super().__init__(parent)
@@ -1780,7 +1781,10 @@ class MessageView(QListView):
             return
         # Words the person just sent fly here from the composer; anything else, such as a
         # teammate's message, rises a few points into place.
-        departure = motion.take_departure()
+        # The words used to fly in bare and the bubble faded in under them, which read as a flash
+        # of unstyled text. Your own message lands as the finished bubble instead.
+        motion.take_departure()
+        departure = None
         animation = QVariantAnimation(self)
         animation.rise = 0 if departure else motion.RISE
         animation.setDuration(motion.LAND if departure else motion.BASE)
@@ -2388,7 +2392,7 @@ class Composer(QFrame):
         self.send.setAccessibleName("Send thread reply" if thread else "Send message")
         self.send.setToolTip("Send reply · Return" if thread else "Send message · Return")
         self.send.setEnabled(False)
-        self.send.clicked.connect(self._submit)
+        self.send.clicked.connect(self._send_or_dictate)
         self.editor.submitted.connect(self._submit)
         self.editor.textChanged.connect(self._changed)
         bottom.addWidget(self.send)
@@ -2453,13 +2457,20 @@ class Composer(QFrame):
             self.mention_list.hide()
             self.suggestion.hide()
 
-    def _resize_editor(self, size):
+    MAX_VISIBLE_LINES = 7
 
-        height = min(
-            134, max(48, ceil(size.height() * self.editor.fontMetrics().lineSpacing()) + 12)
+    def _resize_editor(self, size):
+        """Fit whole lines: text, document margin and the frame and padding around the viewport."""
+        editor = self.editor
+        lines = min(self.MAX_VISIBLE_LINES, max(1, ceil(size.height())))
+        chrome = editor.height() - editor.viewport().height()
+        # Two pixels more than the arithmetic: Qt scrolls a line sooner than it needs to otherwise.
+        text = (
+            lines * editor.fontMetrics().lineSpacing() + 2 * editor.document().documentMargin() + 2
         )
-        if self.editor.height() != height:
-            self.editor.setFixedHeight(height)
+        height = max(48, ceil(text) + chrome)
+        if editor.height() != height:
+            editor.setFixedHeight(height)
 
     def set_agent_name(self, name):
         self.agent_name = (name or "").strip() or "Aedrova"
@@ -2702,11 +2713,17 @@ class Composer(QFrame):
     def _changed(self):
         self.update_suggestion()
         text = self.editor.toPlainText().strip()
+        has_content = bool(text) or bool(getattr(self, "attachment_drafts", []))
+        dictation = getattr(self, "dictation", None)
+        self.dictates = dictation is not None and not has_content
         self.send.setEnabled(
             not self.locked
-            and (bool(text) or bool(getattr(self, "attachment_drafts", [])))
-            and len(text) <= 10_000
+            and (
+                (has_content and len(text) <= 10_000)
+                or (self.dictates and dictation.state in {"idle", "error", "done"})
+            )
         )
+        self._show_send_mode()
         self.message_limit.setVisible(len(text) > 10_000)
         addressed = re.search(
             r"(?<!\S)@" + re.escape(self.agent_name) + r"(?=$|[\s.,!?])", text, re.I
@@ -2724,6 +2741,38 @@ class Composer(QFrame):
             self.context_hint.show()
         else:
             self.context_hint.hide()
+
+    def _send_or_dictate(self):
+        """The button's click. Return in the editor only ever sends."""
+        if getattr(self, "dictates", False):
+            if self.dictation.state in {"idle", "error", "done"}:
+                self.dictation.start()
+            return
+        self._submit()
+
+    def _show_send_mode(self):
+        """One control: dictate while the composer is empty, send once there is something."""
+        mode = "dictate" if getattr(self, "dictates", False) else "send"
+        if getattr(self, "send_mode", None) == mode:
+            return
+        self.send_mode = mode
+        from aedrova.desktop.icons import assign
+
+        dictate = mode == "dictate"
+        self.send.setProperty("iconName", None)
+        self.send.setToolTip(
+            "Dictate a message · uses team AI allowance"
+            if dictate
+            else ("Send reply · Return" if self.thread else "Send message · Return")
+        )
+        assign(self.send, "waveform" if dictate else "send")
+        self.send.setAccessibleName(
+            "Dictate a message"
+            if dictate
+            else ("Send thread reply" if self.thread else "Send message")
+        )
+        if hasattr(self, "dictation"):
+            self.dictation.mic.hide()  # this control does the mic's job
 
     def _submit(self):
         if self.locked:
@@ -2773,4 +2822,3 @@ class Composer(QFrame):
         self.submission = None
         self.editor.clear()
         QTimer.singleShot(0, self.editor.setFocus)
-

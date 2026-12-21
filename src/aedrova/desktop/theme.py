@@ -468,7 +468,8 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QFrame#Composer[focused='true'] {{ border: 1px solid {t.muted}; }}
     QFrame#Composer QPushButton[role="primary"] {{
         border-radius: 17px; min-height: 0; min-width: 0; padding: 0; }}
-    QWidget#Segments QPushButton#SidebarRow:checked {{ background: {t.hover}; color: {t.text}; }}
+    QWidget#Segments QPushButton#SidebarRow:checked {{ background: {t.border}; color: {t.text};
+        font-weight: 600; }}
     QWidget#Segments {{ background: {t.bg}; border-left: 1px solid {t.border}; }}
     QFrame#Composer QComboBox#AgentPermissions, QFrame#Composer QPushButton#AskAgent {{
         color: {t.muted}; font-weight: 500; font-size: 13px; }}
@@ -597,9 +598,11 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QListWidget#MentionPicker::item:hover {{ background: {t.hover}; }}
     QListWidget#MentionPicker::item:disabled {{ color: {t.muted}; font-size: 12px; }}
     QListWidget#Navigation {{ border: none; background: transparent; outline: none; }}
-    QListWidget#Navigation::item {{ height: 32px; border-radius: 7px; padding-left: 10px; }}
-    QListWidget#Navigation::item:selected {{ background: {t.hover}; color: {t.text}; }}
-    QListWidget#Navigation::item:hover {{ background: {t.hover}; }}
+    QListWidget#Navigation::item {{ height: 34px; border-radius: 8px; padding-left: 10px;
+        font-size: 14px; color: {t.secondary}; }}
+    QListWidget#Navigation::item:hover {{ background: {t.hover}; color: {t.text}; }}
+    QListWidget#Navigation::item:selected {{ background: {t.border}; color: {t.text};
+        font-weight: 600; }}
     QListView#Messages {{ border: 1px solid transparent; background: transparent; outline: none; }}
     QListWidget#Switcher {{ background: transparent; border: none; }}
     QListWidget#Switcher::item {{ padding: 14px; border-radius: 8px; }}

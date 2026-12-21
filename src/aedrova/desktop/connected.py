@@ -278,6 +278,20 @@ class ConnectedDashboard(QObject):
             self.note_away()
         return not self.away and self.window.pages.currentIndex() == 0
 
+    FAILED_ACTIONS = {
+        "older": "Couldn't load earlier messages.",
+        "send": "Couldn't send that message. Your draft is kept.",
+        "pin": "Couldn't change the pin.",
+        "reaction": "Couldn't save that reaction.",
+        "dm": "Couldn't open that conversation.",
+    }
+
+    @classmethod
+    def failure_notice(cls, kind):
+        """Say which action failed, so the notice is not a guess at what went wrong."""
+        what = cls.FAILED_ACTIONS.get(kind, "That action didn't finish.")
+        return f"{what} Check your access and try again."
+
     def reset_notice(self):
         self.window._reset_notice()
 
@@ -457,9 +471,7 @@ class ConnectedDashboard(QObject):
                 self.queue.appendleft(action)
             else:
                 self.pending.pop(action[0], None)
-                self.window.notify(
-                    "Action not completed. Check your access and try again. Your draft is kept."
-                )
+                self.window.notify(self.failure_notice(action[0][0]))
         self.last_view = None
         self.cache.clear()
         self.files.clear()

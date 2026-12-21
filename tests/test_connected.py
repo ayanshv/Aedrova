@@ -580,3 +580,12 @@ def test_the_connected_chat_never_filters_every_event_in_the_application(qtbot, 
 
     window, _service = setup(qtbot, tmp_path)
     assert window.connected not in appfilters.registry.filters
+
+
+def test_a_failed_action_names_what_failed():
+    from aedrova.desktop.connected import ConnectedDashboard
+
+    notice = ConnectedDashboard.failure_notice("older")
+    assert "earlier messages" in notice and "Action not completed" not in notice
+    assert "draft is kept" in ConnectedDashboard.failure_notice("send")
+    assert "didn't finish" in ConnectedDashboard.failure_notice("unknown-kind")

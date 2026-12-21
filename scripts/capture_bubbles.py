@@ -24,6 +24,19 @@ for text in (
     window.composer.editor.setPlainText(text)
     window.send_message(text)
     QTest.qWait(400)
+# Synthetic teammates (demo only, named "(sample)") so incoming messages can be checked.
+window.store.receive_samples(
+    window.workspace_id,
+    window.channel_id,
+    [
+        "Looks good to me.",
+        "I tried the new flow on a slow connection and the second step waits too long before "
+        "it shows anything. Can we show progress sooner?",
+        "ok",
+    ],
+)
+window.messages.show_messages(window.channel.messages)
+QTest.qWait(300)
 for mode in ("light", "dark"):
     window.set_theme(mode, persist=False)
     QTest.qWait(300)

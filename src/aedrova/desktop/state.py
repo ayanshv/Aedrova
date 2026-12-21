@@ -107,6 +107,27 @@ class DemoStore:
             channel.messages.append(message)
         return message
 
+    SAMPLE_VOICES = (
+        ("Priya Nair (sample)", "PN", 1),
+        ("Jonas Weber (sample)", "JW", 2),
+    )
+
+    def receive_samples(self, workspace_id: str, channel_id: str, bodies):
+        """Clearly synthetic teammates' messages, for checking how incoming messages look.
+
+        Demo workspace only: the names say "sample", and nothing here touches a live workspace.
+        """
+        channel = self.channel(workspace_id, channel_id)
+        added = []
+        for number, body in enumerate(bodies):
+            name, initials, tone = self.SAMPLE_VOICES[number % len(self.SAMPLE_VOICES)]
+            message = Message(
+                uuid4().hex, name, initials, datetime.now().strftime("%H:%M"), body, tone
+            )
+            channel.messages.append(message)
+            added.append(message)
+        return added
+
 
 def sample_workspaces():
     conversation = [

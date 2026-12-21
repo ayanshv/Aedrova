@@ -1,4 +1,4 @@
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 
 from aedrova.desktop.controls import AppMenu
 from aedrova.desktop.window import AedrovaWindow
@@ -67,3 +67,88 @@ def test_outgoing_text_and_links_follow_bubble_on_resize(qtbot):
                     assert view.text_hit(QPoint(78, point.y())) is None
                 else:
                     assert left == rect.x() + 74
+
+
+def test_the_composer_grows_to_show_every_line_of_a_draft_up_to_seven(qtbot, tmp_path):
+    from PySide6.QtCore import QSettings
+
+    from aedrova.desktop.window import AedrovaWindow
+
+    window = AedrovaWindow(settings=QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    window.resize(1280, 800)
+    window.show()
+    editor = window.composer.editor
+    for count in (1, 2, 3, 5, 7):
+        editor.setPlainText("\n".join(f"line {n}" for n in range(count)))
+        qtbot.wait(60)
+        assert editor.verticalScrollBar().maximum() == 0, f"{count} lines scroll"
+    editor.setPlainText("\n".join("x" for _ in range(20)))
+    qtbot.wait(60)
+    assert editor.verticalScrollBar().maximum() > 0  # beyond seven lines it scrolls
+    assert editor.height() < 160
+
+
+def test_a_notice_never_moves_the_composer(qtbot, tmp_path):
+    from PySide6.QtCore import QPoint, QSettings
+
+    from aedrova.desktop.window import AedrovaWindow
+
+    window = AedrovaWindow(settings=QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    window.resize(1280, 800)
+    window.show()
+    window.connected = type("Connected", (), {"active": True})()
+    window._reset_notice()
+    qtbot.wait(40)
+    resting = window.composer.mapTo(window, QPoint(0, 0))
+    window.notify("Message sent.")
+    qtbot.wait(40)
+    assert window.composer.mapTo(window, QPoint(0, 0)) == resting
+    window._reset_notice()
+    qtbot.wait(40)
+    assert window.composer.mapTo(window, QPoint(0, 0)) == resting
+
+
+def test_the_send_control_dictates_while_empty_and_sends_once_there_is_text(qtbot, tmp_path):
+    from PySide6.QtCore import QSettings
+
+    window = AedrovaWindow(settings=QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    window.resize(1280, 800)
+    window.show()
+    composer = window.composer
+    assert hasattr(composer, "dictation")
+    started = []
+    composer.dictation.start = lambda: started.append(True)
+    sent = []
+    composer.submitted.connect(sent.append)
+    composer.editor.clear()
+    qtbot.wait(30)
+    assert composer.send.isEnabled() and composer.send.accessibleName() == "Dictate a message"
+    assert composer.send.property("iconName") == "waveform"
+    assert composer.dictation.mic.isHidden()  # one control, not two
+    composer.send.click()
+    assert started and not sent
+    composer.editor.setPlainText("hello")
+    qtbot.wait(30)
+    assert composer.send.accessibleName() == "Send message"
+    assert composer.send.property("iconName") == "send"
+    composer.send.click()
+    assert sent == ["hello"]
+    composer.editor.clear()
+    qtbot.wait(30)
+    qtbot.keyClick(composer.editor, Qt.Key.Key_Return)
+    assert len(started) == 1  # Return in an empty editor never starts dictation
+
+
+def test_synthetic_teammates_can_be_added_to_the_demo_and_are_labelled_samples(qtbot, tmp_path):
+    window = AedrovaWindow(settings=QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    window.resize(1280, 800)
+    window.show()
+    added = window.store.receive_samples(
+        window.workspace_id, window.channel_id, ["Short one.", "A longer reply " * 12, "ok"]
+    )
+    assert len(added) == 3
+    assert all("(sample)" in message.author and not message.mine for message in added)

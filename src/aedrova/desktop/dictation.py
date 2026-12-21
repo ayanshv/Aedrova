@@ -121,6 +121,7 @@ class Dictation(QObject):
         self.stop_button.setVisible(state == "listening")
         self.cancel_button.setVisible(state in {"preparing", "listening", "processing"})
         self.mic.setEnabled(state not in {"preparing", "listening", "processing"})
+        self.composer._changed()  # the send control is the dictate control while empty
         if state in {"listening", "processing"}:
             self.wave.target = 12 if state == "processing" else 0
             self.wave.timer.start()
@@ -256,6 +257,7 @@ class Dictation(QObject):
         self.state = "idle"
         self.strip.hide()
         self.mic.setEnabled(True)
+        self.composer._changed()
 
     def finish(self):
         if self.state != "listening":

@@ -443,6 +443,7 @@ class AedrovaWindow(QMainWindow):
         )
         self.notice.setObjectName("ShortcutFooter")
         self.notice.setContentsMargins(16, 5, 16, 5)
+        self.notice.setMinimumHeight(30)  # always there, so a notice never moves the composer
         self.notice.setWordWrap(True)
         vertical.addWidget(self.notice)
         self.notice_timer = QTimer(self)
@@ -1966,7 +1967,7 @@ class AedrovaWindow(QMainWindow):
 
     def _reset_notice(self):
         if self.connected and self.connected.active:
-            self.notice.hide()
+            self.notice.setText("")  # keep the row: hiding it would shift the composer
             return
         self.notice.setText("Demo workspace · messages and new spaces reset when the app closes.")
         self.notice.show()
