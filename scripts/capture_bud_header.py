@@ -1,4 +1,4 @@
-"""The Bud header with a long conversation scrolled under it: python capture_bud_header.py <folder>."""
+"""The Bud header with a long chat scrolled under it (set BUD_HEADER_OUT to the output png)."""
 
 import os
 import sys
