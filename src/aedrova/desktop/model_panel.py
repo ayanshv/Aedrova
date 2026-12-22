@@ -165,13 +165,16 @@ class ModelList(QListWidget):
 
 class ModelPanel(QFrame):
     def __init__(self, picker):
-        super().__init__(picker, Qt.WindowType.Popup)
+        # Request the complete popup style before Qt creates the native window.
+        super().__init__(
+            picker,
+            Qt.WindowType.Popup
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint,
+        )
         self.picker = picker
         self.setObjectName("ModelPanel")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
-        # The shared popup painter already supplies the rounded edge and shadow.
-        self.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint, True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setLineWidth(0)
         layout = QVBoxLayout(self)
