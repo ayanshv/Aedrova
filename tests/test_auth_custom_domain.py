@@ -35,7 +35,7 @@ def test_source_never_hardcodes_the_raw_production_address():
     source = Path(__file__).parents[1] / "src/aedrova"
     raw = "cpelagtufyocepnqcqqd.supabase.co"
     offenders = [
-        str(path.relative_to(source))
+        path.relative_to(source).as_posix()
         for path in source.rglob("*")
         if path.suffix in {".py", ".json", ".html", ".js"} and raw in path.read_text("utf-8")
     ]
