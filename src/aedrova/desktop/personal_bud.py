@@ -78,20 +78,20 @@ class PersonalBud(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 20)
         self.setStyleSheet("""
-            QToolButton { border: 2px solid transparent; border-radius: 18px;
+            QToolButton { border: 2px solid transparent; border-radius: 16px;
                 background: transparent; padding: 6px; color: palette(text); }
             QToolButton:hover, QToolButton:focus { border-color: palette(highlight); }
             QToolButton:checked { border-color: palette(text); }
-            QPushButton { padding: 7px 12px; border-radius: 10px; color: palette(text);
+            QPushButton { padding: 7px 12px; border-radius: 8px; color: palette(text);
                 background: palette(alternate-base); }
             QPushButton:default { background: palette(text); color: palette(base);
-                font-weight: 600; border-radius: 18px; min-height: 22px; min-width: 144px; }
+                font-weight: 600; border-radius: 16px; min-height: 22px; min-width: 144px; }
             QPushButton:disabled { background: transparent; color: palette(mid); }
             QPushButton:focus { border: 1px solid palette(highlight); }
-            QFrame#PersonalPreview {background:palette(alternate-base);border-radius:18px;}
+            QFrame#PersonalPreview {background:palette(alternate-base);border-radius:16px;}
             QLineEdit#PersonalName {font-size:30px;font-weight:600;border:none;
                 padding:6px;background:transparent;}
-            QLineEdit#PersonalName:focus {background:palette(base);border-radius:10px;}
+            QLineEdit#PersonalName:focus {background:palette(base);border-radius:8px;}
             QLineEdit, QComboBox { min-height: 26px; }
         """)
         self.progress = QLabel()
@@ -170,7 +170,7 @@ class PersonalBud(QDialog):
             chip.setCheckable(True)
             chip.setCursor(Qt.PointingHandCursor)
             chip.setStyleSheet(f"""
-                QToolButton {{background:{value};border-radius:19px;border:3px solid transparent;}}
+                QToolButton {{background:{value};border-radius:16px;border:3px solid transparent;}}
                 QToolButton:checked {{border-color:palette(text);}}
                 QToolButton:focus {{border-color:palette(highlight);}}
             """)

@@ -280,7 +280,7 @@ class BudNav(QFrame):
             padding:0 8px 4px 8px;}}
           QLabel#BudEmpty {{color:{t["muted"]};font-size:13px;padding:4px 8px;}}
           QLabel#BudPill {{color:{t["text"]};font-size:11px;font-weight:500;
-            border:1px solid {t["line"]};border-radius:9px;padding:1px 8px;}}
+            border:1px solid {t["line"]};border-radius:8px;padding:1px 8px;}}
           QFrame#BudNav QPushButton {{background:transparent;color:{t["text"]};border:0;
             border-radius:8px;text-align:left;padding:0 8px;font-size:14px;}}
           QFrame#BudNav QPushButton:hover {{background:{t["hover"]};}}
@@ -328,7 +328,7 @@ class BudNav(QFrame):
         self.indicator.setVisible(self.collapsed)
         self.pill.setStyleSheet(
             f"QLabel#BudPill{{color:{colour};border:1px solid {colour};"
-            "border-radius:9px;padding:1px 8px;font-size:11px;font-weight:500;}"
+            "border-radius:8px;padding:1px 8px;font-size:11px;font-weight:500;}"
         )
         self.pill.setVisible(not self.collapsed)
         self.pill.setAccessibleName("Bud status: " + label)

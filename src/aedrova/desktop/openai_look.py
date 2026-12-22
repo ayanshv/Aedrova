@@ -145,7 +145,7 @@ def styles(t):
     return f"""
     QWidget#Root {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
         stop:0 {"#2B2D5E" if dark else "#8E91F0"}, stop:1 {"#4A3F86" if dark else "#B9A6F2"}); }}
-    QFrame#FloatingSheet {{ background: {t.bg}; border-radius: 14px; }}
+    QFrame#FloatingSheet {{ background: {t.bg}; border-radius: 12px; }}
     QPushButton#HeaderGhost {{ background: transparent; border: none; padding: 4px 10px;
         font-size: 12.5px; font-weight: 500; border-radius: 8px; }}
     QPushButton#HeaderGhost:hover {{ background: {t.surface}; }}
@@ -154,14 +154,14 @@ def styles(t):
     QPushButton#CopyLink {{ background: #006EFF; color: #FFFFFF; border: none; border-radius: 16px;
         padding: 6px 18px; font-weight: 500; }}
     QPushButton#PeoplePill {{ border: 1px solid {t.border};
-        border-radius: 14px; background: transparent;
+        border-radius: 12px; background: transparent;
         padding: 0 14px; font-size: 12.5px; color: {t.secondary}; }}
     QPushButton#PeoplePill:hover {{ background: {t.surface}; }}
     QStackedWidget#SettingsCard {{ background: {t.elevated}; border-radius: 16px; }}
     QLabel#SettingsAccountName {{ font-size: 14px; font-weight: 500; }}
     QPushButton#SettingsNavButton:checked {{ background: {t.surface}; }}
     QPushButton#SessionCard {{ background: {t.bg};
-        border: 1px solid {t.border}; border-radius: 14px;
+        border: 1px solid {t.border}; border-radius: 12px;
         text-align: left; }}
     QPushButton#SessionCard:hover {{ background: {t.surface}; }}
     QLabel#SessionThumb {{ color: {t.muted}; font-size: 12px; }}
@@ -169,7 +169,7 @@ def styles(t):
     QLineEdit#HomeSearch {{ background: {t.surface};
         border: none; border-radius: 16px; padding: 6px 14px; }}
     QPushButton#ViewToggle {{ border: none;
-        border-radius: 15px; padding: 0 12px; background: transparent;
+        border-radius: 16px; padding: 0 12px; background: transparent;
         color: {t.muted}; }}
     QPushButton#ViewToggle:checked {{ background: {t.surface}; color: {t.text}; }}
     QFrame#ChannelRail {{ background: {t.bg}; border-left: 1px solid {t.border}; }}
@@ -185,12 +185,12 @@ def styles(t):
     QLabel#RailAvatar[tone="3"] {{ background: #6C5CE7; }}
     QFrame#SessionPane {{ background: {t.bg}; border-left: 1px solid {t.border}; }}
     QLabel#SessionTitle {{ font-size: 14px; font-weight: 500; padding-right: 8px; }}
-    QPushButton#SessionTab {{ background: transparent; border: none; border-radius: 15px;
+    QPushButton#SessionTab {{ background: transparent; border: none; border-radius: 16px;
         padding: 5px 12px; color: {t.muted}; font-size: 13px; font-weight: 500; }}
     QPushButton#SessionTab:checked {{ background: {t.surface}; color: {t.text}; }}
-    QLabel#PostedIn {{ border: 1px solid {t.border}; border-radius: 15px; padding: 4px 12px;
+    QLabel#PostedIn {{ border: 1px solid {t.border}; border-radius: 16px; padding: 4px 12px;
         font-size: 12.5px; }}
-    QFrame#ContextRow {{ background: {t.bg}; border: 1px solid {t.border}; border-radius: 10px; }}
+    QFrame#ContextRow {{ background: {t.bg}; border: 1px solid {t.border}; border-radius: 8px; }}
     QFrame#ContextRow[live="true"] {{ border: 1.5px solid #006EFF; }}
     QLabel#ContextGlyph {{ background: {t.surface}; border-radius: 8px; font-size: 12px; }}
     QLabel#ContextTitle {{ font-size: 13.5px; font-weight: 500; }}
@@ -202,12 +202,12 @@ def styles(t):
     QPushButton#FollowSwitch:checked {{ background: #006EFF; color: #FFFFFF; }}
     QPushButton#HandOff {{ background: {t.accent}; color: {t.primary_text}; border: none;
         border-radius: 16px; padding: 0 12px; font-size: 12.5px; font-weight: 500; }}
-    QPushButton#HandOffMenu {{ background: {t.surface}; border: none; border-radius: 13px; }}
+    QPushButton#HandOffMenu {{ background: {t.surface}; border: none; border-radius: 12px; }}
     QLabel#SessionCaption {{ color: {t.muted}; font-size: 12px; padding: 8px 10px 2px; }}
-    QPushButton#SessionRow {{ text-align: left; border: none; border-radius: 6px; padding: 5px 10px;
+    QPushButton#SessionRow {{ text-align: left; border: none; border-radius: 4px; padding: 5px 10px;
         color: {t.secondary}; font-size: 13px; }}
     QPushButton#SessionRow:hover {{ background: {t.hover}; }}
-    QFrame#ModeSwitch {{ background: {t.surface}; border-radius: 10px; }}
+    QFrame#ModeSwitch {{ background: {t.surface}; border-radius: 8px; }}
     QPushButton#ModeTab {{ background: transparent; border: none; border-radius: 8px;
         padding: 0 14px; font-size: 12.5px; color: {t.muted}; }}
     QPushButton#ModeTab:hover {{ color: {t.text}; }}
@@ -215,8 +215,8 @@ def styles(t):
         font-weight: 600; }}
     QLabel#BuildTitle {{ font-size: 38px; font-weight: 400; }}
     QLabel#BuildHint {{ font-size: 11.5px; color: {t.muted}; }}
-    QFrame#BudCard {{ background: {t.surface}; border-radius: 6px; }}
-    QFrame#TopTabs {{ background: transparent; border-radius: 10px; }}
+    QFrame#BudCard {{ background: {t.surface}; border-radius: 4px; }}
+    QFrame#TopTabs {{ background: transparent; border-radius: 8px; }}
     QPushButton#TopTab {{ background: transparent; border: none; border-radius: 8px;
         padding: 0 7px; font-size: 12.5px; color: {t.muted}; text-align: center; }}
     QPushButton#TopTab:hover {{ color: {t.text}; }}
@@ -234,16 +234,16 @@ def styles(t):
         font-weight: 400; }}
     QFrame#Sidebar QPushButton#SidebarRow {{ padding: 0 10px; min-height: 34px; max-height: 34px;
         font-weight: 400; font-size: 14px; }}
-    QFrame#ModeSwitch {{ background: {t.surface}; border-radius: 17px; }}
-    QPushButton#ModeTab {{ border-radius: 15px; }}
+    QFrame#ModeSwitch {{ background: {t.surface}; border-radius: 16px; }}
+    QPushButton#ModeTab {{ border-radius: 16px; }}
     QPushButton#ModeTab:checked {{ background: {t.bg}; border: 1px solid {t.border};
         font-weight: 400; color: {t.text}; }}
     QFrame#ChannelHeader {{ background: {t.bg}; border: none; }}
-    QPushButton[role='outline'] {{ background: {t.surface}; border: none; border-radius: 10px;
+    QPushButton[role='outline'] {{ background: {t.surface}; border: none; border-radius: 8px;
         padding: 5px 12px; font-weight: 550; }}
     QPushButton[role='outline']:hover {{ background: {t.hover}; border: none; }}
     QPushButton[role='primary'] {{ background: {t.text}; color: {send_ink};
-        border-radius: 18px; padding: 7px 18px; min-height: 22px; font-weight: 600; }}
+        border-radius: 16px; padding: 7px 18px; min-height: 22px; font-weight: 600; }}
     QPushButton[role='primary']:hover {{ background: {t.secondary}; }}
     QPushButton[role='primary']:pressed {{ background: {t.muted}; }}
     QPushButton[role='primary']:disabled {{ background: {t.hover}; color: {t.muted}; }}
@@ -260,13 +260,13 @@ def styles(t):
         border-top-right-radius: 14px;
         border-bottom-left-radius: 0; border-bottom-right-radius: 0; }}
     QLabel#ContextPart {{ color: {t.muted}; font-size: 12px; background: transparent; }}
-    QFrame#InsetGroup {{ background: {t.surface}; border: none; border-radius: 14px; }}
+    QFrame#InsetGroup {{ background: {t.surface}; border: none; border-radius: 12px; }}
     QPushButton#InsetRow[primary="true"], QPushButton#InsetRow[primary="true"]:hover {{
         background: {t.surface}; }}
     QPushButton#InsetRow[primary="true"] QLabel#InsetTitle {{ color: {t.text}; }}
     QPushButton#InsetRow:hover {{ background: {t.hover}; }}
     QPushButton#InsetRow QLabel#InsetTitle {{ font-size: 13.5px; font-weight: 600; }}
-    QLabel#StatusChip {{ background: {t.bg}; color: {t.muted}; border-radius: 9px;
+    QLabel#StatusChip {{ background: {t.bg}; color: {t.muted}; border-radius: 8px;
         padding: 2px 9px; font-size: 11.5px; font-weight: 600; }}
     QLabel#StatusChip[kind="good"] {{ background: {"#16301F" if dark else "#E6F6EC"};
         color: {"#6FD39A" if dark else "#17753F"}; }}
@@ -280,14 +280,14 @@ def styles(t):
     QLineEdit:focus {{ border: 1px solid {t.muted}; }}
     QListWidget[accountList="true"]::item:selected,
     QListWidget#Navigation::item:selected:active {{ background: {t.hover}; color: {t.text}; }}
-    QPushButton#HeaderBrowser {{ background: {t.surface}; border: none; border-radius: 10px;
+    QPushButton#HeaderBrowser {{ background: {t.surface}; border: none; border-radius: 8px;
         padding: 5px 12px; min-height: 22px; font-size: 12.5px; font-weight: 550; }}
     QPushButton#HeaderBrowser:checked {{ background: {t.hover}; }}
     QPushButton#SidebarFooter {{ background: transparent; border: none; text-align: left;
         padding: 6px 10px; border-radius: 8px; font-weight: 600; font-size: 13px; }}
     QPushButton#SidebarFooter:hover {{ background: {t.hover}; }}
-    QFrame#AgentCardPanel {{ background: {t.surface}; border: none; border-radius: 6px; }}
-    QLabel#AgentCardCode {{ background: {t.bg}; border: none; border-radius: 10px;
+    QFrame#AgentCardPanel {{ background: {t.surface}; border: none; border-radius: 4px; }}
+    QLabel#AgentCardCode {{ background: {t.bg}; border: none; border-radius: 8px;
         padding: 9px 12px; }}
     QFrame#AgentCardPanel QPushButton[role='outline'] {{ background: transparent;
         border: none; color: {t.secondary}; padding: 0 10px; }}
@@ -299,7 +299,7 @@ def styles(t):
     QPushButton#RunCardHead:hover {{ color: {t.text}; }}
     QLabel#ReviewTab {{ background: {t.surface}; border-radius: 8px; padding: 3px 12px;
         font-weight: 600; font-size: 12.5px; }}
-    QFrame#ValueGroup {{ background: {t.surface}; border: none; border-radius: 6px; }}
+    QFrame#ValueGroup {{ background: {t.surface}; border: none; border-radius: 4px; }}
     QFrame#ValueLine {{ background: {t.border}; border: none; margin: 0 16px; }}
     QWidget#ValueRow {{ background: transparent; }}
     QWidget#ValueRow QLabel {{ background: transparent; }}

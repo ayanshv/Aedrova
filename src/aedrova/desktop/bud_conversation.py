@@ -162,7 +162,7 @@ def style(chat):
       QLabel[part="quiet"] {{color:{muted};font-size:12px;}}
       QLabel[failed="true"] {{color:#C2412D;}}
       QPushButton[part="hover"] {{background:{surface};border:1px solid {line};
-        border-radius:11px;padding:2px 9px;font-size:12px;}}
+        border-radius:12px;padding:2px 9px;font-size:12px;}}
       QLabel[part="byline"] {{color:{active};font-weight:600;font-size:14px;}}
       QLabel[part="name"] {{font-size:19px;font-weight:650;}}
       QPushButton[part="viewlink"] {{background:transparent;border:none;color:{ink};
@@ -170,21 +170,21 @@ def style(chat):
         padding:6px 0 8px 0;}}
       QLabel[part="chipname"] {{font-size:18px;font-weight:400;color:{muted};}}
       QPushButton[part="identity"] QLabel[part="quiet"] {{font-size:14px;color:{muted};}}
-      QLabel[part="bubble"] {{background:{bubble};color:{foreground};border-radius:21px;
+      QLabel[part="bubble"] {{background:{bubble};color:{foreground};border-radius:16px;
         padding:12px 18px;font-size:15px;}}
       QFrame#Composer {{background:{bg};
-        border:1px solid {composer_line};border-radius:28px;}}
+        border:1px solid {composer_line};border-radius:16px;}}
       QFrame#Sources {{background:{surface};border:1px solid {line};border-radius:16px;}}
-      QFrame#ReplyBubble {{background:{reply};border:none;border-radius:21px;}}
+      QFrame#ReplyBubble {{background:{reply};border:none;border-radius:16px;}}
       QPushButton[part="identity"] {{background:{bg};border:none;font-size:16px;
-        font-weight:500;text-align:center;padding:4px 10px;border-radius:18px;}}
+        font-weight:500;text-align:center;padding:4px 10px;border-radius:16px;}}
       QPushButton[part="circle"] {{background:{bg};color:{ink};border:1px solid {line};
-        text-align:center;padding:0;border-radius:18px;}}
+        text-align:center;padding:0;border-radius:16px;}}
       QPushButton[part="circle"]:hover {{background:{surface};}}
-      QLabel[part="reaction"] {{background:{reply};border:2px solid {bg};border-radius:19px;
+      QLabel[part="reaction"] {{background:{reply};border:2px solid {bg};border-radius:16px;
         font-size:20px;padding:0;}}
       QPushButton[part="identity"]:hover {{background:{surface};}}
-      QPushButton#BudSend {{background:{bubble};border:none;border-radius:17px;
+      QPushButton#BudSend {{background:{bubble};border:none;border-radius:16px;
         padding:0;color:{foreground};}}
       QPushButton#BudSend:disabled {{background:{soft};color:{muted};}}
       QCheckBox {{font-size:12px;color:{muted};}}
@@ -204,7 +204,7 @@ def style(chat):
       QFrame#AgentCardPanel QPushButton:disabled {{color:{muted};}}
       QScrollArea#AgentStream, QWidget#BudPaper, QTextBrowser, QPlainTextEdit#ComposerEditor {{
         color:{ink};background:transparent;border:none;font-size:15px;}}
-      QPushButton {{background:{surface};color:{ink}; border-radius:13px; border:1px solid {line};
+      QPushButton {{background:{surface};color:{ink}; border-radius:12px; border:1px solid {line};
         font-size:13px;font-weight:500;padding:6px 12px;}}
       QPushButton:hover,QPushButton:focus {{border-color:{active};}}
       QPushButton[part="activity"] {{color:{active};background:transparent;border:none;
@@ -215,7 +215,7 @@ def style(chat):
         padding:0;color:{ink};}}
 
 
-      QComboBox {{color:{ink};background:{surface};border:1px solid {line};border-radius:9px;
+      QComboBox {{color:{ink};background:{surface};border:1px solid {line};border-radius:8px;
         padding:5px;}}
     """)
     chat.accent = active
@@ -690,7 +690,7 @@ def site_icon(logo):
     label = caption("", "site")
     label.setFixedSize(20, 20)
     label.setAlignment(Qt.AlignCenter)
-    label.setStyleSheet("background:white;border-radius:6px")
+    label.setStyleSheet("background:white;border-radius:4px")
     label.setPixmap(logo.pixmap(16, 16))
     return label
 
@@ -816,7 +816,7 @@ class Thinking(QFrame):
     def source(self, event):
         icon = favicon(event)
         if not icon.isNull():
-            self.line.setStyleSheet("background:white;border-radius:5px;padding:1px")
+            self.line.setStyleSheet("background:white;border-radius:4px;padding:1px")
             self.line.setPixmap(icon.pixmap(16, 16))
         else:
             self.line.setText("◎")

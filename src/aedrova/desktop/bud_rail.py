@@ -818,7 +818,7 @@ class BudRail(QFrame):
         ink, muted, line = t["text"], t["muted"], t["line"]
         theme = SimpleNamespace(bg=t["side"], hover=t["hover"], surface=t["canvas"])
         self.setStyleSheet(f"""
-          QFrame#BudRail {{background:{theme.surface};border:1px solid {line};border-radius:18px;}}
+          QFrame#BudRail {{background:{theme.surface};border:1px solid {line};border-radius:16px;}}
           QFrame#BudRail QLabel {{background:transparent;color:{ink};font-size:13px;}}
           QWidget#RailBody {{background:transparent;}}
           QLabel#RailTitle {{font-size:15px;font-weight:650;}}
@@ -834,34 +834,34 @@ class BudRail(QFrame):
           QLabel#RailMark {{border-radius:12px;background:{theme.hover};font-size:12px;}}
           QLabel#RailMark[kind="done"] {{background:{accent};color:#101116;}}
           QLabel#RailMark[kind="failed"] {{background:#C2412D;color:#fff;}}
-          QLabel#RailDot {{border-radius:5px;background:{line};}}
+          QLabel#RailDot {{border-radius:4px;background:{line};}}
           QLabel#RailDot[kind="done"] {{background:{accent};}}
           QLabel#RailDot[kind="failed"] {{background:#C2412D;}}
           QFrame#RailLine {{background:{line};border:none;}}
-          QFrame#RailBar {{background:{theme.hover};border-radius:5px;}}
+          QFrame#RailBar {{background:{theme.hover};border-radius:4px;}}
           QPushButton#RailTab {{background:transparent;color:{muted};border:none;
-            border-radius:14px;padding:5px 12px;font-size:13px;font-weight:550;}}
+            border-radius:12px;padding:5px 12px;font-size:13px;font-weight:550;}}
           QPushButton#RailTab:checked {{background:{theme.hover};color:{ink};}}
           QPushButton#RailTab:focus, QPushButton#RailRow:focus, QPushButton#RailTool:focus,
           QPushButton#RailGhost:focus, QPushButton#RailChip:focus {{border:1px solid {muted};}}
           QPushButton#RailTool {{background:transparent;color:{ink};border:1px solid transparent;
-            border-radius:14px;font-size:16px;padding:0;min-width:0;}}
+            border-radius:12px;font-size:16px;padding:0;min-width:0;}}
           QPushButton#RailTool:hover {{background:{theme.hover};}}
           QPushButton#RailRow {{background:transparent;border:1px solid transparent;
             border-radius:12px;text-align:left;min-height:46px;}}
           QPushButton#RailRow:hover {{background:{theme.hover};}}
           QPushButton#RailGhost, QPushButton#RailChip {{background:transparent;color:{ink};
-            border:1px solid {line};border-radius:14px;padding:6px 12px;font-size:13px;}}
+            border:1px solid {line};border-radius:12px;padding:6px 12px;font-size:13px;}}
           QPushButton#RailGhost:hover, QPushButton#RailChip:hover {{background:{theme.hover};}}
           QPushButton#RailPrimary {{background:{ink};color:{theme.surface};border:none;
-            border-radius:14px;padding:7px 16px;font-size:13px;font-weight:600;}}
+            border-radius:12px;padding:7px 16px;font-size:13px;font-weight:600;}}
           QPushButton#RailPrimary:disabled {{background:{theme.hover};color:{muted};}}
           QPushButton#RailTile {{background:transparent;color:{ink};border:2px solid transparent;
             border-radius:12px;font-size:12px;padding:6px;}}
           QPushButton#RailTile:hover, QPushButton#RailTile:focus {{background:{theme.hover};}}
           QPushButton#RailTile:checked {{border:2px solid {ink};}}
           QPushButton#RailTile:disabled {{color:{muted};}}
-          QPushButton#RailSwatch {{border:2px solid transparent;border-radius:13px;
+          QPushButton#RailSwatch {{border:2px solid transparent;border-radius:12px;
             font-size:14px;color:{ink};background:transparent;padding:0;min-width:0;}}
           QPushButton#RailSwatch:checked {{border:2px solid {ink};}}
           QLineEdit#RailField {{background:{theme.surface};color:{ink};border:1px solid {line};

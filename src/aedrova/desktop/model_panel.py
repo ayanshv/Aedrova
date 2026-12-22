@@ -253,7 +253,7 @@ class ModelPanel(QFrame):
             border-top:1px solid {t.border}; background:transparent; }}
         #ModelPanel QPushButton, #ModelPanel QComboBox {{ background:transparent;
             color:{t.secondary}; padding:3px 8px; font-size:12px; min-height:20px;
-            border:none; border-radius:7px; }}
+            border:none; border-radius:8px; }}
         #ModelPanel QPushButton:hover, #ModelPanel QComboBox:hover {{ background:{t.hover}; }}
         #ModelPanel QPushButton#ApplyModel {{ color:{t.accent_text}; font-weight:600; }}
         #ModelPanel QScrollBar:vertical {{ width:8px; margin:0; background:transparent; }}

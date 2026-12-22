@@ -138,7 +138,7 @@ def build_setup(d, window):
     d.surface.setStyleSheet(f"""
         QFrame#BudSurface {{background:{canvas};}}
         QPushButton#BudContinue {{background:{ink};color:{canvas};border:none;
-            border-radius:20px;padding:6px 12px;font-weight:600;}}
+            border-radius:16px;padding:6px 12px;font-weight:600;}}
         QPushButton#BudContinue:disabled {{background:#888;color:#EEE;}}
         QPushButton#BudContinue:hover:enabled {{background:{"#DDD" if dark else "#333"};}}
         QLineEdit#BudIntroName {{font-size:23px;font-weight:600;background:transparent;

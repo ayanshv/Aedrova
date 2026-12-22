@@ -67,11 +67,11 @@ class ReplyReader(QFrame):
             #ReplyReader QScrollArea {{background:transparent;border:none;}}
             #ReplyReader QWidget#ReplyBody {{background:transparent;}}
             #ReplyCard {{background:{t["canvas"]};border:1px solid {t["line"]};
-                border-radius:14px;}}
+                border-radius:12px;}}
             #ReplyTitle {{background:{t["side"]};border:1px solid {t["line"]};
-                border-radius:18px;padding:0 18px;font-size:15px;color:{t["text"]};}}
+                border-radius:16px;padding:0 18px;font-size:15px;color:{t["text"]};}}
             #ReplyReader QPushButton[part="circle"] {{background:{t["canvas"]};
-                border:1px solid {t["line"]};border-radius:18px;padding:0;}}
+                border:1px solid {t["line"]};border-radius:16px;padding:0;}}
             #ReplyReader QPushButton[part="circle"]:hover {{background:{t["side"]};}}
         """)
         layout = QVBoxLayout(self)

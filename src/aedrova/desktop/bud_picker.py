@@ -38,7 +38,7 @@ class BudPicker(QFrame):
         ink, bg, line = t["text"], t["canvas"], t["line"]
         panel = "#2D2D2D" if dark else "#F5F5F5"
         self.setStyleSheet(f"""
-            QFrame#Picker {{background:{bg};border:1px solid {line};border-radius:22px;}}
+            QFrame#Picker {{background:{bg};border:1px solid {line};border-radius:16px;}}
             QFrame#Preview {{background:{panel};border-top-right-radius:21px;
                 border-bottom-right-radius:21px;border-left:1px solid {line};}}
             QLabel {{background:transparent;color:{ink};font-size:14px;}}
@@ -91,7 +91,7 @@ class BudPicker(QFrame):
             swatch.setAccessibleName(name)
             swatch.setToolTip(name)
             swatch.setStyleSheet(f"""
-                QToolButton {{background:{color};border:3px solid {bg};border-radius:17px;}}
+                QToolButton {{background:{color};border:3px solid {bg};border-radius:16px;}}
                 QToolButton:hover, QToolButton:focus {{border-color:{line};}}
                 QToolButton:checked {{border:2px solid {ink};}}
             """)

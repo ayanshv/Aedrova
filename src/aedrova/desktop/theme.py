@@ -456,7 +456,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QFrame#ChannelHeader {{ background: {t.bg}; }}
     QLabel {{ background: transparent; border: none; }}
     QLabel#OutgoingMessage {{ background: {t.hover}; color: {t.text}; padding: 8px 12px;
-        border-radius: 15px; }}
+        border-radius: 16px; }}
     QLabel[role='muted'] {{ color: {t.muted}; font-size: 13px; }}
     QLabel[update='older'] {{ color: {t.secondary}; }}
     QLabel#MessageTimestamp {{ color: {t.secondary}; font-size: 13px; }}
@@ -467,10 +467,10 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QLabel[role='heading'] {{ font-family: "{family}"; font-size: 20px; font-weight: 600; }}
     QLabel[role='badge'] {{ color: {t.secondary}; font-size: 13px; font-weight: 500; }}
     QLabel[role='error'] {{ color: {"#B4232F" if white else "#FF8A92"}; font-size: 12px; }}
-    QFrame#Composer {{ background: {composer}; border: 1px solid {t.border}; border-radius: 18px; }}
+    QFrame#Composer {{ background: {composer}; border: 1px solid {t.border}; border-radius: 16px; }}
     QFrame#Composer[focused='true'] {{ border: 1px solid {t.muted}; }}
     QFrame#Composer QPushButton[role="primary"] {{
-        border-radius: 17px; min-height: 0; min-width: 0; padding: 0; }}
+        border-radius: 16px; min-height: 0; min-width: 0; padding: 0; }}
     QWidget#Segments QPushButton#SidebarRow:checked {{ background: {t.border}; color: {t.text};
         font-weight: 600; }}
     QWidget#Segments {{ background: {t.bg}; border-left: 1px solid {t.border}; }}
@@ -558,7 +558,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QPushButton:checked {{ background: {t.hover}; color: {t.text}; }}
     QPushButton:disabled {{ color: {t.muted}; }}
     QPushButton[role='primary'] {{ background: {t.accent}; color: {t.primary_text};
-        padding: 8px 16px; border-radius: 11px; font-weight: 600; text-align: center; }}
+        padding: 8px 16px; border-radius: 12px; font-weight: 600; text-align: center; }}
     QPushButton[role='primary']:hover {{ background: {t.accent_hover}; }}
     QPushButton[role='primary']:pressed {{ background: {t.accent_pressed}; }}
     QPushButton[role='primary']:disabled {{ background: {t.hover}; color: {t.muted}; }}
@@ -573,7 +573,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         font-weight: 600; text-align: center; padding: 0px; }}
     QPushButton[role='workspace']:checked {{ background: {t.text if white else t.accent_bg};
         color: {t.bg if white else t.accent_text}; }}
-    QPushButton[role='tab'] {{ padding: 6px 12px; border-radius: 7px; font-size: 12px;
+    QPushButton[role='tab'] {{ padding: 6px 12px; border-radius: 8px; font-size: 12px;
         color: {t.secondary}; }}
     QWidget#Segments QPushButton[role='tab'] {{ min-height: 18px; }}
     QPushButton#MoreChatTools {{ border-radius: 8px; text-align: center; }}
@@ -710,7 +710,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         font-family: "SF Mono", Menlo, Consolas, Monaco, "Courier New", monospace; }}
     QAbstractButton {{ outline: none; }}
     QToolTip {{ background: {t.text}; color: {t.bg}; border: none;
-        border-radius: 6px; padding: 5px 9px; font-size: 12px; font-weight: 500; }}
+        border-radius: 4px; padding: 5px 9px; font-size: 12px; font-weight: 500; }}
     QListWidget#DotList {{ border: none; border-radius: 12px;
         background: {t.surface}; padding: 5px; }}
     QListWidget#DotList::item {{ padding: 8px 10px; border: none; border-radius: 8px; }}

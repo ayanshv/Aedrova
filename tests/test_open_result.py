@@ -74,6 +74,7 @@ def test_open_it_never_opens_unapplied_work_and_says_so(qtbot, tmp_path, monkeyp
         if plan:
             return "Implement hello. [message:requirement]"
         (project / "index.html").write_text("<h1>Hi</h1>")
+        self.observe_command("pytest", "1 passed", 0)
         return "Built."
 
     monkeypatch.setattr(LocalRunner, "run", run)
