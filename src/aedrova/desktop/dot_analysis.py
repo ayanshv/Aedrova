@@ -140,8 +140,12 @@ class QueryJob(QRunnable):
                 history = [
                     {"role": row["role"], "body": row["body"]} for row in self.private_history[-40:]
                 ]
-                if (self.bud and self.bud.get("personal") and history
-                        and history[-1] == {"role":"user", "body":self.task}):
+                if (
+                    self.bud
+                    and self.bud.get("personal")
+                    and history
+                    and history[-1] == {"role": "user", "body": self.task}
+                ):
                     history.pop()  # The current message is included once at the end of the prompt.
                 encoded = json.dumps({"private_conversation": history}, ensure_ascii=False)
                 if len(encoded.encode()) > 240000:
@@ -196,8 +200,9 @@ class QueryJob(QRunnable):
             if personal:
                 from aedrova.desktop.bud_modes import MODES
                 from aedrova.desktop.personal_bud import TEAMMATE_VOICE, personal_prompt
-                focus=MODES[self.bud.get("specialist","general")]
-                profile_prompt=personal_prompt(self.service,self.workspace,self.bud)
+
+                focus = MODES[self.bud.get("specialist", "general")]
+                profile_prompt = personal_prompt(self.service, self.workspace, self.bud)
                 use_connectors = bool(self.bud.get("read_source")) and not self.local_only
                 retrieval_task = self.task
                 self.sources = use_connectors or self.include_workspace
@@ -222,7 +227,9 @@ class QueryJob(QRunnable):
                             "task_kind": "research" if self.sources else "general",
                         }
                         if self.model
-                        else {"task_kind":focus.route} if personal else {}
+                        else {"task_kind": focus.route}
+                        if personal
+                        else {}
                     ),
                 )
                 self.provider = self.runner.managed.provider
@@ -244,8 +251,13 @@ class QueryJob(QRunnable):
                         project,
                         self.signals.progress.emit,
                         **({"skills": self.bud["skills"]} if personal else {}),
-                        bud_id=(self.bud["read_source"] if personal else
-                                self.bud["id"] if self.bud else None),
+                        bud_id=(
+                            self.bud["read_source"]
+                            if personal
+                            else self.bud["id"]
+                            if self.bud
+                            else None
+                        ),
                     )
                 if self.project_folder:
                     from aedrova.agents.project_context import project_evidence
@@ -270,8 +282,11 @@ class QueryJob(QRunnable):
                     encoding="utf-8",
                 )
                 identity = (
-                    ("You are the user's personal AI teammate in Aedrova. " if personal else
-                     "You are Aedrova, the workspace assistant. ")
+                    (
+                        "You are the user's personal AI teammate in Aedrova. "
+                        if personal
+                        else "You are Aedrova, the workspace assistant. "
+                    )
                     + "Introduce yourself only when asked. "
                     "Prefer short sentences and commas to em dashes in your own prose. "
                     "If asked about your underlying model or provider, answer truthfully "
@@ -406,7 +421,7 @@ class QueryJob(QRunnable):
                 if personal and "research" not in self.bud["skills"]:
                     if web:
                         raise ValueError("Enable Research under + → Skills to search the web.")
-                    web=False
+                    web = False
                 self.signals.progress.emit(
                     "Writing a response using the web…" if web else "Writing a response…"
                 )

@@ -203,6 +203,10 @@ class AuraBackdrop(Backdrop):
         if self.reduced_transparency:
             painter.fillRect(self.rect(), QColor(self.theme.canvas))
             return
+        from aedrova.desktop.openai_look import paint_wallpaper
+
+        if paint_wallpaper(painter, self.rect(), self.dark()):
+            return
         if self.dark():
             key = (self.width(), self.height(), self.theme.bg)
             if key != self.cache_key:

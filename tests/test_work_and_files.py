@@ -57,7 +57,8 @@ def test_recent_builds_show_state_and_changed_files(qtbot, tmp_path):
     (row,) = builds_shown(window)
 
     assert row.title.text() == "Add two hints"
-    assert row.detail.text().startswith("Completed · 3 files: hints.py, quiz.py, +1 · +48 −7 · ")
+    assert row.status.text() == "Completed"
+    assert row.detail.text().startswith("3 files: hints.py, quiz.py, +1 · +48 −7 · ")
 
 
 def test_a_build_without_files_says_only_what_is_known(qtbot, tmp_path):
@@ -65,7 +66,8 @@ def test_a_build_without_files_says_only_what_is_known(qtbot, tmp_path):
 
     (row,) = builds_shown(window)
 
-    assert row.detail.text().startswith("Stopped with a problem · ")
+    assert row.status.text() == "Stopped with a problem"
+    assert row.detail.text()
     assert "file" not in row.detail.text()
 
 

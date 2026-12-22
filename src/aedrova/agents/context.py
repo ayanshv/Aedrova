@@ -73,6 +73,7 @@ def gather(
     query="",
     preferred_channel="",
     include_slack=False,
+    pinned=(),
 ):
     """Collect authorized evidence with explicit limits; production uses indexed search.
 
@@ -126,6 +127,21 @@ def gather(
             )
         lines.append(line)
 
+    for item in pinned:
+        if item.channel_id not in channels:
+            raise PermissionError("A session context item is outside the channels you can read.")
+        add(
+            {
+                "pinned": {
+                    "kind": item.kind,
+                    "ref": item.ref,
+                    "channel_id": item.channel_id,
+                    "label": item.label,
+                    "body": item.preview,
+                }
+            }
+        )
+        count += 1
     bounded = hasattr(service, "search_context")
     candidates = {}
     selected_channels = set()

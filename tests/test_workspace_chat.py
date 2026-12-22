@@ -1,3 +1,4 @@
+import pytest
 from PySide6.QtCore import QSettings, Qt
 
 from aedrova.desktop.controls import AppMenu
@@ -38,10 +39,14 @@ def test_tools_yield_to_thread_and_restore_on_close(qtbot, tmp_path):
     assert window.pages.currentWidget() is window.chat_page
 
 
-def test_outgoing_text_and_links_follow_bubble_on_resize(qtbot):
+@pytest.mark.parametrize("on_right", [True, False])
+def test_outgoing_text_and_links_follow_bubble_on_resize(qtbot, monkeypatch, on_right):
     from PySide6.QtCore import QPoint
 
+    from aedrova.desktop import conversation
     from aedrova.desktop.conversation import MessageView
+
+    monkeypatch.setattr(conversation, "OWN_ON_RIGHT", on_right)
     from aedrova.desktop.state import Message
 
     for threaded in (False, True):
@@ -61,12 +66,15 @@ def test_outgoing_text_and_links_follow_bubble_on_resize(qtbot):
                 left = view.delegate.body_x(index, rect, doc)
                 point = QPoint(left + 4, rect.y() + view.delegate.body_offset(index) + 9)
                 assert view.text_hit(point)[0] == index
-                if message.mine:
+                if message.mine and on_right:
                     assert left > width // 2
                     assert view.web_link_under(point)
                     assert view.text_hit(QPoint(78, point.y())) is None
+                elif message.mine:
+                    assert left == rect.x() + 70  # a team chat reads down the left
+                    assert view.web_link_under(point)
                 else:
-                    assert left == rect.x() + 74
+                    assert left == rect.x() + 70
 
 
 def test_the_composer_grows_to_show_every_line_of_a_draft_up_to_seven(qtbot, tmp_path):

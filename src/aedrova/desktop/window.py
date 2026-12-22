@@ -52,7 +52,7 @@ class ConversationColumn(QWidget):
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
-        gutter = max(0, (event.size().width() - AedrovaWindow.READING_WIDTH) // 2)
+        gutter = max(0, (event.size().width() - AedrovaWindow.CHAT_WIDTH) // 2)
         self.layout().setContentsMargins(gutter, 0, gutter, 0)
 
 
@@ -132,8 +132,9 @@ class AedrovaWindow(QMainWindow):
         identity = QWidget()
         identity.setFixedHeight(40)
         identity_layout = QHBoxLayout(identity)
-        identity_layout.setContentsMargins(6, 0, 0, 0)
-        identity_layout.addWidget(BrandLockup(34, 16))
+        identity_layout.setContentsMargins(12, 0, 0, 0)
+        self.brand_lockup = BrandLockup(26, 14, steel=True)
+        identity_layout.addWidget(self.brand_lockup)
         identity_layout.addStretch()
         self.sidebar_toggle = button("☷", "Toggle channel sidebar", "icon")
         self.sidebar_toggle.setFixedSize(34, 34)
@@ -153,10 +154,9 @@ class AedrovaWindow(QMainWindow):
         from aedrova.desktop.notification_center import install as install_notifications
 
         install_notifications(self, identity_layout)
-        body = QHBoxLayout()
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(0)
-        vertical.addLayout(body, 1)
+        from aedrova.desktop.openai_look import floating_window
+
+        body = floating_window(vertical)
         rail = QFrame()
         rail.setObjectName("Rail")
         rail.setFixedHeight(44)
@@ -197,22 +197,29 @@ class AedrovaWindow(QMainWindow):
         self.profile_button.setToolTip("Account and settings")
         self.profile_button.clicked.connect(self.open_profile_menu)
         rail_outer.addWidget(self.profile_button)
-        self.sidebar = ClearFrame(layer="sidebar", veil=0.94)
+        self.sidebar = ClearFrame(layer="sidebar", veil=0.80)
         self.sidebar.setObjectName("Sidebar")
-        self.sidebar.setFixedWidth(254)
+        self.sidebar.setFixedWidth(264)
         side = QVBoxLayout(self.sidebar)
-        side.setContentsMargins(12, 10, 12, 8)
-        side.setSpacing(2)
+        side.setContentsMargins(12, 20, 12, 8)  # room where the window controls sit
+        side.setSpacing(0)
         side.addWidget(identity)
         side.addSpacing(6)
         side.addWidget(self.search_button)
         side.addSpacing(6)
+        self.nav_threads_button = row_button("permission_ask", "Threads")
+        self.nav_threads_button.clicked.connect(self.browse_threads)
+        self.nav_meetings_button = row_button("people", "Meetings")
+        self.nav_meetings_button.clicked.connect(self.open_meeting_hub)
         self.workspace_title = trailing_chevron(button("Northstar Labs", "Select workspace"))
         self.workspace_title.setStyleSheet(
             "font-size: 14px; font-weight: 600; padding-left: 8px; text-align: left;"
         )
         self.workspace_title.clicked.connect(self.workspace_menu)
         side.addWidget(self.workspace_title)
+        side.addSpacing(6)
+        for nav in (self.nav_threads_button, self.nav_meetings_button):
+            side.addWidget(nav)
         side.addSpacing(10)
         self.workspace_quick_actions = QWidget()
         self.workspace_quick_actions.setObjectName("WorkspaceQuickActions")
@@ -242,8 +249,6 @@ class AedrovaWindow(QMainWindow):
 
         self.ai_team_section = DotSection(self)
         self.ai_team_section.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        side.addWidget(self.ai_team_section)
-        side.addSpacing(14)
         self.workspace_tools_toggle = row_button("spaces", "Workspace tools")
         self.workspace_tools_toggle.setAccessibleName("Show workspace tools")
         self.workspace_tools_toggle.setCheckable(True)
@@ -282,7 +287,7 @@ class AedrovaWindow(QMainWindow):
         side.addSpacing(14)
         dm_header = QHBoxLayout()
         dm_header.setContentsMargins(10, 0, 0, 0)
-        dm_header.addWidget(label("Direct messages", "section"))
+        dm_header.addWidget(label("People", "section"))
         dm_header.addStretch()
         self.start_dm_button = button("+", "New direct message", "icon")
         self.start_dm_button.setFixedSize(28, 28)
@@ -304,6 +309,12 @@ class AedrovaWindow(QMainWindow):
         self.dm_list.itemClicked.connect(lambda item: open_bud_dm(self, item))
         self.dm_list.itemActivated.connect(lambda item: open_bud_dm(self, item))
         side.addWidget(self.dm_list, 2)
+        from aedrova.desktop.openai_look import UnreadBadgeDelegate
+
+        for listing in (self.channel_list, self.dm_list):
+            listing.setItemDelegate(UnreadBadgeDelegate(listing))
+        side.addSpacing(14)
+        side.addWidget(self.ai_team_section)  # Channels, then people, then Buds
         for signal in (
             self.dm_list.model().rowsInserted,
             self.dm_list.model().rowsRemoved,
@@ -323,8 +334,11 @@ class AedrovaWindow(QMainWindow):
         self.workspace_usage = WorkspaceUsage(self)
         side.addWidget(self.workspace_usage)
         side.addWidget(rail)
+        from aedrova.desktop import sidebar_shape
+
+        sidebar_shape.apply(self, side, rail)
         body.addWidget(self.sidebar)
-        main = ClearFrame(layer="main", veil=0.96)
+        main = ClearFrame(layer="main", veil=1.0)
         self.main_surface = main
         main_layout = QVBoxLayout(main)
         main_layout.setContentsMargins(0, 0, 0, 0)
@@ -333,8 +347,9 @@ class AedrovaWindow(QMainWindow):
         self.header.setObjectName("ChannelHeader")
         self.header.setFixedHeight(48)
         header_layout = QHBoxLayout(self.header)
-        header_layout.setContentsMargins(12, 4, 14, 4)
+        header_layout.setContentsMargins(28, 4, 14, 4)
         header_layout.addWidget(self.sidebar_toggle)
+        self.sidebar_toggle.hide()  # View > Toggle sidebar keeps it
         heading = QVBoxLayout()
         heading.setSpacing(2)
         self.channel_title = label("Product", "display")
@@ -382,6 +397,12 @@ class AedrovaWindow(QMainWindow):
                 control.clicked.connect(self.take_meeting_notes)
             self.call_buttons[kind] = control
             call_layout.addWidget(control)
+        self.call_bar.hide()  # meeting controls live under Meetings until a call starts
+        self.share_button = button("Share", "Share a join code for this workspace", "outline")
+        self.share_button.setObjectName("HeaderGhost")
+        self.share_button.clicked.connect(self.show_join_code)
+        self.share_button.hide()  # Workspace > Share join code… keeps it reachable
+        header_layout.addWidget(self.share_button)
         self.thread_picker = button("Threads", "Browse conversation threads", "outline")
         self.thread_picker.setObjectName("HeaderGhost")
         self.thread_picker.clicked.connect(self.browse_threads)
@@ -390,7 +411,7 @@ class AedrovaWindow(QMainWindow):
         header_layout.addWidget(self.connection_badge)
         main_layout.addWidget(self.header)
         tab_area = QWidget()
-        tab_area.setFixedWidth(198)
+        tab_area.setFixedWidth(0)  # the page rail moved into the header; kept for its thread list
         tab_area.setObjectName("Segments")
         self.primary_navigation = tab_area
         self.tools_toggle = button("☷", "Toggle project panel", "icon")
@@ -399,6 +420,7 @@ class AedrovaWindow(QMainWindow):
         self.tools_toggle.setToolTip("Show or hide project tools")
         self.tools_toggle.clicked.connect(self._toggle_tools)
         header_layout.addWidget(self.tools_toggle)
+        self.tools_toggle.hide()
         tools = QVBoxLayout(tab_area)
         tools.setContentsMargins(12, 15, 12, 12)
         tools.setSpacing(2)
@@ -420,11 +442,37 @@ class AedrovaWindow(QMainWindow):
             tab.clicked.connect(lambda checked=False, i=index: self.select_tab(i))
             self.tab_buttons.append(tab)
             tools.addWidget(tab)
-        self.browser_button = row_button("globe", "Browser")
+        from aedrova.desktop.openai_look import install_top_tabs
+
+        tools.itemAt(0).widget().hide()  # the "Workspace" label: the tabs now sit in the header
+        self.top_tabs = install_top_tabs(header_layout, self.tab_buttons, 2)
+
+        def chrome_routes():
+            count = 0
+            bell = getattr(self, "notification_bell", None)
+            if bell is not None and hasattr(bell, "count"):
+                count = bell.count() if callable(bell.count) else bell.count
+            return [
+                ("Home", lambda: self.set_mode("build")),
+                ("Share join code…", self.show_join_code),
+                ("Notifications" + (f" ({count})" if count else ""), self.notification_center_opener.open),
+                ("Browser", self.toggle_browser),
+                ("Show or hide sidebar", self.toggle_sidebar),
+                ("Switch light or dark", self.toggle_theme),
+                ("Take meeting notes", self.take_meeting_notes),
+                ("Meeting options", self.open_call_options),
+            ]
+
+        self.top_tabs.extras = chrome_routes
+        self.browser_button = row_button("globe", "")
+        self.browser_button.setFixedSize(32, 30)
+        self.browser_button.setToolTip("Browser")
         self.browser_button.setAccessibleName("Open the browser panel")
         self.browser_button.setCheckable(True)
         self.browser_button.clicked.connect(self.toggle_browser)
-        tools.addWidget(self.browser_button)
+        header_layout.insertWidget(header_layout.count() - 1, self.browser_button)
+        self.browser_button.setObjectName("HeaderBrowser")
+        self.browser_button.hide()  # View > Browser (Ctrl+Shift+B) still opens it
         self.primary_tabs_layout = header_layout
         tools.addSpacing(18)
         self.thread_heading = label("Threads", "section")
@@ -448,6 +496,12 @@ class AedrovaWindow(QMainWindow):
         for _ in range(4):
             self.pages.addWidget(QWidget())
         self.select_tab(0)
+        from aedrova.desktop import build_tab
+
+        build_tab.install(self, header_layout)
+        from aedrova.desktop import hand_off
+
+        hand_off.install(self)
         self.notice = label(
             "Demo workspace · messages and new spaces reset when the app closes.", "muted"
         )
@@ -492,6 +546,7 @@ class AedrovaWindow(QMainWindow):
         self.conversation_header_layout.setContentsMargins(44, 8, 44, 8)
         self.conversation_header_layout.addWidget(date)
         self.conversation_header_layout.addStretch()
+        conversation_header.hide()  # the day labels in the list say when; no banner above it
         chat.addWidget(conversation_header)
         from aedrova.desktop.getting_started import GettingStarted
 
@@ -535,10 +590,13 @@ class AedrovaWindow(QMainWindow):
         composition = QVBoxLayout(compose_area)
         self.composition = composition
         composition.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
-        composition.setContentsMargins(44, 12, 44, 18)
+        composition.setContentsMargins(28, 12, 28, 18)
         composition.setSpacing(9)
         self.composer = Composer()
         self.composer.submitted.connect(self.send_message)
+        self.composer.mention.hide()  # typing @ already mentions; the design keeps the row bare
+        self.composer.emoji_button.hide()
+        self.composer.permissions.hide()  # approvals belong to the Build page; the mode still applies
         self.build_activity = AgentActivity()
         self.build_activity.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.build_activity.hide()
@@ -573,10 +631,19 @@ class AedrovaWindow(QMainWindow):
         self.messages.attach_agent_feed(self.agent_feed)
         self.agent_feed.choice_requested.connect(self.send_agent_choice)
         self.messages.agent_choice_submitted.connect(self.send_agent_choice)
+        from aedrova.desktop.openai_look import ContextStrip
+
+        self.context_strip = ContextStrip()
+        self.context_strip.hide()  # the design keeps the destination in the header, not above the composer
+        composition.addWidget(self.context_strip)
         composition.addWidget(self.composer)
-        footer = label("Aedrova stays quiet until you mention it.", "muted")
-        footer.hide()
-        composition.addWidget(footer)
+        self.composer_hint = label(
+            "Return to send · Shift Return for a new line · @ to mention a Bud · "
+            "empty field: tap to dictate",
+            "muted",
+        )
+        self.composer_hint.setObjectName("ComposerHint")
+        composition.addWidget(self.composer_hint)
         chat.addWidget(compose_area)
         row.addWidget(self.chat_column, 1)
         self.chat_row = row
@@ -589,6 +656,15 @@ class AedrovaWindow(QMainWindow):
         top.setContentsMargins(20, 16, 14, 16)
         self.thread_title = label("Thread", "title")
         top.addWidget(self.thread_title)
+        top.addSpacing(10)
+        for name, section in (("Details", "people"), ("Pinned", "pinned"), ("Files", "files")):
+            tab = button(name, f"Open {name.lower()} for this conversation", "icon")
+            tab.setObjectName("ThreadTab")
+            tab.setFixedHeight(28)
+            tab.clicked.connect(
+                lambda _=False, s=section: self.collaboration.panel(s, self.channel_id)
+            )
+            top.addWidget(tab)
         top.addStretch()
         self.thread_close = button("×", "Close thread", "icon")
         self.thread_close.setFixedSize(30, 30)
@@ -610,6 +686,7 @@ class AedrovaWindow(QMainWindow):
         thread_composition = QVBoxLayout()
         thread_composition.setContentsMargins(16, 8, 16, 18)
         self.thread_composer = Composer(thread=True)
+        self.thread_composer.permissions.hide()
         self.thread_composer.editor.setPlaceholderText("Reply to this thread…")
         self.thread_composer.submitted.connect(self.send_reply)
         thread_composition.addWidget(self.thread_composer)
@@ -621,6 +698,13 @@ class AedrovaWindow(QMainWindow):
         self.review_panel.approve_requested.connect(self.approve_review)
         row.addWidget(self.review_panel)
         self.review_panel.hide()
+        from aedrova.desktop.session_pane import SessionPane
+
+        self.session_pane = SessionPane()
+        row.addWidget(self.session_pane)
+        from aedrova.desktop import channel_rail
+
+        channel_rail.install(self, row)
         self.review_shadow = EdgeShadow(self.chat_page)
         self.review_shadow.hide()
         self.review_flow = self.review_animation = None
@@ -742,7 +826,13 @@ class AedrovaWindow(QMainWindow):
             listing.blockSignals(True)
             listing.clear()
         for channel in self.workspace.channels:
-            item = QListWidgetItem(f"{'○' if channel.direct else '#'}    {channel.name}")
+            if channel.direct:
+                from aedrova.desktop.openai_look import person_icon
+
+                item = QListWidgetItem(channel.name)
+                item.setIcon(person_icon(channel.name, len(channel.name), self.theme))
+            else:
+                item = QListWidgetItem(f"#    {channel.name}")
             item.setData(Qt.ItemDataRole.UserRole, channel.id)
             item.setToolTip(channel.topic)
             listing = self.dm_list if channel.direct else self.channel_list
@@ -871,7 +961,7 @@ class AedrovaWindow(QMainWindow):
         from aedrova.desktop.agent_permissions import sync as sync_permissions
 
         sync_permissions(self)
-        for composer in (self.composer, self.thread_composer):
+        for composer in self.all_composers():
             composer.dots = (
                 [
                     r
@@ -905,7 +995,8 @@ class AedrovaWindow(QMainWindow):
         self.setWindowTitle(f"Aedrova · {self.workspace.name} · Demo")
         self.connection_badge.setText("Demo")
         self.connection_badge.setVisible(True)
-        self.channel_title.setText(channel.name if channel.direct else channel.name.capitalize())
+        self.channel_title.setText(channel.name)
+        self.context_strip.show_channel(channel)
         self.channel_topic.setText(channel.topic)
         self.channel_topic.setToolTip(channel.topic)
         self.conversation_date.setText(
@@ -942,6 +1033,10 @@ class AedrovaWindow(QMainWindow):
         self.open_thread(identifier)
 
     def sync_pinned_banner(self):
+        try:
+            self.channel  # signed out or switching: no channel to describe yet
+        except StopIteration:
+            return
         self.thread_index.clear()
         for message in reversed(self.channel.messages):
             if message.unsent or not message.replies:
@@ -954,7 +1049,9 @@ class AedrovaWindow(QMainWindow):
         self.thread_heading.setVisible(bool(self.thread_index.count()))
         messages = self.channel.messages
         count = sum(m.pinned and not m.unsent for root in messages for m in [root, *root.replies])
-        self.pinned.setVisible(bool(count) or any(m.decision for m in messages))
+        rail = getattr(self, "channel_rail", None)
+        on_rail = bool(rail is not None and rail.isVisible())  # the rail lists pins already
+        self.pinned.setVisible((bool(count) or any(m.decision for m in messages)) and not on_rail)
         self.pinned.setText(
             f"{count} pinned " + ("message" if count == 1 else "messages")
             if count
@@ -1181,6 +1278,7 @@ class AedrovaWindow(QMainWindow):
             self._adapt_thread()
             QTimer.singleShot(0, self._adapt_thread)
             compact = self.height() < 760
+            self.composer_hint.setVisible(not compact)  # short windows keep the room for messages
             QTimer.singleShot(0, self.agent_runs.refit)
             self._sync_tools()
             QTimer.singleShot(0, self.align_reading_column)
@@ -1188,7 +1286,8 @@ class AedrovaWindow(QMainWindow):
                 0, 8 if compact else 12, 0, 6 if compact else 8
             )
 
-    READING_WIDTH = 828  # the conversation column; pages use the same centre line
+    READING_WIDTH = 828  # the centre line the pages use
+    CHAT_WIDTH = 4000  # no centred column: the design runs messages the full width of the pane
 
     def align_reading_column(self):
         """Pages sit on the conversation's own gutter: 44 when narrow, centred when wide."""
@@ -1765,6 +1864,10 @@ class AedrovaWindow(QMainWindow):
 
         open_memory(self)
 
+    def all_composers(self):
+        extra = getattr(self, "build_composer", None)
+        return [self.composer, self.thread_composer] + ([extra] if extra else [])
+
     def select_tab(self, index):
         if not 0 <= index < len(self.tab_buttons):
             return
@@ -1784,6 +1887,8 @@ class AedrovaWindow(QMainWindow):
             tab.blockSignals(True)
             tab.setChecked(i == index)
             tab.blockSignals(False)
+        if hasattr(self, "top_tabs"):
+            self.top_tabs.sync()
         if index == 0 and hasattr(self, "thread_panel"):
             self._adapt_thread()
         if index in (3, 4) and hasattr(self.pages.currentWidget(), "load"):
@@ -1795,6 +1900,9 @@ class AedrovaWindow(QMainWindow):
 
     def _sync_tools(self):
         shell = getattr(self, "bud_shell", None)
+        if getattr(self, "mode_switch", None) and self.mode_switch.mode == "build":
+            self.primary_navigation.hide()
+            return
         if shell is not None and self.pages.currentWidget() is shell:
             self.primary_navigation.hide()  # the Bud shell has its own left rail
             return
@@ -1802,7 +1910,7 @@ class AedrovaWindow(QMainWindow):
         browser = getattr(self, "browser_panel", None)
         # Conversation is the centre: the page rail opens by itself only on a wide window, or
         # while a page other than the conversation is showing, so it is never the only way back.
-        wide = available >= 1180 or self.pages.currentIndex() != 0
+        wide = available >= 1170 or self.pages.currentIndex() != 0
         automatic = (
             available >= 950
             and wide
@@ -1811,7 +1919,7 @@ class AedrovaWindow(QMainWindow):
             and (browser is None or browser.isHidden())
         )
         visible = getattr(self, "_tools_preference", automatic)
-        self.channel_topic.setVisible(available - (198 if visible else 0) > 730)
+        self.channel_topic.setVisible(available > 730)
         self.thread_picker.setVisible(not visible)
         self.primary_navigation.setVisible(visible)
         self.tools_toggle.setChecked(visible)
@@ -2014,6 +2122,7 @@ class AedrovaWindow(QMainWindow):
     def open_switcher(self):
         self.sidebar.show()
         self._sync_tools()
+        self.search_button.show()
         self.search_button.activate()
 
     def jump_to(self, workspace_id, channel_id):
@@ -2473,7 +2582,23 @@ class AedrovaWindow(QMainWindow):
         account = getattr(self, "account_dialog", None)
         return account.service.user if account and account.service else None
 
+    def display_name(self):
+        user = self.current_user()
+        metadata = getattr(user, "user_metadata", None) or {}
+        profile = getattr(getattr(self, "account_dialog", None), "snapshot", {}).get(
+            "user_profile", {}
+        )
+        return (
+            profile.get("display_name")
+            or metadata.get("full_name")
+            or getattr(user, "email", "")
+            or ""
+        )
+
     def update_profile_button(self):
+        footer = getattr(self, "footer", None)
+        if footer is not None:
+            footer.refresh()
         user = self.current_user()
         metadata = getattr(user, "user_metadata", None) or {}
         profile = getattr(getattr(self, "account_dialog", None), "snapshot", {}).get(
@@ -2519,6 +2644,23 @@ class AedrovaWindow(QMainWindow):
             from aedrova.desktop.profile import open_profile_editor
 
             menu.addAction("Edit profile…", lambda: open_profile_editor(self))
+        for workspace in self.store.workspaces:
+            menu.addAction(
+                workspace.name,
+                lambda checked=False, wid=workspace.id: self.switch_workspace(wid),
+            )
+        menu.addAction("Create workspace…", self.create_workspace)
+        menu.addSeparator()
+        menu.addAction("Build queue", self.build_history.click)
+        for control in (
+            self.workspace_settings_button,
+            self.invite_teammates_button,
+            self.workspace_connectors_button,
+            getattr(self, "memory_button", None),
+        ):
+            if control is not None and control.isEnabled():
+                menu.addAction(control.text().strip(), lambda checked=False, c=control: c.click())
+        menu.addSeparator()
         menu.addAction("Settings…", self.show_settings)
         menu.addAction("Workspace guide", self.replay_tour)
         if user:
@@ -2527,7 +2669,8 @@ class AedrovaWindow(QMainWindow):
         else:
             menu.addAction("Sign in with Google…", self.show_account)
         self.profile_menu = menu
-        menu.popup(self.profile_button.mapToGlobal(self.profile_button.rect().topRight()))
+        anchor = getattr(self, "footer", None) or self.profile_button
+        menu.popup(anchor.mapToGlobal(anchor.rect().topRight()))
 
     def open_connectors(self):
         from aedrova.desktop.bud_connectors import open_connectors

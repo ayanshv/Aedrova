@@ -28,6 +28,7 @@ class Message:
     sender_id: str = ""
     agent: bool = False
     bud_avatar: dict | None = None
+    session: dict | None = None  # a hand-off card: id, title, diff, route
 
 
 @dataclass

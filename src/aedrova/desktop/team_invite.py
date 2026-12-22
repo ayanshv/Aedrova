@@ -1,9 +1,20 @@
+import re
+
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+)
 
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.dialog_frame import actions, frame, heading, sheet
 from aedrova.desktop.dialogs import button, label
+
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def open_workspace_join_code(window, workspace, *, new_workspace=False):
@@ -50,6 +61,40 @@ class TeamInviteDialog(AppDialog):
         heading(
             layout, "Invite your team", "Teammates can enter this code when joining a workspace."
         )
+        email_row = QHBoxLayout()
+        self.invite_email = QLineEdit()
+        self.invite_email.setObjectName("InviteEmail")
+        self.invite_email.setPlaceholderText("Invite by email")
+        self.invite_email.setAccessibleName("Invite by email")
+        email_row.addWidget(self.invite_email, 1)
+        self.invite_button = button("Invite", "Create a single-use invitation", "outline")
+        self.invite_button.setEnabled(False)
+        self.invite_email.textChanged.connect(
+            lambda text: self.invite_button.setEnabled(bool(EMAIL.match(text.strip())))
+        )
+        self.invite_button.clicked.connect(self.invite_by_email)
+        email_row.addWidget(self.invite_button)
+        layout.addLayout(email_row)
+        self.invite_result = label("", "muted", wrap=True)
+        self.invite_result.hide()
+        layout.addWidget(self.invite_result)
+        layout.addWidget(self.people_section(connected, workspace))
+        public = QHBoxLayout()
+        public.addWidget(label("Public link"))
+        public.addStretch(1)
+        self.public_switch = QPushButton("Off")
+        self.public_switch.setObjectName("FollowSwitch")
+        self.public_switch.setCheckable(True)
+        self.public_switch.setEnabled(False)
+        self.public_switch.setAccessibleName("Public link")
+        public.addWidget(self.public_switch)
+        layout.addLayout(public)
+        self.public_note = label(
+            "Only people you invite can join. Public links are not available yet.",
+            "muted",
+            wrap=True,
+        )
+        layout.addWidget(self.public_note)
 
         row = QHBoxLayout()
         self.code = label("")
@@ -60,6 +105,7 @@ class TeamInviteDialog(AppDialog):
         self.code.setAccessibleName("Workspace join code")
         row.addWidget(self.code, 1)
         self.copy = button("Copy", "Copy join code", "outline")
+        self.copy.setObjectName("CopyLink")
         self.copy.setEnabled(False)
         self.copy.clicked.connect(lambda: self.copy_code())
         row.addWidget(self.copy)
@@ -79,6 +125,67 @@ class TeamInviteDialog(AppDialog):
         layout.addLayout(actions(self.retry, done))
         sheet(self)
         QTimer.singleShot(0, self.load_code)
+
+    def invite_by_email(self):
+        """Makes a single-use code tied to the address. No email is sent: the person shares it."""
+        address = self.invite_email.text().strip()
+        service = self.connected.account.service
+        self.invite_button.setEnabled(False)
+
+        def request():
+            try:
+                return service.rpc(
+                    "create_invitation",
+                    {"p_workspace": self.workspace, "p_email": address, "p_role": "member"},
+                )
+            except Exception:
+                return None
+
+        def received(code):
+            if self.closed:
+                return
+            self.invite_result.show()
+            if not isinstance(code, str) or not code:
+                self.invite_result.setText("Couldn’t create the invitation. Try again.")
+                self.invite_button.setEnabled(True)
+                return
+            QApplication.clipboard().setText(code)
+            self.invite_result.setText(
+                f"Code for {address}: {code} (copied). Single use, no email is sent. "
+                "Send it to them yourself."
+            )
+
+        if not self.connected.enqueue(("workspace-invite", self.workspace, address), request, received):
+            received(None)
+
+    def people_section(self, connected, workspace):
+        """Who already has access, with the role each one holds."""
+        box = QFrame()
+        box.setObjectName("SharePeople")
+        column = QVBoxLayout(box)
+        column.setContentsMargins(0, 4, 0, 4)
+        column.setSpacing(6)
+        snapshot = connected.account.snapshot
+        names = {
+            str(e.get("user_id")): e.get("display_name") or "Teammate"
+            for e in snapshot.get("directory", [])
+            if str(e.get("workspace_id")) == str(workspace)
+        }
+        for member in snapshot.get("members", []):
+            if str(member.get("workspace_id")) != str(workspace):
+                continue
+            row = QHBoxLayout()
+            row.addWidget(label(names.get(str(member.get("user_id")), "Teammate")))
+            row.addStretch(1)
+            row.addWidget(label(str(member.get("role", "member")).capitalize(), "muted"))
+            column.addLayout(row)
+        team = QHBoxLayout()
+        team.addWidget(label("Anyone with the join code"))
+        team.addStretch(1)
+        team.addWidget(label("Joins as member", "muted"))
+        column.addLayout(team)
+        box.setAccessibleName("People with access")
+        return box
 
     def load_code(self):
         self.status.setText("Creating a join code…")

@@ -11,7 +11,7 @@ from aedrova.desktop.account import AccountDialog
 from aedrova.desktop.meeting_call import MeetingCall
 from aedrova.desktop.meeting_setup import MeetingSetup
 from aedrova.desktop.preferences import SettingsDialog
-from aedrova.desktop.theme import DARK
+from aedrova.desktop.theme import DARK, LIGHT
 from aedrova.meetings.devices import DeviceCheck
 
 
@@ -35,7 +35,7 @@ def test_dark_scroll_panels_and_live_theme_change(qtbot, tmp_path):
         assert dialog.palette().color(QPalette.ColorRole.Window).name().upper() == DARK.elevated
     window.set_theme("light", persist=False)
     for dialog in dialogs:
-        assert dialog.palette().color(QPalette.ColorRole.Window).name() == "#ffffff"
+        assert dialog.palette().color(QPalette.ColorRole.Window).name().upper() == LIGHT.bg
         dialog.close()
 
 

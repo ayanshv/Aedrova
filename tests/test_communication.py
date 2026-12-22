@@ -154,7 +154,10 @@ def test_dm_maps_to_existing_list_and_unread_data(qtbot, tmp_path):
     window.connected.apply(data, [], "w", "c")
     assert window.dm_list.count() == 1
     assert "Morgan" in window.dm_list.item(0).text()
-    assert "(3)" in window.dm_list.item(0).text()
+    from aedrova.desktop.openai_look import UNREAD_ROLE
+
+    assert window.dm_list.item(0).data(UNREAD_ROLE) == 3
+    assert "(3)" not in window.dm_list.item(0).text()
 
 
 def test_revoked_channel_clears_cached_history(qtbot, tmp_path):

@@ -131,6 +131,7 @@ def message_tree(rows, user_id, *, directory=None, attachments=None):
             sender_id=row["sender_id"],
             agent=bool(row.get("agent_name")),
             bud_avatar=row.get("_bud_avatar"),
+            session=row.get("_session"),
         )
     roots = []
     for row in ordered:
@@ -149,6 +150,9 @@ def passive_action(key):
         and len(key) > 1
         and key[1] in {"heartbeat", "typing", "seen"}
     )
+
+
+from aedrova.desktop.openai_look import UNREAD_ROLE  # noqa: E402
 
 
 class ConnectedDashboard(QObject):
@@ -891,8 +895,7 @@ class ConnectedDashboard(QObject):
                 if item.data(Qt.ItemDataRole.UserRole + 1) == "bud":
                     continue
                 count = unread.get(item.data(Qt.ItemDataRole.UserRole), 0)
-                if count:
-                    item.setText(item.text() + f"  ({count})")
+                item.setData(UNREAD_ROLE, count)
                 item.setToolTip(f"{count} unread messages")
         cursor = snapshot.get("active_read_sequence") if w.channel_id == channel_id else None
         self.note_unread_line(w, unread.get(w.channel_id, 0), cursor)

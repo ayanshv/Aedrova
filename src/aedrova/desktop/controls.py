@@ -56,6 +56,9 @@ class AppDialog(QDialog):
         self.shown_once = True
         super().showEvent(event)
         from aedrova.desktop import motion
+        from aedrova.desktop.openai_look import show_scrim
+
+        show_scrim(self)
 
         # The Mac animates its own sheets; moving one would fight that.
         is_sheet = (
@@ -69,6 +72,12 @@ class AppDialog(QDialog):
                 getattr(self, "appear_ms", motion.BASE + 80),
                 rise=getattr(self, "appear_rise", 10),
             )
+
+    def hideEvent(self, event):  # noqa: N802
+        from aedrova.desktop.openai_look import hide_scrim
+
+        hide_scrim(self)
+        super().hideEvent(event)
 
     def set_loading(self, target, active, kind="form"):
         from aedrova.desktop.loading import set_loading

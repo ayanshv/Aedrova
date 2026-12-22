@@ -53,6 +53,23 @@ class EmptySpot(WorkingSpot):
         self.arrival.valueChanged.connect(self.move_to)
         self.arrival.start()
 
+    def paintEvent(self, event):  # noqa: N802
+        """The quiet brand mark, as in the concept's empty states, instead of the Bud glow."""
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QPainter
+
+        from aedrova.desktop.brand import paint_brand_mark
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        dark = self.palette().window().color().lightness() < 128
+        box = QRectF(self.rect())
+        box.setWidth(min(box.width(), 64))
+        box.setHeight(min(box.height(), 40))
+        box.moveCenter(QRectF(self.rect()).center())
+        painter.setOpacity(0.9)
+        paint_brand_mark(painter, box, light=dark)
+
     def move_to(self, seconds):
         self.time = float(seconds)
         self.update()

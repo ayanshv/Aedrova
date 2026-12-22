@@ -488,3 +488,33 @@ def test_meeting_notes_from_another_channel_are_refused():
     )
     with pytest.raises(PermissionError, match="Meeting notes evidence"):
         gather(source, "w", query="export invoices")
+
+
+def _pinned(channel="c", body="Use idempotency keys", ref="m1"):
+    from aedrova.agents.session_context import ContextItem
+
+    return (ContextItem("message", ref, channel, "Maya", body, 1.0),)
+
+
+def test_pinned_items_come_first_in_the_context_text():
+    context = gather(service(), "w", pinned=_pinned())
+    first = json.loads(context.text.splitlines()[0])
+    assert first["pinned"]["body"] == "Use idempotency keys"
+    assert context.count >= 1
+
+
+def test_pinned_item_with_credential_fails_the_whole_gather():
+    secret = "AKIA" + "IOSFODNN7EXAMPLE"
+    with pytest.raises(ValueError, match="credential"):
+        gather(service(), "w", pinned=_pinned(body="key " + secret))
+
+
+def test_pinned_item_from_unauthorized_channel_raises_permission_error():
+    with pytest.raises(PermissionError):
+        gather(service(), "w", pinned=_pinned(channel="x"))
+
+
+def test_empty_pinned_reads_only_what_gather_always_reads():
+    plain = gather(service(), "w")
+    with_empty = gather(service(), "w", pinned=())
+    assert plain.text == with_empty.text

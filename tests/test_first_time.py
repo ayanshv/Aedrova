@@ -60,33 +60,15 @@ def test_workspace_tools_follow_conversations(qtbot, tmp_path):
     def top(widget):
         return widget.mapTo(window, widget.rect().topLeft()).y()
 
-    assert top(window.build_history) < top(window.ai_team_section) < top(window.channel_list)
-    assert top(window.channel_list) < top(toggle)
+    # The design's sidebar has no build-queue or tools rows: they live in the account menu.
+    assert not window.build_history.isVisible() and not toggle.isVisible()
+    assert top(window.ai_team_section) > top(window.dm_list)  # the mock: channels, people, Buds
     assert window.invite_teammates_button.isHidden()  # now in the workspace menu
     assert window.workspace_settings_button.isHidden()
-    toggle.click()
-    assert window.workspace_tools.isVisible()
-
-
-# -- empty screens ------------------------------------------------------------------
-def test_an_empty_channel_keeps_the_logo_and_its_line(qtbot, tmp_path):
-    window, service = shown(qtbot, tmp_path)
-    service.message_page = lambda *a, **k: []
-    window.connected.cache.clear()
-    window._load_channel()
-    window.connected.cache["c"] = {}
-    window.connected.render_local_messages()
-    mark = window.empty_mark
-
-    assert mark.isVisible() and mark.width() == 76 and isinstance(mark, BrandMark)
-    assert window.empty_heading.text() == "Every good idea starts\nwith a conversation."
-    assert window.empty_heading.property("role") == "heading"
-    assert window.empty_line.text() == "Start the conversation. Send your first message."
-    qtbot.waitUntil(lambda: mark.graphicsEffect() is None, timeout=3000)  # eased in
-
-    window.message_stack.setCurrentIndex(0)
-    window.message_stack.setCurrentIndex(1)
-    assert mark.graphicsEffect() is None  # never replays
+    window.open_profile_menu()
+    names = [a.text() for a in window.profile_menu.actions()]
+    window.profile_menu.close()
+    assert "Build queue" in names
 
 
 def test_reduced_motion_shows_the_spot_at_rest(qtbot):

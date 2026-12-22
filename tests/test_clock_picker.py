@@ -324,7 +324,8 @@ def test_time_zone_field_looks_the_same_in_both_themes(qtbot):
         sheet = picker.zone.styleSheet()
         assert theme.surface in sheet and theme.border in sheet
         styles.append(sheet.replace(theme.surface, "S").replace(theme.border, "B"))
-        styles[-1] = styles[-1].replace(theme.accent, "A").replace(theme.text, "T")
+        # In the dark theme the accent is the text ink, as graphite is on light: one placeholder.
+        styles[-1] = styles[-1].replace(theme.accent, "I").replace(theme.text, "I")
     assert styles[0] == styles[1]
     assert picker.zone.minimumHeight() == picker.zone.maximumHeight()
 

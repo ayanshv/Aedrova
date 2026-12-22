@@ -284,6 +284,17 @@ class InsetRow(QPushButton):
         self.chevron.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.addWidget(self.chevron)
 
+    def set_status(self, text, kind="neutral"):
+        """A small coloured chip before the chevron, such as 'Needs review' or 'Completed'."""
+        from PySide6.QtWidgets import QLabel
+
+        chip = QLabel(text)
+        chip.setObjectName("StatusChip")
+        chip.setProperty("kind", kind)
+        chip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.layout().insertWidget(self.layout().count() - 1, chip)
+        self.status = chip
+
     def changeEvent(self, event):  # noqa: N802
         from PySide6.QtCore import QEvent
 

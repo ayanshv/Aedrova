@@ -15,6 +15,24 @@ from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.icons import icon
 
 
+# The mock's four groups; a section the map does not name keeps the group it was given.
+GROUP_OF = {
+    **dict.fromkeys(
+        (
+            "profile", "appearance", "accessibility", "messages", "notifications",
+            "language", "privacy", "support", "about",
+        ),
+        "Account",
+    ),
+    **dict.fromkeys(("overview", "members", "history", "billing"), "Workspace"),
+    **dict.fromkeys(("workflow", "agent"), "Codebase"),
+    "integrations": "Integrations",
+}
+
+
+GROUP_ORDER = ("Account", "Workspace", "Codebase", "Integrations")
+
+
 class WorkspaceSettingsView(QWidget):
     def __init__(self, title="Workspace settings", detail="Changes here affect your team."):
         super().__init__()
@@ -48,17 +66,48 @@ class WorkspaceSettingsView(QWidget):
         nav_scroll.setWidget(nav)
         body.addWidget(nav_scroll)
         self.sections = QStackedWidget()
+        self.sections.setObjectName("SettingsCard")
         body.addWidget(self.sections, 1)
         self.group = QButtonGroup(self)
         self.pages, self.buttons, self.symbols = {}, {}, []
         self.groups = set()
+        self.group_last = {}
+        self.group_head = {}
+
+    def set_account(self, name, email):
+        """The signed-in person at the top of the navigation, as in the reference."""
+        card = QWidget()
+        card.setObjectName("SettingsAccount")
+        column = QVBoxLayout(card)
+        column.setContentsMargins(10, 0, 0, 10)
+        column.setSpacing(0)
+        who = label(name or "Your account", "")
+        who.setObjectName("SettingsAccountName")
+        column.addWidget(who)
+        if email:
+            mail = label(email, "muted")
+            column.addWidget(mail)
+        self.navigation.insertWidget(0, card)
+        self.account_card = card
 
     def add_section(self, key, title, detail, symbol, *, group=None):
+        group = GROUP_OF.get(key, group)
         if group and group not in self.groups:
             heading = label(group, "section")
-            heading.setContentsMargins(10, 10 if self.groups else 0, 0, 4)
-            self.navigation.insertWidget(self.navigation.count() - 1, heading)
+            heading.setContentsMargins(10, 10, 0, 4)
+            def rank(name):
+                return GROUP_ORDER.index(name) if name in GROUP_ORDER else len(GROUP_ORDER)
+
+            later = [g for g in self.groups if rank(g) > rank(group)]
+            place = (
+                min(self.navigation.indexOf(self.group_head[g]) for g in later)
+                if later
+                else self.navigation.count() - 1
+            )
+            self.navigation.insertWidget(place, heading)
             self.groups.add(group)
+            self.group_head[group] = heading
+            self.group_last[group] = heading
         scroll = QScrollArea()
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setWidgetResizable(True)
@@ -69,7 +118,7 @@ class WorkspaceSettingsView(QWidget):
         page.setObjectName("SettingsPage")
         page.setStyleSheet("QWidget#SettingsPage {background:transparent;}")
         column = QVBoxLayout(page)
-        column.setContentsMargins(0, 0, 4, 12)
+        column.setContentsMargins(28, 22, 28, 22)
         column.setSpacing(12)
         column.addWidget(label(title, "title"))
         if detail:
@@ -84,14 +133,18 @@ class WorkspaceSettingsView(QWidget):
         control.setStyleSheet(
             "QPushButton {text-align:left;padding:8px 10px;border:none;border-radius:8px;"
             "background:transparent;font-size:12px;}"
-            "QPushButton:checked {background:palette(highlight);color:palette(highlighted-text);}"
+            "QPushButton:checked {background:rgba(128,128,140,0.16);color:palette(text);font-weight:600;}"
         )
         control.setIconSize(QSize(18, 18))
         self.symbols.append((control, symbol))
         control.toggled.connect(lambda checked: self.show_section(key) if checked else None)
         self.group.addButton(control)
         self.buttons[key] = control
-        self.navigation.insertWidget(self.navigation.count() - 1, control)
+        anchor = self.group_last.get(group)
+        position = self.navigation.indexOf(anchor) + 1 if anchor else self.navigation.count() - 1
+        self.navigation.insertWidget(position, control)
+        if group:
+            self.group_last[group] = control
         self.refresh_icons()
         if len(self.pages) == 1:
             self.show_section(key)
@@ -99,11 +152,7 @@ class WorkspaceSettingsView(QWidget):
 
     def refresh_icons(self):
         for widget, symbol in self.symbols:
-            role = (
-                QPalette.ColorRole.HighlightedText
-                if widget.isChecked()
-                else QPalette.ColorRole.Text
-            )
+            role = QPalette.ColorRole.Text  # the selected row is a neutral tint, not a blue fill
             widget.setIcon(icon(symbol, self.palette().color(role).name()))
 
     def changeEvent(self, event):  # noqa: N802

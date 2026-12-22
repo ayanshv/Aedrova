@@ -98,12 +98,12 @@ class RecentBuilds(QWidget):
                 " · ".join(
                     part
                     for part in (
-                        STATES.get(r["state"], r["state"].capitalize()),
                         changed_files(r.get("summary")),
                         ago(time.time() - r["updated"]),
                     )
                     if part
                 ),
+                r["state"],
             )
             for r in self.rows()
         ]
@@ -131,9 +131,13 @@ class RecentBuilds(QWidget):
         inner = QVBoxLayout(group)
         inner.setContentsMargins(0, 0, 0, 0)
         controls = []
-        for identifier, title, detail in values:
+        for identifier, title, detail, state in values:
             control = row("terminal", title, detail, lambda run=identifier: self.open(run))
             control.setProperty("build", True)
+            control.set_status(
+                STATES.get(state, state.capitalize()),
+                {"completed": "good", "failed": "bad", "running": "live"}.get(state, "neutral"),
+            )
             control.title.setTextFormat(Qt.TextFormat.PlainText)
             control.detail.setTextFormat(Qt.TextFormat.PlainText)
             control.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)

@@ -291,7 +291,7 @@ def sync(window, *, force=False):
         window.model_catalog_version = 0
         window.model_catalog = []
         window.model_auto_only = False
-        for composer in (window.composer, window.thread_composer):
+        for composer in window.all_composers():
             composer.models.set_catalog([])
     if not scope:
         return
@@ -309,7 +309,7 @@ def sync(window, *, force=False):
         rows, auto_only, window.model_catalog_version = payload
         window.model_catalog = rows
         window.model_auto_only = auto_only
-        for composer in (window.composer, window.thread_composer):
+        for composer in window.all_composers():
             if getattr(window, "settings", None):
                 composer.models.preferences = (
                     window.settings,

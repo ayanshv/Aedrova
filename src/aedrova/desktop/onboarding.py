@@ -34,9 +34,9 @@ class Step:
 STEPS = (
     Step(
         "Your workspaces",
-        "Switch teams, or start a new one.",
-        "workspace_title",
-        side="right",
+        "Switch teams, start a new one, find settings and help.",
+        "footer",
+        side="above",
     ),
     Step(
         "Share your join code",
@@ -59,7 +59,7 @@ STEPS = (
     Step(
         "Project, Work, Files",
         "Connect a folder, follow builds, find uploads.",
-        "primary_navigation",
+        "top_tabs",
         side="below",
     ),
     Step(
@@ -79,18 +79,6 @@ STEPS = (
         "Pick GPT, Claude or Gemini beside Send, or let Aedrova Auto choose.",
         "composer.models",
         side="above",
-    ),
-    Step(
-        "Your AI allowance",
-        "What's left for the next 5 hours. Click it for the week.",
-        "workspace_usage",
-        side="right",
-    ),
-    Step(
-        "Settings and help",
-        "Appearance, plan and this tour, any time.",
-        "profile_button",
-        side="right",
     ),
 )
 TITLES = tuple(step.title for step in STEPS)

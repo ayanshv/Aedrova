@@ -6,7 +6,7 @@ from math import ceil
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QIcon, QImage, QPainter, QPalette
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPalette
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
 
@@ -60,21 +60,26 @@ class BrandWordmark(QWidget):
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
-        color = self.palette().color(QPalette.ColorRole.WindowText)
+        color = getattr(self, "ink", None) or self.palette().color(
+            QPalette.ColorRole.WindowText
+        )
         top = (self.height() - self.canvas_height) / 2
         paint_brand_wordmark(painter, QRectF(0, top, self.width(), self.canvas_height), color)
 
 
 class BrandLockup(QWidget):
-    def __init__(self, mark_size=32, text_height=18):
+    def __init__(self, mark_size=32, text_height=18, steel=False):
         super().__init__()
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(round(mark_size * 0.2))
-        mark = BrandMark(mark_size)
+        mark = BrandMark(mark_size, steel=steel)
         mark.setAccessibleName("")
         layout.addWidget(mark, alignment=Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(BrandWordmark(text_height), alignment=Qt.AlignmentFlag.AlignCenter)
+        word = BrandWordmark(text_height)
+        if steel:
+            word.ink = QColor("#6F768A")  # the same ink in both themes
+        layout.addWidget(word, alignment=Qt.AlignmentFlag.AlignCenter)
         self.setFixedSize(layout.sizeHint())
 
 
@@ -82,6 +87,16 @@ def brand_image(*, light=None):
     if light is None:
         light = QApplication.palette().window().color().lightness() >= 128
     return _render_mark(light)
+
+
+@lru_cache(maxsize=1)
+def steel_image():
+    """One mid-tone artwork that reads on a light and on a dark sidebar, on a clear background."""
+    image = QImage(416, 208, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    with QPainter(image) as painter:
+        QSvgRenderer(str(ASSETS / "graphite-steel.svg")).render(painter)
+    return image
 
 
 @lru_cache(maxsize=2)
@@ -106,8 +121,8 @@ def app_icon():
     return QIcon(str(ASSETS / ("aedrova.ico" if sys.platform == "win32" else "aedrova.icns")))
 
 
-def paint_brand_mark(painter, rect, *, light):
-    image = brand_image(light=light)
+def paint_brand_mark(painter, rect, *, light, steel=False):
+    image = steel_image() if steel else brand_image(light=light)
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     area = rect.adjusted(1, 1, -1, -1)
@@ -121,8 +136,9 @@ def paint_brand_mark(painter, rect, *, light):
 class BrandMark(QWidget):
     """The mark holds still: it is seen all day and never implies an active agent."""
 
-    def __init__(self, size=40):
+    def __init__(self, size=40, steel=False):
         super().__init__()
+        self.steel = steel
         self.setFixedSize(size, size)
         self.setAccessibleName("Aedrova brand mark")
         self.setToolTip("Aedrova · Where teams and AI build together")
@@ -130,4 +146,4 @@ class BrandMark(QWidget):
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
         light = self.palette().windowText().color().lightness() < 128
-        paint_brand_mark(painter, QRectF(self.rect()), light=light)
+        paint_brand_mark(painter, QRectF(self.rect()), light=light, steel=self.steel)

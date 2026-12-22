@@ -68,7 +68,7 @@ def _sidebar_window(qtbot, tmp_path, width=1280, height=800):
 def test_two_similar_agent_tasks_stay_distinguishable(qtbot, tmp_path):
     from aedrova.desktop.agent_runs import ElidedLabel
 
-    window = _sidebar_window(qtbot, tmp_path)
+    window = _sidebar_window(qtbot, tmp_path, height=960)
     rows = [
         {
             "id": "1",

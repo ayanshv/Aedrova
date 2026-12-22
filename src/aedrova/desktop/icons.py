@@ -284,6 +284,10 @@ def icon(name, color):
         p.drawEllipse(QRectF(12, 5, 4, 4))
         p.drawArc(QRectF(1, 10, 10, 12), 0, 180 * 16)
         p.drawArc(QRectF(11, 11, 8, 10), 0, 180 * 16)
+    elif name == "home":
+        p.drawLine(3, 10, 10, 3)
+        p.drawLine(10, 3, 17, 10)
+        p.drawRoundedRect(QRectF(5, 10, 10, 7), 1, 1)
     elif name == "invite":
         p.drawEllipse(QRectF(4, 3, 6, 6))
         p.drawArc(QRectF(2, 10, 10, 12), 0, 180 * 16)

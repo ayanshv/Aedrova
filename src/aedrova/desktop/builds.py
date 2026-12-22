@@ -86,6 +86,7 @@ class ContextJob(QRunnable):
         preferred_channel="",
         teammate=None,
         standalone=False,
+        pinned=(),
     ):
         super().__init__()
         self.signals = Signals()
@@ -96,12 +97,13 @@ class ContextJob(QRunnable):
         self.preferred_channel = preferred_channel
         self.teammate = teammate
         self.standalone = standalone
+        self.pinned = tuple(pinned)
 
     def run(self):
         try:
             batch = getattr(self.service, "background_read", None)
             with batch(self.cancelled.is_set) if batch else nullcontext():
-                if self.standalone:
+                if self.standalone and not self.pinned:
                     self.signals.progress.emit("Checking workspace access…")
                     user = str(self.service.user.id)
                     if hasattr(self.service, "context_snapshot"):
@@ -124,6 +126,7 @@ class ContextJob(QRunnable):
                         self.signals.progress.emit,
                         query=self.query,
                         preferred_channel=self.preferred_channel,
+                        pinned=self.pinned,
                     )
             result = {"context": context}
             if self.teammate:
@@ -1701,6 +1704,8 @@ class BuildDialog(AppDialog):
             if "error" in result:
                 self.stop_before_run(result["error"])
                 return
+            from aedrova.desktop.hand_off import take_pinned
+
             job = ContextJob(
                 result["service"],
                 self.workspace,
@@ -1711,6 +1716,7 @@ class BuildDialog(AppDialog):
                 preferred_channel=self.origin_channel,
                 teammate=getattr(self, "teammate", None),
                 standalone=standalone,
+                pinned=take_pinned(self.window),
             )
             self.context_jobs[generation] = job
             self.context_callbacks[generation] = collected

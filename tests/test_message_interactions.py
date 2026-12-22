@@ -43,7 +43,10 @@ def test_composer_inserts_emoji_at_cursor_and_preserves_draft(qtbot, monkeypatch
     assert composer.editor.toPlainText() == "Hello 👩🏽‍💻team"
 
 
-def test_reaction_bar_plus_and_existing_chip_toggle(qtbot):
+def test_reaction_bar_plus_and_existing_chip_toggle(qtbot, monkeypatch):
+    from aedrova.desktop import conversation
+
+    monkeypatch.setattr(conversation, "OWN_ON_RIGHT", True)  # right-hand bubbles, when enabled
     view = MessageView()
     qtbot.addWidget(view)
     view.resize(600, 400)

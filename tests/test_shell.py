@@ -359,8 +359,8 @@ def test_many_workspaces_keep_window_usable(window, qtbot):
     window.resize(900, 680)
     qtbot.waitUntil(lambda: window.width() == 900)
     assert window.height() <= 680
-    assert window.create_workspace_button.isVisible()
-    assert window.create_workspace_button.geometry().bottom() <= window.height()
+    assert window.footer.isVisible()
+    assert window.footer.geometry().bottom() <= window.height()
 
 
 def test_selected_workspace_keeps_visible_background_after_theme_changes(window, qtbot):

@@ -18,7 +18,7 @@ def test_call_bar_replaces_meeting_tab_and_routes_modes(qtbot, tmp_path, monkeyp
         "Files",
         "People",
     ]
-    assert window.pages.count() == 5
+    assert window.pages.count() == 6  # chat, four pages, Home
     calls = []
     monkeypatch.setattr(local_meeting_notes, "open_local_meeting_notes", calls.append)
     window.call_buttons["notes"].click()

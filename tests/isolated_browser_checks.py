@@ -267,7 +267,7 @@ def test_opening_the_panel_in_the_real_window_survives_focus_and_clicks(qtbot, t
     panel = window.browser_panel
     request.addfinalizer(panel.shutdown)
     assert panel.isVisible() and window.browser_button.isChecked()
-    assert panel.width() > window.width() * 0.3  # a large side panel, not a sliver
+    qtbot.waitUntil(lambda: panel.width() > window.width() * 0.3, timeout=2000)  # a large side panel, not a sliver
     panel.go("localhost")  # creates the page; filters are lifted while it exists
     panel.page.allow_html = True
     panel.page.setHtml("<h1>hi</h1><input id=a>", QUrl("https://example.com/"))

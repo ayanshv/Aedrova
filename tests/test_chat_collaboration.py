@@ -75,6 +75,7 @@ def test_shared_pin_updates_before_rpc_and_rolls_back_a_rejected_change(
 
     monkeypatch.setattr(dashboard, "enqueue", enqueue)
     service.rpc = lambda _name, params: calls.append(params["p_data"]["present"])
+    window.channel_rail.hide()  # beside the rail the pins are listed there, not in the banner
     window.collaboration.action("pinned", "m")
     assert window.channel.messages[0].pinned
     assert not window.pinned.isHidden()

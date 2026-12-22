@@ -6,6 +6,8 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QPalette
 
+from aedrova.desktop import openai_look
+
 
 @dataclass(frozen=True)
 class Theme:
@@ -36,52 +38,53 @@ class Theme:
 
 LIGHT = Theme(
     "light",
-    "#F5F6F8",
+    "#FFFFFF",  # canvas: the design is white all the way through
+    "#FFFFFF",  # bg
+    "#FFFFFF",  # rail
+    "#FFFFFF",  # sidebar
+    "#F1F1F1",  # surface: selected rows, the mode switch, quiet fills
+    "#F1F1F1",  # hover
+    "#E0E0E0",  # border: one hairline
+    "#000000",  # text
+    "#666666",  # secondary
+    "#6B6B6B",  # muted: the design's #8F8F8F is 3.2:1 on white, this is 4.6:1
+    "#1C1F26",  # accent: Aedrova graphite
+    "#F1F1F1",
+    "#000000",
     "#FFFFFF",
-    "#F5F6F8",
-    "#F5F6F8",
-    "#F5F6F8",
-    "#EBEBEE",
-    "#DFE4EA",
-    "#20242C",
-    "#414955",
-    "#5B6573",
-    "#246BFD",
-    "#EDF3FF",
-    "#1954D1",
-    "#FFFFFF",
-    ("#DFE4EA", "#CEE9E6", "#E9DCF4", "#F1E2D5"),
+    ("#E2725B", "#10A37F", "#D6336C", "#6C5CE7"),
     "#FFFFFF",
     "#FFFFFF",
     "#FFFFFF",
-    "#F5F6F8",
-    "#1954D1",
-    "#004C99",
+    "#F1F1F1",
+    "#333333",
+    "#1A1A1A",
+    "#000000",
 )
 DARK = Theme(
     "dark",
-    "#111214",
-    "#191A1D",
-    "#101113",
-    "#141518",
-    "#212226",
-    "#303237",
-    "#393B42",
-    "#F2F2F2",
-    "#BDBDBD",
-    "#B0B0B0",
-    LIGHT.accent,
-    "#303237",
-    "#D6D6D6",
-    LIGHT.primary_text,
-    ("#40334A", "#254342", "#47372D", "#303237"),
-    "#141518",
-    "#2C2D32",
-    "#25262B",
-    "#F5F6F8",
-    LIGHT.accent_hover,
-    LIGHT.accent_pressed,
-    "#8FBCFF",
+    "#22211E",  # canvas: warm putty
+    "#191815",  # bg: warm paper
+    "#22211E",  # rail
+    "#1F1E1B",  # sidebar: the stage, a step below the canvas
+    "#2A2926",  # surface: inset
+    "#302F2B",  # hover
+    "#3B3A35",  # border
+    "#F4F3EE",  # text
+    "#CFCEC8",  # secondary
+    "#A09F97",  # muted
+    "#F4F3EE",  # accent: ink on dark, as graphite is on light
+    "#302F2B",
+    "#F4F3EE",
+    "#191815",
+    ("#C45A45", "#0E8A6B", "#B82A5B", "#5B4BD1"),
+    "#26251F",
+    "#26251F",
+    "#26251F",
+    "#2A2926",
+    "#DAD9D3",
+    "#C9C8C2",
+    "#8FC2FF",
 )
 
 
@@ -712,7 +715,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         background: {t.surface}; padding: 5px; }}
     QListWidget#DotList::item {{ padding: 8px 10px; border: none; border-radius: 8px; }}
     QListWidget#DotList::item:selected {{ background: {t.accent_bg}; color: {t.accent_text}; }}
-    """ + ("" if reduced_transparency else aura_styles(t))
+    """ + ("" if reduced_transparency else aura_styles(t)) + openai_look.styles(t)
 
 
 class RoundedTooltips(QObject):

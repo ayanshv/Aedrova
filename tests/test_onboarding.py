@@ -31,15 +31,13 @@ def test_the_tour_is_short_and_every_tag_is_one_line():
 def test_the_tour_covers_the_parts_people_use_first():
     targets = {step.target for step in STEPS}
     assert {
-        "workspace_title",
+        "footer",
         "invite_teammates_button",
         "ai_team_section",
         "channel_list",
         "composer",
         "composer.permissions",
-        "primary_navigation",
-        "workspace_usage",
-        "profile_button",
+        "top_tabs",
     } <= targets
 
 
@@ -188,7 +186,7 @@ def test_a_skipped_guide_can_be_opened_again_from_the_account_menu_and_settings(
     settings = SettingsDialog(window)
     settings.show()
     guide = next(
-        b for b in settings.findChildren(QPushButton) if b.text() == "Show the workspace guide"
+        b for b in settings.findChildren(QPushButton) if b.accessibleName() == "Show the workspace guide"
     )
     guide.click()
     assert not settings.isVisible() and window.tour is not None
@@ -212,7 +210,7 @@ def test_tour_highlights_model_control_even_when_locked(window, qtbot, free):
         visited.append(STEPS[tour.index].target)
         tour.advance()
         assert window.tour is not None
-    expected = ["primary_navigation", "composer"]
+    expected = ["top_tabs", "composer"]
     if resolve(window, "composer.permissions"):
         expected.append("composer.permissions")
     assert visited[-len(expected):] == expected
