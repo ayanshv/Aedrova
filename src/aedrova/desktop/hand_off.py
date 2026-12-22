@@ -37,7 +37,12 @@ def _rows(window):
                 )
             if message.attachment:
                 files.append(
-                    {"id": message.attachment_id or message.id, "channel_id": channel, "name": message.attachment, "size": 0}
+                    {
+                        "id": message.attachment_id or message.id,
+                        "channel_id": channel,
+                        "name": message.attachment,
+                        "size": 0,
+                    }
                 )
     return messages, pins, files
 
@@ -121,7 +126,8 @@ def post_card(window, session, title, to, count, channel_name):
                 "id": session,
                 "title": title,
                 "diff": "",
-                "route": f"You → {who} · {count} {'item' if count == 1 else 'items'} from # {channel_name}",
+                "route": f"You → {who} · {count} {'item' if count == 1 else 'items'}"
+                f" from # {channel_name}",
             },
         }
     )

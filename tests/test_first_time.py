@@ -5,7 +5,6 @@ from PySide6.QtWidgets import QApplication
 from test_connected import setup
 
 from aedrova.desktop import empty_state, first_time
-from aedrova.desktop.brand import BrandMark
 from aedrova.desktop.empty_state import EmptySpot
 from aedrova.desktop.execution import execution_queue
 from aedrova.desktop.onboarding_art import Confetti

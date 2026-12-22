@@ -33,7 +33,7 @@ HOLD_LIMIT = 2500  # it waits at its spot this long at most for its message to a
 START_SIZE = 112
 # Where a message row draws its author (conversation.py): from the row's left and top.
 AVATAR_LEFT, AVATAR_ROW_TOP, AVATAR_SIZE = 28, 14, 28
-INTRO_ROW = 149 + 32  # an introduction message (141, wrapped to a fixed width), the space below it, and the date line above
+INTRO_ROW = 149 + 32  # Introduction, spacing and date line.
 ARC = 0.16  # how far the path lifts, as a share of the distance travelled
 
 
@@ -160,7 +160,7 @@ class Glide(QWidget):
 
 
 def extra_text_height(view, text):
-    """How much taller than INTRO_ROW's two-line calibration the introduction wraps at this width."""
+    """Extra height relative to the two-line introduction."""
     from aedrova.desktop.conversation import TWO_LINES_HEIGHT
     from aedrova.desktop.state import Message
 
@@ -169,7 +169,9 @@ def extra_text_height(view, text):
     if document is None:
         return 0
     message = Message("intro", "", "", "", text)
-    return max(0, document(message, view.viewport().width() - 94).size().height() - TWO_LINES_HEIGHT)
+    return max(
+        0, document(message, view.viewport().width() - 94).size().height() - TWO_LINES_HEIGHT
+    )
 
 
 def glide(window, row, text=""):

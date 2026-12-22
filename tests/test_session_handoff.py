@@ -33,9 +33,7 @@ def test_hand_off_to_bud_uses_the_own_bud_mention(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(
         window, "start_agent_request", lambda text, composer=None: sent.append(text) or True
     )
-    window.account_dialog.snapshot["dots"] = [
-        {"workspace_id": window.workspace_id, "name": "Pip"}
-    ]
+    window.account_dialog.snapshot["dots"] = [{"workspace_id": window.workspace_id, "name": "Pip"}]
     window.hand_off(window.channel.messages[0].id, "bud")
     assert sent and sent[0].startswith("@Pip")
 
@@ -67,7 +65,9 @@ def test_new_channel_message_reaches_a_following_session(qtbot, tmp_path, monkey
     monkeypatch.setattr(window, "start_agent_request", lambda text, composer=None: True)
     session = window.hand_off(window.channel.messages[0].id, "agent")
     before = len(window.session_contexts[session].items)
-    window.channel.messages.append(Message("new1", "Sam", "S", "now", "Does the key survive a refresh?"))
+    window.channel.messages.append(
+        Message("new1", "Sam", "S", "now", "Does the key survive a refresh?")
+    )
     sync_following(window)
     assert len(window.session_contexts[session].items) == before + 1
     window.session_pane.follow_switch.click()

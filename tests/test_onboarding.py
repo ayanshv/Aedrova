@@ -186,7 +186,9 @@ def test_a_skipped_guide_can_be_opened_again_from_the_account_menu_and_settings(
     settings = SettingsDialog(window)
     settings.show()
     guide = next(
-        b for b in settings.findChildren(QPushButton) if b.accessibleName() == "Show the workspace guide"
+        b
+        for b in settings.findChildren(QPushButton)
+        if b.accessibleName() == "Show the workspace guide"
     )
     guide.click()
     assert not settings.isVisible() and window.tour is not None
@@ -213,7 +215,7 @@ def test_tour_highlights_model_control_even_when_locked(window, qtbot, free):
     expected = ["top_tabs", "composer"]
     if resolve(window, "composer.permissions"):
         expected.append("composer.permissions")
-    assert visited[-len(expected):] == expected
+    assert visited[-len(expected) :] == expected
     qtbot.wait(10)
     assert tour.heading.text() == ("Aedrova Auto" if free else "Choose your model")
     assert ("Haiku" if free else "beside Send") in tour.description.text()

@@ -14,13 +14,19 @@ from PySide6.QtWidgets import (
 from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.icons import icon
 
-
 # The mock's four groups; a section the map does not name keeps the group it was given.
 GROUP_OF = {
     **dict.fromkeys(
         (
-            "profile", "appearance", "accessibility", "messages", "notifications",
-            "language", "privacy", "support", "about",
+            "profile",
+            "appearance",
+            "accessibility",
+            "messages",
+            "notifications",
+            "language",
+            "privacy",
+            "support",
+            "about",
         ),
         "Account",
     ),
@@ -95,6 +101,7 @@ class WorkspaceSettingsView(QWidget):
         if group and group not in self.groups:
             heading = label(group, "section")
             heading.setContentsMargins(10, 10, 0, 4)
+
             def rank(name):
                 return GROUP_ORDER.index(name) if name in GROUP_ORDER else len(GROUP_ORDER)
 
@@ -133,7 +140,8 @@ class WorkspaceSettingsView(QWidget):
         control.setStyleSheet(
             "QPushButton {text-align:left;padding:8px 10px;border:none;border-radius:8px;"
             "background:transparent;font-size:12px;}"
-            "QPushButton:checked {background:rgba(128,128,140,0.16);color:palette(text);font-weight:600;}"
+            "QPushButton:checked {background:rgba(128,128,140,0.16);"
+            "color:palette(text);font-weight:600;}"
         )
         control.setIconSize(QSize(18, 18))
         self.symbols.append((control, symbol))

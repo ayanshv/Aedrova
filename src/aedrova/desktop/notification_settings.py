@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
     QGridLayout,
-    QHBoxLayout,
     QLabel,
     QPushButton,
     QSlider,
@@ -104,8 +103,12 @@ class NotificationSettingsPage:
         layout.addWidget(
             row_group(
                 [
-                    ValueRow("Allow notifications", "Turn all Aedrova alerts on or off", self.enabled),
-                    ValueRow("Desktop banners", "Show a banner when something needs you", self.desktop),
+                    ValueRow(
+                        "Allow notifications", "Turn all Aedrova alerts on or off", self.enabled
+                    ),
+                    ValueRow(
+                        "Desktop banners", "Show a banner when something needs you", self.desktop
+                    ),
                     ValueRow("Play sounds", "A short sound with each alert", self.sounds),
                     ValueRow("Volume", "How loud alerts play", self.volume),
                     ValueRow("Banner previews", "What a banner reveals", self.preview_choice),

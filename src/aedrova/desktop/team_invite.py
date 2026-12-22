@@ -155,7 +155,9 @@ class TeamInviteDialog(AppDialog):
                 "Send it to them yourself."
             )
 
-        if not self.connected.enqueue(("workspace-invite", self.workspace, address), request, received):
+        if not self.connected.enqueue(
+            ("workspace-invite", self.workspace, address), request, received
+        ):
             received(None)
 
     def people_section(self, connected, workspace):

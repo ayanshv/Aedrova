@@ -455,7 +455,10 @@ class AedrovaWindow(QMainWindow):
             return [
                 ("Home", lambda: self.set_mode("build")),
                 ("Share join code…", self.show_join_code),
-                ("Notifications" + (f" ({count})" if count else ""), self.notification_center_opener.open),
+                (
+                    "Notifications" + (f" ({count})" if count else ""),
+                    self.notification_center_opener.open,
+                ),
                 ("Browser", self.toggle_browser),
                 ("Show or hide sidebar", self.toggle_sidebar),
                 ("Switch light or dark", self.toggle_theme),
@@ -596,7 +599,7 @@ class AedrovaWindow(QMainWindow):
         self.composer.submitted.connect(self.send_message)
         self.composer.mention.hide()  # typing @ already mentions; the design keeps the row bare
         self.composer.emoji_button.hide()
-        self.composer.permissions.hide()  # approvals belong to the Build page; the mode still applies
+        self.composer.permissions.hide()  # Build controls approvals.
         self.build_activity = AgentActivity()
         self.build_activity.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.build_activity.hide()
@@ -634,7 +637,7 @@ class AedrovaWindow(QMainWindow):
         from aedrova.desktop.openai_look import ContextStrip
 
         self.context_strip = ContextStrip()
-        self.context_strip.hide()  # the design keeps the destination in the header, not above the composer
+        self.context_strip.hide()  # The header shows the destination.
         composition.addWidget(self.context_strip)
         composition.addWidget(self.composer)
         self.composer_hint = label(
@@ -1034,11 +1037,11 @@ class AedrovaWindow(QMainWindow):
 
     def sync_pinned_banner(self):
         try:
-            self.channel  # signed out or switching: no channel to describe yet
+            channel = self.channel  # signed out or switching: no channel to describe yet
         except StopIteration:
             return
         self.thread_index.clear()
-        for message in reversed(self.channel.messages):
+        for message in reversed(channel.messages):
             if message.unsent or not message.replies:
                 continue
             excerpt = " ".join(self.messages.display_body(message).split()) or message.attachment

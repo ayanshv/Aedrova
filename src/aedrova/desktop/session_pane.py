@@ -99,7 +99,9 @@ class SessionPane(QFrame):
         changes = QWidget()
         changes_layout = QVBoxLayout(changes)
         changes_layout.setContentsMargins(20, 24, 20, 20)
-        self.changes_note = QLabel("No changes yet. They appear here when the agent proposes a diff.")
+        self.changes_note = QLabel(
+            "No changes yet. They appear here when the agent proposes a diff."
+        )
         self.changes_note.setObjectName("SessionEmpty")
         self.changes_note.setWordWrap(True)
         changes_layout.addWidget(self.changes_note)
@@ -218,7 +220,8 @@ class SessionPane(QFrame):
         count = len(items)
         words = self.context.words if self.context else 0
         self.footer.setText(
-            f"{count} {'item' if count == 1 else 'items'} · {words} {'word' if words == 1 else 'words'}"
+            f"{count} {'item' if count == 1 else 'items'} · "
+            f"{words} {'word' if words == 1 else 'words'}"
         )
 
     def remove_item(self, ref):

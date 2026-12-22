@@ -7,8 +7,8 @@ tools, usage) stays built and reachable from the footer menu, so no feature is l
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import QHBoxLayout, QPushButton
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QPushButton
 
 from aedrova.desktop.dialogs import button, row_button
 
@@ -98,7 +98,6 @@ class Footer(QPushButton):
         self.refresh()
 
     def refresh(self):
-        from aedrova.desktop.openai_look import person_icon
 
         window = self.window_ref
         person = window.display_name()

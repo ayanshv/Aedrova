@@ -8,12 +8,12 @@ Buds, models and approval all behave the same here.
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QSizePolicy,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -103,7 +103,9 @@ class BuildPage(QWidget):
         centred.addWidget(self.composer, 100)
         centred.addStretch(1)
         body.addLayout(centred)
-        hint = label("↵ send   ⇧↵ new line   @ mention a Bud   long paste becomes a .md file", "muted")
+        hint = label(
+            "↵ send   ⇧↵ new line   @ mention a Bud   long paste becomes a .md file", "muted"
+        )
         hint.setObjectName("BuildHint")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         body.addWidget(hint)
@@ -221,7 +223,9 @@ class BuildPage(QWidget):
         if self.creator.currentData() == "You":
             pass  # sessions in this window are all handed off by you
         if not shown:
-            empty = "No sessions match." if titles else "No sessions yet. Hand a message to the agent."
+            empty = (
+                "No sessions match." if titles else "No sessions yet. Hand a message to the agent."
+            )
             self.sessions.addWidget(label(empty, "muted"), 0, 0)
         columns = 1 if self.list_button.isChecked() else 3
         for position, (session, title, channel) in enumerate(shown):
@@ -294,9 +298,7 @@ def install(window, header_layout):
         if mode == BUILD:
             window.channel_title.setText("Build")
         else:
-            window.channel_title.setText(
-                window.channel.name
-            )
+            window.channel_title.setText(window.channel.name)
 
     original = window.select_tab
     window.last_tab = 0

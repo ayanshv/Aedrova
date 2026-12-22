@@ -1,7 +1,5 @@
 """A handed-off message leaves a session card in the channel that opens its pane."""
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtTest import QTest
 from test_connected import setup
 
 from aedrova.desktop.conversation import SESSION_CARD_HEIGHT
@@ -28,8 +26,15 @@ def test_hand_off_posts_a_card_row_with_the_session(qtbot, tmp_path, monkeypatch
 def test_card_adds_its_height_to_the_row(qtbot, tmp_path):
     window = ready(qtbot, tmp_path)
     plain = Message("a", "Aedrova", "AE", "9:00", "Taking this.", agent=True)
-    carded = Message("b", "Sam", "SM", "9:00", "Taking this.", agent=True,
-                     session={"id": "s", "title": "Fix", "diff": "+27 −3", "route": "You → Agent"})
+    carded = Message(
+        "b",
+        "Sam",
+        "SM",
+        "9:00",
+        "Taking this.",
+        agent=True,
+        session={"id": "s", "title": "Fix", "diff": "+27 −3", "route": "You → Agent"},
+    )
     delegate = window.messages.delegate
     model = window.messages.model()
     model.messages = [plain, carded]

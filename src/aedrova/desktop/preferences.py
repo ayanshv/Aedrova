@@ -297,7 +297,6 @@ class SettingsDialog(AppDialog):
             "context",
         )
         from aedrova.desktop.localization import show_language_settings
-
         from aedrova.desktop.settings_rows import ValueRow, row_group
 
         languages = button("Manage", role="outline")
@@ -536,7 +535,9 @@ class SettingsDialog(AppDialog):
         layout.addWidget(
             row_group(
                 [
-                    ValueRow("Invite teammates", "Send a join code or invitation", self.invite_button),
+                    ValueRow(
+                        "Invite teammates", "Send a join code or invitation", self.invite_button
+                    ),
                     ValueRow("Members and roles", "Change who can do what", manage),
                 ]
             )
@@ -578,7 +579,9 @@ class SettingsDialog(AppDialog):
                 [
                     ValueRow("Agent name", "What your team calls it", self.agent_name),
                     ValueRow("Agent", "The coding agent behind it", self.agent_provider),
-                    ValueRow("Save changes", "Applies to everyone in this workspace", self.save_agent),
+                    ValueRow(
+                        "Save changes", "Applies to everyone in this workspace", self.save_agent
+                    ),
                 ]
             )
         )
@@ -599,9 +602,7 @@ class SettingsDialog(AppDialog):
         slack.clicked.connect(self.open_history)
         from aedrova.desktop.settings_rows import ValueRow, row_group
 
-        layout.addWidget(
-            row_group([ValueRow("Slack", "Import channels and messages", slack)])
-        )
+        layout.addWidget(row_group([ValueRow("Slack", "Import channels and messages", slack)]))
         layout.addStretch(1)
 
     def open_invites(self):

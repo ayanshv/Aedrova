@@ -1,8 +1,8 @@
 """The quiet right rail of a channel: what is running, what is pinned, files, who is here."""
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from shiboken6 import isValid
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from shiboken6 import isValid
 
 MIN_WINDOW_FOR_RAIL = 1180  # below this the conversation keeps the width instead
 
@@ -181,9 +181,7 @@ def install(window, row):
             browser is not None and isValid(browser) and browser.isChecked()
         )
         roomy = window.width() >= MIN_WINDOW_FOR_RAIL
-        want = (
-            window.isVisible() and roomy and not busy and window.pages.currentIndex() == 0
-        )
+        want = window.isVisible() and roomy and not busy and window.pages.currentIndex() == 0
         if want != rail.isVisibleTo(window):
             rail.setVisible(want)  # only on a change: a redundant call re-lays the chat out
             window.sync_pinned_banner()

@@ -1,4 +1,7 @@
-"""Put two crops side by side at equal height: python compare_images.py out.png a.png ax ay aw ah b.png bx by bw bh"""
+"""Put two crops side by side at equal height.
+
+python compare_images.py out.png a.png ax ay aw ah b.png bx by bw bh
+"""
 
 import sys
 

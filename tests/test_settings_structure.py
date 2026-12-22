@@ -80,6 +80,13 @@ def test_settings_groups_follow_the_reference_order(qtbot, tmp_path):
     window.show_settings(scope="workspace")
     view = window.preferences_dialog.view
     heads = [view.navigation.itemAt(i).widget() for i in range(view.navigation.count())]
-    names = [w.text() for w in heads if w is not None and w.objectName() != "SettingsNavButton" and hasattr(w, "text") and w.text() in ("Account", "Workspace", "Codebase", "Integrations")]
+    names = [
+        w.text()
+        for w in heads
+        if w is not None
+        and w.objectName() != "SettingsNavButton"
+        and hasattr(w, "text")
+        and w.text() in ("Account", "Workspace", "Codebase", "Integrations")
+    ]
     assert names == [n for n in ("Account", "Workspace", "Codebase", "Integrations") if n in names]
     assert names[:3] == ["Account", "Workspace", "Codebase"]

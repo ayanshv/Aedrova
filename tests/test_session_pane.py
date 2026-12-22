@@ -53,7 +53,13 @@ def test_following_adds_a_new_message_row(qtbot):
     pane = SessionPane()
     qtbot.addWidget(pane)
     pane.open("s1", "Fix retries", SessionContext("c1", items()), "payments")
-    message = {"id": "m9", "channel_id": "c1", "author": "Sam", "body": "Survive a refresh?", "created": 9.0}
+    message = {
+        "id": "m9",
+        "channel_id": "c1",
+        "author": "Sam",
+        "body": "Survive a refresh?",
+        "created": 9.0,
+    }
     assert pane.on_message(message) is not None
     assert [r.ref for r in pane.rows()][-1] == "m9"
 

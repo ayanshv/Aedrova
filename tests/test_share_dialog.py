@@ -1,6 +1,5 @@
 """The share dialog: who has access, invite by email, and a public link that starts off."""
 
-from PySide6.QtWidgets import QLineEdit, QPushButton
 from test_connected import setup
 
 from aedrova.desktop.team_invite import TeamInviteDialog
@@ -42,7 +41,9 @@ def test_invite_by_email_makes_a_single_use_code_for_that_address(qtbot, tmp_pat
 
     monkeypatch.setattr(service, "rpc", rpc, raising=False)
     monkeypatch.setattr(
-        window.connected, "enqueue", lambda key, operation, completed, **kw: completed(operation()) or True
+        window.connected,
+        "enqueue",
+        lambda key, operation, completed, **kw: completed(operation()) or True,
     )
     invite.invite_email.setText("sam@example.com")
     invite.invite_button.click()

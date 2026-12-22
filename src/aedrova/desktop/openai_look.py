@@ -5,12 +5,18 @@ the app stylesheet so it refines the earlier rules instead of replacing them.
 """
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QLinearGradient, QRegion, QPainterPath
-from PySide6.QtWidgets import QStyledItemDelegate, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QWidget
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainterPath, QRegion
+from PySide6.QtWidgets import (
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QHBoxLayout,
+    QStyledItemDelegate,
+    QWidget,
+)
 
 
 def paint_wallpaper(painter, rect, dark):
-    """The periwinkle wash behind the floating window. Always on: the concept has no plain canvas."""
+    """The periwinkle wash behind the floating window."""
     gradient = QLinearGradient(QPointF(rect.topLeft()), QPointF(rect.bottomRight()))
     gradient.setColorAt(0, QColor("#2B2D5E" if dark else "#8E91F0"))
     gradient.setColorAt(1, QColor("#4A3F86" if dark else "#B9A6F2"))
@@ -22,7 +28,9 @@ def paint_wallpaper(painter, rect, dark):
     for step in range(14, 0, -1):
         grow = step * 2.2
         painter.setBrush(QColor(20, 18, 70, 5 if not dark else 9))
-        painter.drawRoundedRect(sheet.adjusted(-grow, -grow + 10, grow, grow + 10), 14 + grow, 14 + grow)
+        painter.drawRoundedRect(
+            sheet.adjusted(-grow, -grow + 10, grow, grow + 10), 14 + grow, 14 + grow
+        )
     return True
 
 
@@ -47,7 +55,7 @@ class RoundedMask(QObject):
 
 
 def floating_window(vertical):
-    """The app sits as one rounded, softly shadowed sheet on a periwinkle wash, as in the concept."""
+    """The app sits as one rounded, softly shadowed sheet on a periwinkle wash."""
     vertical.setContentsMargins(14, 10, 14, 12)
     sheet = QFrame()
     sheet.setObjectName("FloatingSheet")
@@ -79,7 +87,7 @@ def install_top_tabs(header_layout, tab_buttons, index, select=None):
     row = QHBoxLayout(bar)
     row.setContentsMargins(2, 2, 2, 2)
     row.setSpacing(1)
-    for position, tab in enumerate(tab_buttons):
+    for tab in tab_buttons:
         tab.setObjectName("TopTab")
         tab.setIcon(QIcon())
         tab.setFixedHeight(26)
@@ -105,7 +113,7 @@ def install_top_tabs(header_layout, tab_buttons, index, select=None):
 
     def choose():
         menu = AppMenu(more)
-        for position, tab in enumerate(tab_buttons):
+        for tab in tab_buttons:
             menu.addAction(tab.text().strip(), tab.click)
         extras = bar.extras() if callable(getattr(bar, "extras", None)) else ()
         if extras:
@@ -136,7 +144,7 @@ def styles(t):
     send_ink = t.bg
     return f"""
     QWidget#Root {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-        stop:0 {'#2B2D5E' if dark else '#8E91F0'}, stop:1 {'#4A3F86' if dark else '#B9A6F2'}); }}
+        stop:0 {"#2B2D5E" if dark else "#8E91F0"}, stop:1 {"#4A3F86" if dark else "#B9A6F2"}); }}
     QFrame#FloatingSheet {{ background: {t.bg}; border-radius: 14px; }}
     QPushButton#HeaderGhost {{ background: transparent; border: none; padding: 4px 10px;
         font-size: 12.5px; font-weight: 500; border-radius: 8px; }}
@@ -145,19 +153,23 @@ def styles(t):
         padding: 6px 0; }}
     QPushButton#CopyLink {{ background: #006EFF; color: #FFFFFF; border: none; border-radius: 16px;
         padding: 6px 18px; font-weight: 500; }}
-    QPushButton#PeoplePill {{ border: 1px solid {t.border}; border-radius: 14px; background: transparent;
+    QPushButton#PeoplePill {{ border: 1px solid {t.border};
+        border-radius: 14px; background: transparent;
         padding: 0 14px; font-size: 12.5px; color: {t.secondary}; }}
     QPushButton#PeoplePill:hover {{ background: {t.surface}; }}
     QStackedWidget#SettingsCard {{ background: {t.elevated}; border-radius: 16px; }}
     QLabel#SettingsAccountName {{ font-size: 14px; font-weight: 500; }}
     QPushButton#SettingsNavButton:checked {{ background: {t.surface}; }}
-    QPushButton#SessionCard {{ background: {t.bg}; border: 1px solid {t.border}; border-radius: 14px;
+    QPushButton#SessionCard {{ background: {t.bg};
+        border: 1px solid {t.border}; border-radius: 14px;
         text-align: left; }}
     QPushButton#SessionCard:hover {{ background: {t.surface}; }}
     QLabel#SessionThumb {{ color: {t.muted}; font-size: 12px; }}
     QLabel#SessionCardTitle {{ font-size: 13.5px; font-weight: 500; }}
-    QLineEdit#HomeSearch {{ background: {t.surface}; border: none; border-radius: 16px; padding: 6px 14px; }}
-    QPushButton#ViewToggle {{ border: none; border-radius: 15px; padding: 0 12px; background: transparent;
+    QLineEdit#HomeSearch {{ background: {t.surface};
+        border: none; border-radius: 16px; padding: 6px 14px; }}
+    QPushButton#ViewToggle {{ border: none;
+        border-radius: 15px; padding: 0 12px; background: transparent;
         color: {t.muted}; }}
     QPushButton#ViewToggle:checked {{ background: {t.surface}; color: {t.text}; }}
     QFrame#ChannelRail {{ background: {t.bg}; border-left: 1px solid {t.border}; }}
@@ -211,8 +223,10 @@ def styles(t):
     QPushButton#TopTab:checked {{ background: {t.hover if dark else t.bg}; color: {t.text};
         font-weight: 600; }}
     QFrame#Sidebar {{ background: {t.sidebar}; border: none; }}
-    QFrame#Sidebar QPushButton#SidebarFooter {{ border: none; border-top: 1px solid {t.border}; border-radius: 0;
-        text-align: left; padding: 0 10px; font-weight: 400; font-size: 14px; background: transparent; }}
+    QFrame#Sidebar QPushButton#SidebarFooter {{ border: none;
+        border-top: 1px solid {t.border}; border-radius: 0;
+        text-align: left;
+        padding: 0 10px; font-weight: 400; font-size: 14px; background: transparent; }}
     QFrame#Sidebar QLabel[role='section'] {{ color: {t.muted}; font-size: 12.5px;
         font-weight: 500; letter-spacing: 0; }}
     QListWidget#Navigation::item {{ height: 34px; border-radius: 8px; padding-left: 10px; }}
@@ -243,7 +257,8 @@ def styles(t):
     QLabel#SpaceSymbol {{ color: {t.text}; font-weight: 400; font-size: 17px; }}
     QLabel#ComposerHint {{ font-size: 11px; padding: 0 4px; color: {t.muted}; }}
     QFrame#ContextStrip {{ background: {t.surface}; border-top-left-radius: 14px;
-        border-top-right-radius: 14px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }}
+        border-top-right-radius: 14px;
+        border-bottom-left-radius: 0; border-bottom-right-radius: 0; }}
     QLabel#ContextPart {{ color: {t.muted}; font-size: 12px; background: transparent; }}
     QFrame#InsetGroup {{ background: {t.surface}; border: none; border-radius: 14px; }}
     QPushButton#InsetRow[primary="true"], QPushButton#InsetRow[primary="true"]:hover {{
@@ -253,10 +268,10 @@ def styles(t):
     QPushButton#InsetRow QLabel#InsetTitle {{ font-size: 13.5px; font-weight: 600; }}
     QLabel#StatusChip {{ background: {t.bg}; color: {t.muted}; border-radius: 9px;
         padding: 2px 9px; font-size: 11.5px; font-weight: 600; }}
-    QLabel#StatusChip[kind="good"] {{ background: {'#16301F' if dark else '#E6F6EC'};
-        color: {'#6FD39A' if dark else '#17753F'}; }}
-    QLabel#StatusChip[kind="bad"] {{ background: {'#3A1D1D' if dark else '#FDECEC'};
-        color: {'#F19292' if dark else '#B42318'}; }}
+    QLabel#StatusChip[kind="good"] {{ background: {"#16301F" if dark else "#E6F6EC"};
+        color: {"#6FD39A" if dark else "#17753F"}; }}
+    QLabel#StatusChip[kind="bad"] {{ background: {"#3A1D1D" if dark else "#FDECEC"};
+        color: {"#F19292" if dark else "#B42318"}; }}
     QLabel#StatusChip[kind="live"] {{ background: {t.accent_bg}; color: {t.accent_text}; }}
     QDialog QWidget#SettingsSidebar QPushButton:checked,
     QDialog QWidget#SettingsSidebar QPushButton:checked:hover {{ background: {t.surface};
@@ -354,7 +369,9 @@ class ContextStrip(QFrame):
             self.threads.setText("Only you two")
             return
         self.where.setText(f"#  {channel.name}")
-        self.who.setText("Private · invited people" if channel.private else "Everyone in the workspace")
+        self.who.setText(
+            "Private · invited people" if channel.private else "Everyone in the workspace"
+        )
         self.threads.setText("Replies in threads")
 
 
@@ -399,7 +416,6 @@ def hide_scrim(dialog):
         scrim.hide()
         scrim.setParent(None)  # gone from the window's children at once, not after the event loop
         scrim.deleteLater()
-
 
 
 UNREAD_ROLE = int(Qt.ItemDataRole.UserRole) + 2

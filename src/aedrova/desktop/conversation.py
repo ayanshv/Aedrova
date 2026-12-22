@@ -3,8 +3,8 @@
 import re
 from collections import OrderedDict
 from datetime import datetime
-from pathlib import Path
 from math import ceil, pi, sin
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
@@ -64,7 +64,6 @@ from shiboken6 import isValid
 
 from aedrova.desktop import motion
 from aedrova.desktop.attachment_previews import preview_height
-from aedrova.desktop.brand import paint_brand_mark
 from aedrova.desktop.controls import AppMenu
 from aedrova.desktop.documents import (
     append_document_cards,
@@ -677,7 +676,12 @@ class MessageDelegate(QStyledItemDelegate):
     def body_offset(self, index):
         base = 5 if self.grouped(index) else 12 + QFontMetrics(font(14, True)).height() + 6
         message = index.data(MESSAGE_ROLE)
-        return base + self.unread_extra(index) + self.day_extra(index) + (9 if own_right(message) else 0)
+        return (
+            base
+            + self.unread_extra(index)
+            + self.day_extra(index)
+            + (9 if own_right(message) else 0)
+        )
 
     def sizeHint(self, option, index):  # noqa: N802
         message = index.data(MESSAGE_ROLE)
@@ -685,12 +689,11 @@ class MessageDelegate(QStyledItemDelegate):
         if message.id == getattr(self.view, "agent_message_id", None):
             return QSize(width, self.view.agent_feed.content_height(width))
         document = self.document(message, width - 94)
-        extra = (DECISION_HEIGHT if message.decision else 0) + (
-            SESSION_CARD_HEIGHT if message.session else 0
-        ) + (
-            preview_height(message.attachment) if message.attachment else 0
-        ) + (
-            26 if message.replies and self.view.allow_threads else 0
+        extra = (
+            (DECISION_HEIGHT if message.decision else 0)
+            + (SESSION_CARD_HEIGHT if message.session else 0)
+            + (preview_height(message.attachment) if message.attachment else 0)
+            + (26 if message.replies and self.view.allow_threads else 0)
         )
         if own_right(message):
             extra += 4
@@ -717,9 +720,13 @@ class MessageDelegate(QStyledItemDelegate):
         painter.setFont(font(12.5))
         diff = session.get("diff") or "Working"
         painter.setPen(QColor("#10A37F" if diff.startswith("+") else t.muted))
-        painter.drawText(QRectF(inner.right() - 90, inner.y(), 90, 20), Qt.AlignmentFlag.AlignRight, diff)
+        painter.drawText(
+            QRectF(inner.right() - 90, inner.y(), 90, 20), Qt.AlignmentFlag.AlignRight, diff
+        )
         painter.setPen(QColor(t.muted))
-        painter.drawText(QRectF(inner.x(), inner.y() + 24, inner.width(), 18), session.get("route", ""))
+        painter.drawText(
+            QRectF(inner.x(), inner.y() + 24, inner.width(), 18), session.get("route", "")
+        )
         painter.setPen(QColor(t.text))
         painter.setFont(font(12.5, True))
         painter.drawText(QRectF(inner.x(), inner.y() + 48, inner.width(), 18), "Open session ›")
@@ -808,7 +815,9 @@ class MessageDelegate(QStyledItemDelegate):
                         painter.setPen(QColor(t.bg))
                         painter.setFont(font(11, True))
                         painter.drawText(
-                            circle, Qt.AlignmentFlag.AlignCenter, (message.author[:1] or "B").upper()
+                            circle,
+                            Qt.AlignmentFlag.AlignCenter,
+                            (message.author[:1] or "B").upper(),
                         )
                 if not message.agent and has_photo:
                     painter.save()
@@ -908,7 +917,11 @@ class MessageDelegate(QStyledItemDelegate):
             painter.drawPath(check)
             painter.setFont(font(13, True))
             painter.setPen(QColor(t.text))
-            painter.drawText(QRectF(line.x() + 16, line.y(), 70, line.height()), Qt.AlignmentFlag.AlignVCenter, "Decision")
+            painter.drawText(
+                QRectF(line.x() + 16, line.y(), 70, line.height()),
+                Qt.AlignmentFlag.AlignVCenter,
+                "Decision",
+            )
             painter.setPen(QColor(t.muted))
             painter.setFont(font(13))
             painter.drawText(
@@ -918,7 +931,11 @@ class MessageDelegate(QStyledItemDelegate):
             )
             bottom += DECISION_HEIGHT
         if message.session:
-            self.paint_session_card(painter, message.session, QRectF(x, bottom + 8, min(560, rect.width() - 96), SESSION_CARD_HEIGHT - 14))
+            self.paint_session_card(
+                painter,
+                message.session,
+                QRectF(x, bottom + 8, min(560, rect.width() - 96), SESSION_CARD_HEIGHT - 14),
+            )
             bottom += SESSION_CARD_HEIGHT
         if outgoing:
             x = rect.x() + rect.width() - 28 - min(350, rect.width() - 96)
@@ -1414,10 +1431,16 @@ class MessageView(QListView):
         top += 30 if message.replies and self.allow_threads else 8
         point = getattr(self, "_click_position", QPoint(-1, -1))
         if message.session:
-            card_top = rect.top() + self.delegate.body_offset(index) + padding + document.size().height() + (
-                DECISION_HEIGHT if message.decision else 0
+            card_top = (
+                rect.top()
+                + self.delegate.body_offset(index)
+                + padding
+                + document.size().height()
+                + (DECISION_HEIGHT if message.decision else 0)
             )
-            card = QRectF(rect.x() + 70, card_top + 8, min(560, rect.width() - 96), SESSION_CARD_HEIGHT - 14)
+            card = QRectF(
+                rect.x() + 70, card_top + 8, min(560, rect.width() - 96), SESSION_CARD_HEIGHT - 14
+            )
             if card.contains(QPointF(point)):
                 self.action_requested.emit("open-session", message.session["id"])
                 return
@@ -1583,7 +1606,9 @@ class MessageView(QListView):
         self.pin_button.setAccessibleName(title)
 
     def update_hand_off_action(self, message):
-        direct = getattr(self.window(), "channel", None) is not None and self.window().channel.direct
+        direct = (
+            getattr(self.window(), "channel", None) is not None and self.window().channel.direct
+        )
         hidden = direct or message.unsent or message.delivery or message.id == self.agent_message_id
         self.hand_off_button.setVisible(not hidden)
         self.hand_off_menu.setVisible(not hidden)
