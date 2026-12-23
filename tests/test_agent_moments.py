@@ -131,7 +131,7 @@ def test_steps_already_done_when_first_shown_do_not_redraw(qtbot):
     assert steps.rows[0].state == "done" and steps.rows[0].drawn == 1.0
 
 
-def test_the_four_dots_rest_while_a_step_is_pulsing(qtbot):
+def test_the_working_dots_continue_through_auto_selection(qtbot):
     stream = AgentStream()
     qtbot.addWidget(stream)
     stream.show()
@@ -139,7 +139,14 @@ def test_the_four_dots_rest_while_a_step_is_pulsing(qtbot):
     row = stream.status_row
 
     qtbot.waitUntil(lambda: row.checklist.isVisible())
-    assert row.checklist.current() is not None and not row.dots.timer.isActive()
+    stream.set_status("Aedrova", "Choosing the best model…")
+    assert row.checklist.current()["key"] == "model"
+    dots = stream.tail.dots
+    assert dots.timer.isActive()
+    stream.set_status("Aedrova", "Aedrova Auto chose GPT-6.2 Sol")
+    label = row.checklist.parts[("step", "model")]["label"]
+    assert label.text() == "Aedrova Auto chose GPT-6.2 Sol"
+    assert stream.tail.dots is dots and dots.timer.isActive()
 
 
 def test_the_four_dots_still_move_when_no_step_is_running(qtbot):
@@ -266,10 +273,10 @@ def test_the_working_dots_sit_below_the_latest_update_not_in_the_header(qtbot):
     row = stream.status_row
     stream.add_narration("Checking the repo")
 
-    assert row.dots.parent() is stream.tail and stream.tail.isVisible()
+    assert stream.tail.dots.parent() is stream.tail and stream.tail.isVisible()
     assert stream.layout.indexOf(stream.tail) == stream.layout.count() - 1
-    assert row.header.indexOf(row.dots) == -1
+    assert row.header.indexOf(stream.tail.dots) == -1
 
-    stream.retire_status()
+    stream.finish_with_result("Done")
 
     assert stream.tail is None

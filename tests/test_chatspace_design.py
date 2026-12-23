@@ -73,15 +73,16 @@ def test_grouping_respects_sender_identity_day_and_message_metadata(qtbot):
     )
 
 
-def test_workspace_tools_are_keyboard_reachable_with_a_quiet_rail(qtbot, tmp_path):
+def test_workspace_tools_are_reachable_from_the_account_menu(qtbot, tmp_path):
     window, _ = setup(qtbot, tmp_path)
     window.show()
-    assert window.workspace_tools.isHidden()
-    window.workspace_tools_toggle.setFocus()
-    qtbot.keyClick(window.workspace_tools_toggle, Qt.Key.Key_Space)
-    assert window.memory_button.isVisible() and window.build_history.isVisible()
-    assert window.collaboration.activity_button.isVisible()
-    assert len([b for b in window.workspace_buttons.values() if b.isVisible()]) == 1
+    assert window.workspace_tools.isHidden() and window.build_history.isHidden()
+    assert len([b for b in window.workspace_buttons.values() if b.isVisible()]) == 0
+    window.open_profile_menu()
+    names = [a.text() for a in window.profile_menu.actions()]
+    window.profile_menu.close()
+    assert "Build queue" in names and "Create workspace…" in names
+    assert window.footer.isVisible()
 
 
 def test_pin_icon_next_to_reactions_routes_the_hovered_message(qtbot):

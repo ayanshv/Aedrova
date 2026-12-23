@@ -31,15 +31,13 @@ def test_the_tour_is_short_and_every_tag_is_one_line():
 def test_the_tour_covers_the_parts_people_use_first():
     targets = {step.target for step in STEPS}
     assert {
-        "workspace_title",
+        "footer",
         "invite_teammates_button",
         "ai_team_section",
         "channel_list",
         "composer",
         "composer.permissions",
-        "primary_navigation",
-        "workspace_usage",
-        "profile_button",
+        "top_tabs",
     } <= targets
 
 
@@ -188,8 +186,41 @@ def test_a_skipped_guide_can_be_opened_again_from_the_account_menu_and_settings(
     settings = SettingsDialog(window)
     settings.show()
     guide = next(
-        b for b in settings.findChildren(QPushButton) if b.text() == "Show the workspace guide"
+        b
+        for b in settings.findChildren(QPushButton)
+        if b.accessibleName() == "Show the workspace guide"
     )
     guide.click()
     assert not settings.isVisible() and window.tour is not None
     window.tour.finish("completed")
+
+
+@pytest.mark.parametrize("free", [False, True])
+def test_tour_highlights_model_control_even_when_locked(window, qtbot, free):
+    window.set_reduced_motion(True)
+    window.model_auto_only = free
+    if not free:
+        window.composer.permissions.show()
+    picker = window.composer.models
+    picker.set_catalog([dict(provider="codex", id="sol", label="Sol")], auto_only=free)
+    qtbot.wait(10)
+    window.show_tour()
+    tour = window.tour
+    assert tour.index == 0
+    visited = []
+    while STEPS[tour.index].target != "composer.models":
+        visited.append(STEPS[tour.index].target)
+        tour.advance()
+        assert window.tour is not None
+    expected = ["top_tabs", "composer"]
+    if resolve(window, "composer.permissions"):
+        expected.append("composer.permissions")
+    assert visited[-len(expected) :] == expected
+    qtbot.wait(10)
+    assert tour.heading.text() == ("Aedrova Auto" if free else "Choose your model")
+    assert ("Haiku" if free else "beside Send") in tour.description.text()
+    assert tour.target_rect.size() == picker.size()
+    assert 0 < window.composer.send.x() - picker.geometry().right() < 24
+    assert not tour.card.geometry().intersects(tour.target_rect)
+    assert picker.isEnabled() != free
+    tour.finish("skipped")

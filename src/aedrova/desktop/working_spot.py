@@ -1,4 +1,4 @@
-"""The living spot that marks the step an agent is working on, in the logo's colours.
+"""The living spot that marks the step an agent is working on, in warm sunset colours.
 
 A free-formed shape whose outline keeps reshaping, with a soft halo that drifts a little.
 It floats over the task list so it can spill past the small space the step icon keeps.
@@ -10,7 +10,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
-MINT, BLUE, INDIGO, VIOLET = "#6FDCD6", "#5C95FF", "#6F74F5", "#AC92FF"
+AMBER, ORANGE, CORAL, ROSE = "#FFC36B", "#FF9A4D", "#FF6F7D", "#E65C9C"  # a sunset, light to deep
 SIZE = 48  # room for the halo at its widest
 CORE = 11.0
 TURN = math.tau / 6  # one slow turn of the colours every six seconds
@@ -75,13 +75,13 @@ class WorkingSpot(QWidget):
 
     def colour_in(self, painter, area, radius, alpha):
         centre, t = self.centre(), TURN * self.time
-        # The whole sweep of the logo turns underneath, so every colour comes round.
+        # The whole sunset turns underneath, so every colour comes round.
         across = QPointF(radius * math.cos(t), radius * math.sin(t))
         sweep = QLinearGradient(centre - across, centre + across)
-        for stop, colour in ((0, MINT), (0.45, BLUE), (0.75, INDIGO), (1, VIOLET)):
+        for stop, colour in ((0, AMBER), (0.4, ORANGE), (0.72, CORAL), (1, ROSE)):
             sweep.setColorAt(stop, tint(colour, alpha))
         painter.fillPath(area, sweep)
-        for colour, start, speed, orbit in ((MINT, 3.3, -1.0, 0.6), (VIOLET, 0.6, -1.7, 0.55)):
+        for colour, start, speed, orbit in ((AMBER, 3.3, -1.0, 0.6), (ROSE, 0.6, -1.7, 0.55)):
             at = QPointF(
                 centre.x() + radius * orbit * math.cos(start + t * speed),
                 centre.y() + radius * orbit * math.sin(start + t * speed),

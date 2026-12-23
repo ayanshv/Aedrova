@@ -86,13 +86,24 @@ def manifest(context, task, provider, review, commands):
                 "truncated": len(excerpt) < len(diff),
             }
         )
+    # Prefer the latest receipt per check, filling remaining space with recent tools.
+    from aedrova.agents.checks import kind
+
+    recent = {}
+    other = {}
+    for item in reversed(commands):
+        if kind(item["command"]):
+            recent.setdefault(item["command"], item)
+        else:
+            other.setdefault(item["id"], item)
+    selected = list(recent.values()) + list(other.values())
     value = {
         "task": task[:20000],
         "provider": provider,
         "memory_revision": memory.get("revision", ""),
         "requirements": requirements,
         "files": files,
-        "checks": list({c["id"]: c for c in commands[:MAX_COMMANDS]}.values()),
+        "checks": list(reversed(selected[:MAX_COMMANDS])),
         "checks_truncated": len(commands) > MAX_COMMANDS,
         "project_fingerprint": project_fingerprint(review.project),
         "review_digest": review.digest,

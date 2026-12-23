@@ -69,3 +69,36 @@ def test_powershell_and_cmd_wrapped_commands_are_read_like_zsh_ones():
     assert checks.kind("pwsh -Command 'Get-Command npm; where.exe tsc'") is None
     text = checks.report([{"command": pwsh, "exit_code": 0}])
     assert "`npm test` passed" in text
+
+
+def test_probe_commands_never_establish_success():
+    for cmd in (
+        "pytest --version",
+        "pytest --collect-only",
+        "make clean",
+        "pytest || true",
+        "npm test; echo done",
+        "echo pytest",
+        "git add pytest",
+        "pytest --help",
+    ):
+        assert checks.kind(cmd) is None, cmd
+
+
+def test_delivery_requires_current_passing_evidence(tmp_path):
+    from aedrova.agents.runtime import LocalRunner
+
+    runner = LocalRunner(lambda _: None)
+    runner.evidence_project = tmp_path
+    records = runner.command_results
+    assert checks.assess(tmp_path, records, False) == "unchanged"
+    runner.observe_command("ls", "", 0)
+    assert checks.assess(tmp_path, records, True) == "missing"
+    runner.observe_command("pytest", "", 1)
+    for i in range(120):
+        runner.observe_command(f"ls {i}", "", 0)
+    assert checks.assess(tmp_path, records, True) == "failed"
+    runner.observe_command("pytest", "", 0)
+    assert checks.assess(tmp_path, records, True) == "passed"
+    (tmp_path / "app.py").write_text("new")
+    assert checks.assess(tmp_path, records, True) == "stale"

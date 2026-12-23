@@ -42,6 +42,11 @@ class RunLedger:
                     state TEXT NOT NULL, policy_version TEXT NOT NULL,
                     PRIMARY KEY(run_id, phase)
                 );
+                CREATE TABLE IF NOT EXISTS verification_history (
+                    run_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+                    state TEXT NOT NULL, snapshot TEXT, checks TEXT NOT NULL,
+                    PRIMARY KEY(run_id, attempt)
+                );
                 CREATE TABLE IF NOT EXISTS usage (
                     run_id TEXT NOT NULL, phase TEXT NOT NULL, provider TEXT NOT NULL,
                     seconds REAL NOT NULL, input_tokens INTEGER, output_tokens INTEGER,
@@ -60,6 +65,10 @@ class RunLedger:
             # The agent's saved conversation (thread, branch, folder), so a stopped run resumes.
             if "session" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN session TEXT NOT NULL DEFAULT ''")
+            if "planning" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN planning TEXT NOT NULL DEFAULT ''")
+            if "question" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN question TEXT NOT NULL DEFAULT ''")
             if "resume" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN resume TEXT NOT NULL DEFAULT ''")
 
@@ -112,7 +121,9 @@ class RunLedger:
             if duplicate:
                 return duplicate[0], False
             count = db.execute(
-                "SELECT count(*) FROM runs WHERE state IN ('queued','paused')"
+                "SELECT count(*) FROM runs WHERE user=? AND workspace=? "
+                "AND state IN ('queued','paused')",
+                (user, workspace),
             ).fetchone()[0]
             if count >= 10:
                 raise ValueError("The queue is full (10 requests). Cancel a queued request first.")
@@ -166,6 +177,67 @@ class RunLedger:
                 ),
             )
 
+    def planning_thread(self, run_id, context, provider):
+        """Reuse a read-only thread only under the same identity, project and evidence."""
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT planning,settings FROM runs WHERE id=? AND user=? AND workspace=? "
+                "AND state='running'",
+                (run_id, context.user_id, context.workspace_id),
+            ).fetchone()
+        if not row:
+            return None, None
+        scope = json.dumps([provider, row[1], sorted(context.channel_ids), context.text])
+        digest = hashlib.sha256(scope.encode()).hexdigest()
+        saved = json.loads(row[0]) if row[0] else {}
+        return digest, saved.get("thread") if saved.get("scope") == digest else None
+
+    def save_planning_thread(self, run_id, digest, thread):
+        value = json.dumps({"scope": digest, "thread": thread}) if thread else ""
+        with self.connect() as db:
+            db.execute("UPDATE runs SET planning=? WHERE id=? AND state='running'", (value, run_id))
+
+    def discard_question(self, run_id, user, workspace):
+        """Remove paused planning state without touching an implementation session."""
+        import sys
+        from uuid import UUID
+
+        from aedrova.agents.runtime import forget_session
+
+        with self.connect() as db:
+            row = db.execute(
+                "UPDATE runs SET question='' WHERE id=? AND user=? AND workspace=? "
+                "AND state='running' RETURNING planning",
+                (run_id, user, workspace),
+            ).fetchone()
+            if not row or not row[0]:
+                return
+            db.execute("UPDATE runs SET planning='' WHERE id=?", (run_id,))
+        try:
+            thread = json.loads(row[0])["thread"]
+            if sys.platform == "win32":
+                from aedrova.agents.windows_sandbox import state_folder
+
+                home = state_folder()
+            else:
+                home = self.directory / "planning" / str(UUID(run_id))
+            forget_session(home, thread)
+        except (ValueError, KeyError, OSError):
+            return
+
+    def save_question(self, run_id, question):
+        with self.connect() as db:
+            db.execute(
+                "UPDATE runs SET question=? WHERE id=? AND state='running'",
+                (json.dumps(question, ensure_ascii=False), run_id),
+            )
+
+    def accept_answer(self, run_id, task):
+        with self.connect() as db:
+            db.execute(
+                "UPDATE runs SET question='', task=? WHERE id=? AND state='running'", (task, run_id)
+            )
+
     def save_channels(self, run_id, channels):
         with self.connect() as db:
             db.execute(
@@ -186,6 +258,28 @@ class RunLedger:
         except ValueError:
             return {}
         return value if isinstance(value, dict) else {}
+
+    def record_checks(self, run_id, attempt, state, snapshot, records):
+        """Persist only check categories and outcomes, never commands or output."""
+        from aedrova.agents.checks import kind
+
+        summary = [(label, r["exit_code"]) for r in records if (label := kind(r["command"]))]
+        with self.connect() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO verification_history VALUES (?,?,?,?,?)",
+                (run_id, attempt, state, snapshot, json.dumps(summary)),
+            )
+
+    def checks_for(self, run_id, user, workspace):
+        with self.connect() as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT v.* FROM verification_history v JOIN runs r ON v.run_id=r.id "
+                    "WHERE r.id=? AND r.user=? AND r.workspace=? ORDER BY v.attempt",
+                    (run_id, user, workspace),
+                )
+            ]
 
     def set_problem(self, run_id, text):
         """Why a build stopped, as it was shown. Kept so a repeat can be understood."""

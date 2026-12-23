@@ -136,7 +136,7 @@ def sync_choice(control, value, enabled):
 
 def sync(window):
     value, enabled = mode(window), bool(key(window))
-    for composer in (window.composer, window.thread_composer):
+    for composer in window.all_composers():
         control = getattr(composer, "permissions", None)
         if control:
             sync_choice(control, value, enabled)

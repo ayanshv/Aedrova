@@ -21,7 +21,7 @@ PATTERNS = (
     ),
     (
         "build",
-        r"\b((npm|pnpm|yarn|bun)( run)? build|next build|vite build|cargo build|go build|dotnet build|swift build|xcodebuild|gradle(w)? (build|assemble)|mvn (package|install)|make\b|python -m build|uv build)",  # noqa: E501
+        r"\b((npm|pnpm|yarn|bun)( run)? build|next build|vite build|cargo build|go build|dotnet build|swift build|xcodebuild|gradle(w)? (build|assemble)|mvn (package|install)|make (build|all)\b|python -m build|uv build)",  # noqa: E501
     ),
 )
 LOOKS = (  # reading, searching and looking up tools, in POSIX shells and PowerShell
@@ -57,12 +57,41 @@ def _inner(command):
 
 def kind(command):
     text = _inner(str(command or ""))
+    text = text.strip()
+    text = re.sub(r"^cd [^;&|\n]+ &&\s*", "", text)
+    if re.search(
+        r"[;&|\n`]|\$\(|(?:^|\s)(?:--(?:version|help|co|collect-only|collectonly|list|listTests|"
+        r"dry-run|no-run|showConfig)|-[hVn])(?:\s|$)",
+        text,
+    ):
+        return None
     if re.match(LOOKS, text):
         return None
     for name, pattern in PATTERNS:
-        if re.search(pattern, text):
+        invocation = re.sub(
+            r"^(?:(?:[\w.-]+=[^ ]+|uv run|poetry run|npx|python[\d.]* -m)\s+)*", "", text
+        )
+        invocation = re.sub(r"^(?:[^\s]*/)", "", invocation)
+        if re.match(pattern + r"(?=\s|:|$)", invocation):
             return name
     return None
+
+
+def observed_exit(item):
+    """A successful test launcher can still have discovered no tests."""
+    code = item.get("exit_code")
+    if type(code) is not int:
+        return None
+    if (
+        code == 0
+        and kind(item.get("command")) == "test"
+        and re.search(
+            r"(?im)^\s*(?:ran 0 tests?\b|no tests? (?:ran|found|collected)\b|tests?:\s*0 total\b)",
+            str(item.get("output", "")),
+        )
+    ):
+        return None
+    return code
 
 
 def report(results, *, changed=False):
@@ -71,7 +100,7 @@ def report(results, *, changed=False):
         command = str(item.get("command", ""))
         if kind(command):
             latest.pop(command, None)  # the last run of a command is the one that counts
-            latest[command] = item.get("exit_code")
+            latest[command] = observed_exit(item)
     if not latest:
         return "No project checks ran during this build." if changed else ""
     lines = ["Checks Aedrova saw run:"]
@@ -87,3 +116,37 @@ def report(results, *, changed=False):
             state = f"failed (exit {code})"
         lines.append(f"- {LABELS[kind(command)]}: `{shown}` {state}")
     return "\n".join(lines)
+
+
+STATUS = {
+    "pending": "Waiting for Bud review",
+    "blocked": "Build blocked",
+    "unchanged": "No implementation changes",
+    "missing": "Changes need a test or build",
+    "failed": "Checks failed",
+    "unknown": "Checks incomplete",
+    "stale": "Files changed since checks ran",
+    "passed": "Current checks passed",
+}
+
+
+def assess(project, records, changed):
+    """Only observed, current evidence can authorize automatic branch delivery."""
+    from aedrova.delivery.evidence import project_fingerprint
+
+    if not changed:
+        return "unchanged"
+    latest = {r["command"]: r for r in records if kind(r["command"])}
+    if any(r["exit_code"] not in (None, 0) for r in latest.values()):
+        return "failed"
+    if any(observed_exit(r) is None for r in latest.values()):
+        return "unknown"
+    if not any(kind(cmd) in ("test", "build") for cmd in latest):
+        return "missing"
+    try:
+        current = project_fingerprint(project)
+    except (ValueError, OSError):
+        return "unknown"
+    if any(r.get("project_fingerprint") != current for r in latest.values()):
+        return "stale"
+    return "passed"

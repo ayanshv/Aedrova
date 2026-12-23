@@ -56,6 +56,7 @@ def set_browser_visible(window, visible):
     button = getattr(window, "browser_button", None)
     if button is not None:
         button.setChecked(bool(visible))
+        window._sync_tools()
 
 
 def toggle_browser(window):

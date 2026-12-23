@@ -140,6 +140,11 @@ def icon(name, color):
     elif name == "chevron_right":
         p.drawLine(8, 5, 13, 10)
         p.drawLine(13, 10, 8, 15)
+    elif name == "download":
+        p.drawLine(10, 3, 10, 12)
+        p.drawLine(6, 8.5, 10, 12.5)
+        p.drawLine(14, 8.5, 10, 12.5)
+        p.drawLine(4, 16.5, 16, 16.5)
     elif name == "close":
         p.drawLine(5, 5, 15, 15)
         p.drawLine(15, 5, 5, 15)
@@ -177,7 +182,15 @@ def icon(name, color):
         p.drawPoint(7, 8)
         p.drawPoint(13, 8)
         p.drawArc(QRectF(6, 7, 8, 7), 205 * 16, 130 * 16)
-    elif name in {"arrow", "send"}:
+    elif name == "send":
+        p.drawLine(10, 16, 10, 4)
+        p.drawLine(4, 10, 10, 4)
+        p.drawLine(16, 10, 10, 4)
+    elif name == "waveform":
+        # Vertical bars of different heights: the voice mark, drawn like the other glyphs.
+        for x, top in ((3.5, 8), (7, 5), (10.5, 3), (14, 5.5), (17.5, 8)):
+            p.drawLine(x, top, x, 20 - top)
+    elif name == "arrow":
         path = QPainterPath()
         path.moveTo(5, 14)
         path.lineTo(15, 4)
@@ -271,6 +284,10 @@ def icon(name, color):
         p.drawEllipse(QRectF(12, 5, 4, 4))
         p.drawArc(QRectF(1, 10, 10, 12), 0, 180 * 16)
         p.drawArc(QRectF(11, 11, 8, 10), 0, 180 * 16)
+    elif name == "home":
+        p.drawLine(3, 10, 10, 3)
+        p.drawLine(10, 3, 17, 10)
+        p.drawRoundedRect(QRectF(5, 10, 10, 7), 1, 1)
     elif name == "invite":
         p.drawEllipse(QRectF(4, 3, 6, 6))
         p.drawArc(QRectF(2, 10, 10, 12), 0, 180 * 16)

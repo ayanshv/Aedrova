@@ -43,7 +43,10 @@ def test_composer_inserts_emoji_at_cursor_and_preserves_draft(qtbot, monkeypatch
     assert composer.editor.toPlainText() == "Hello 👩🏽‍💻team"
 
 
-def test_reaction_bar_plus_and_existing_chip_toggle(qtbot):
+def test_reaction_bar_plus_and_existing_chip_toggle(qtbot, monkeypatch):
+    from aedrova.desktop import conversation
+
+    monkeypatch.setattr(conversation, "OWN_ON_RIGHT", True)  # right-hand bubbles, when enabled
     view = MessageView()
     qtbot.addWidget(view)
     view.resize(600, 400)
@@ -63,7 +66,12 @@ def test_reaction_bar_plus_and_existing_chip_toggle(qtbot):
     assert len(QUICK_EMOJI) == 5
     view.react("m", "👍")
     assert emitted == [("m", "👍", False)]
-    chips = reaction_chips(message, 600, 70)
+    index = view.model().index(0, 0)
+    rect = view.visualRect(index)
+    document = view.delegate.document(message, rect.width() - 94)
+    top = rect.y() + view.delegate.body_offset(index) + document.size().height() + 18
+    chips = reaction_chips(message, rect.width(), top)
+    assert chips[0][0].right() == rect.width() - 28
     QCursor.setPos(view.viewport().mapToGlobal(chips[0][0].center().toPoint()))
     qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=chips[0][0].center().toPoint())
     assert len(emitted) == 2

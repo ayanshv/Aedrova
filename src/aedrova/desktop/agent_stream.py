@@ -40,6 +40,7 @@ from aedrova.desktop.conversation import human_time
 from aedrova.desktop.icons import assign
 from aedrova.desktop.materials import system_font
 from aedrova.desktop.response_view import ResponseView
+from aedrova.desktop.run_timeline import RunTimeline
 from aedrova.desktop.working_line import WorkingLine
 
 
@@ -329,6 +330,12 @@ class AgentStream(QScrollArea):
         self.inline = False
         self.rows = []
         self.running = {}
+        self.timeline = RunTimeline(self)  # the run card reads these events
+        from aedrova.desktop.run_card import RunCard
+
+        self.run_card = RunCard(self.timeline)
+        self.run_card.changed.connect(self.changed)
+        self.layout.insertWidget(0, self.run_card)
         self.scroll_timer = QTimer(self)
         self.scroll_timer.setSingleShot(True)
         self.scroll_timer.timeout.connect(self.scroll_latest)
@@ -348,6 +355,7 @@ class AgentStream(QScrollArea):
             checklist.personalize(*self.personal_steps)
 
     def clear(self):
+        self.timeline.reset()
         self.retired_updates = []
         self.personal_steps = None
         self.resolve_cards()
@@ -406,6 +414,8 @@ class AgentStream(QScrollArea):
         bar.setValue(bar.maximum())
 
     def finish_pending(self):
+        if self.timeline.state == "running":
+            self.timeline.finish("stopped")
         for row in self.running.values():
             row.pending = False
             row.status = "stopped"
@@ -426,13 +436,48 @@ class AgentStream(QScrollArea):
         elif text.startswith("$ "):
             line.set_state("Working")
 
+    def live_item(self, kind, key, text):
+        self.timeline.live(kind, key, text)
+        row = self.status_row
+        if row is None:
+            return
+        if kind == "terminal":
+            row.checklist.inspect_output(key, "Terminal", text)
+        elif kind == "message":
+            if not hasattr(row, "partial"):
+                row.partial = QLabel()
+                row.partial.setTextFormat(Qt.TextFormat.PlainText)
+                row.partial.setWordWrap(True)
+                row.column.addWidget(row.partial)
+            row.partial_key = key
+            row.partial.setText(text)
+            row.partial.show()
+            self.changed.emit()
+        elif kind == "end" and getattr(row, "partial_key", None) == key:
+            row.partial.hide()
+            self.changed.emit()
+
     def add_event(self, text):
+        self.timeline.event(text)
         self.show_working(text)
         if tool_calls.parse(text):
             return  # the line beside the name says it; the task list stays about steps
         checklist = getattr(self.status_row, "checklist", None)
         if checklist is not None:
-            checklist.observe(text)  # steps and commands live in the task list, once
+            checklist.observe(text)
+            if text.startswith("$ "):
+                checklist.inspect_output(str(uuid4()), "Terminal", text)
+            elif text.startswith("Files changed:"):
+                try:
+                    changes = json.loads(text.partition(":")[2])
+                    for change in changes[:6]:
+                        if isinstance(change, dict) and change.get("path"):
+                            path = str(change["path"])
+                            checklist.inspect_output(
+                                "file:" + path, path, str(change.get("diff") or "File changed")
+                            )
+                except (ValueError, TypeError):
+                    pass
             return
         if text.startswith("Running:"):
             command = text.removeprefix("Running:").strip()
@@ -486,19 +531,37 @@ class AgentStream(QScrollArea):
         measured = getattr(self, "measured", None)
         if measured is not None and measured[0] == state:
             return measured[1]
-        self.widget().setFixedWidth(max(100, width))
+        width = max(100, width)
+        self.widget().setFixedWidth(width)
         self.layout.invalidate()
         self.layout.activate()
+        margins = self.layout.contentsMargins()
+        inner_width = width - margins.left() - margins.right()
         heights = []
-        for row in self.rows:
-            row_layout = row.layout()
-            row_layout.invalidate()
-            row_height = row_layout.totalHeightForWidth(max(100, width))
-            heights.append(row_height if row_height >= 0 else row_layout.sizeHint().height())
-        height = max(1, sum(heights) + self.layout.spacing() * max(0, len(heights) - 1))
+        for index in range(self.layout.count()):
+            child = self.layout.itemAt(index).widget()
+            if child.isHidden():
+                continue
+            layout = child.layout()
+            layout.invalidate()
+            measured_height = layout.totalHeightForWidth(inner_width)
+            if measured_height < 0:
+                measured_height = layout.totalSizeHint().height()
+            if self.inline and isinstance(child, UpdateRow):
+                # Qt may give a wrapped rich-text update less than its measured height.
+                child.setMinimumHeight(measured_height)
+            heights.append(measured_height)
+        height = max(
+            1,
+            margins.top()
+            + margins.bottom()
+            + sum(heights)
+            + self.layout.spacing() * max(0, len(heights) - 1),
+        )
         if self.inline:
             self.widget().setFixedHeight(height)
             self.setFixedHeight(height)
+        self.layout.activate()
         self.measured = (self.measured_state(width), height)  # as it is after laying out
         return height
 
@@ -510,6 +573,8 @@ class AgentStream(QScrollArea):
         """
         self.fold_decided_approvals()
         card = ApprovalCard(tool, data, can_always=can_always, **where)
+        step = self.timeline.needs_you("approval", f"Needs your approval \u00b7 {tool}")
+        card.decided.connect(lambda allowed=True, *_: self.timeline.answered(step, bool(allowed)))
         card.decided.connect(lambda *_: self.changed.emit())  # the list and the pill follow
         self.add_row(card)
         return card
@@ -577,6 +642,9 @@ class AgentStream(QScrollArea):
     def add_prompt(self, question):
         """The agent's clarifying question as buttons and a text box."""
         card = PromptCard(question)
+        step = self.timeline.needs_you("question", "The agent asked you a question")
+        card.submitted.connect(lambda *_: self.timeline.answered(step))
+        card.changed.connect(self.changed)
         card.submitted.connect(lambda *_: self.changed.emit())
         self.add_row(card)
         card.focus_first()
@@ -616,13 +684,9 @@ class AgentStream(QScrollArea):
             if self.status_controls is not None:
                 self.status_row.column.addWidget(self.status_controls)
                 self.status_controls.show()
-            self.status_row.dots = self.show_tail()
+            self.show_tail()
             self.status_row.checklist = StepChecklist()
             self.status_row.checklist.changed.connect(self.changed)
-            row = self.status_row
-            row.checklist.changed.connect(
-                lambda: row.dots.set_resting(row.checklist.current() is not None)
-            )
             self.status_row.column.addWidget(self.status_row.checklist)
             self.status_row.checklist.observe(text)
             if self.personal_steps:
@@ -683,7 +747,6 @@ class AgentStream(QScrollArea):
         row.hide()
         row.deleteLater()
         self.status_row = None
-        self.hide_tail()
         return steps
 
     def attach_summary(self, steps):
@@ -698,6 +761,7 @@ class AgentStream(QScrollArea):
         reply.column.insertWidget(1, summary)
 
     def finish_with_result(self, text, *, file_summary=None):
+        self.timeline.finish("done")
         self.resolve_cards()
         self.collect_updates()  # before the live rows are cleared away
         content = self.widget()
@@ -711,6 +775,7 @@ class AgentStream(QScrollArea):
                 transient.hide()
                 transient.deleteLater()
             steps = self.retire_status()
+            self.hide_tail()
             self.set_reply(text)
             reply = self.reply_row
             if reply:

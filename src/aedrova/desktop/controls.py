@@ -56,6 +56,9 @@ class AppDialog(QDialog):
         self.shown_once = True
         super().showEvent(event)
         from aedrova.desktop import motion
+        from aedrova.desktop.openai_look import show_scrim
+
+        show_scrim(self)
 
         # The Mac animates its own sheets; moving one would fight that.
         is_sheet = (
@@ -69,6 +72,12 @@ class AppDialog(QDialog):
                 getattr(self, "appear_ms", motion.BASE + 80),
                 rise=getattr(self, "appear_rise", 10),
             )
+
+    def hideEvent(self, event):  # noqa: N802
+        from aedrova.desktop.openai_look import hide_scrim
+
+        hide_scrim(self)
+        super().hideEvent(event)
 
     def set_loading(self, target, active, kind="form"):
         from aedrova.desktop.loading import set_loading
@@ -186,6 +195,18 @@ class PermissionChoice(ChoiceBox):
             self.addItem(icon(name, color), title, value)
             self.setItemData(self.count() - 1, description, Qt.ItemDataRole.ToolTipRole)
         self.setToolTip(MODES["ask"][1])
+
+    def paintEvent(self, event):  # noqa: N802
+        if self.width() > 52:
+            return super().paintEvent(event)
+        from aedrova.desktop.icons import icon
+
+        painter = QPainter(self)
+        role = QPalette.ColorRole.Text
+        color = self.palette().color(role).name()
+        name = self.property("itemIconNames")[self.currentIndex()]
+        icon(name, color).paint(painter, 5, 7, 16, 16)
+        icon("chevron", color).paint(painter, 24, 8, 14, 14)
 
     def sizeHint(self):  # noqa: N802
         size = super().sizeHint()

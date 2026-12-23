@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 
 from aedrova.desktop.bud_art import original_color
-from aedrova.desktop.controls import AppDialog
+from aedrova.desktop.controls import AppDialog, AppMenu
 from aedrova.desktop.dialogs import row_button
 from aedrova.desktop.first_time import bud_saved
 from aedrova.desktop.projects import Job
@@ -32,6 +32,7 @@ def shelf_rows(rows):
                 "name": row["name"],
                 "color": row["color"],
                 "shape": row["shape"],
+                **({"portrait": row["portrait"]} if row.get("portrait") else {}),
                 "appearance": row.get("appearance", "auto"),
                 "role": row.get("role", ""),
             },
@@ -43,16 +44,52 @@ def shelf_rows(rows):
 class DotSection(TeamSection):
     def __init__(self, window):
         super().__init__(window)
+        from aedrova.desktop.personal_bud import open_personal
+
+        self.personal_chat = row_button("smile", "My Bud")
+        self.personal_chat.clicked.connect(lambda: open_personal(window))
+        self.layout().insertWidget(1, self.personal_chat)
+        self.legacy = row_button("activity", "Workspace connections and history")
+        self.legacy.setCheckable(True)
+        self.legacy.toggled.connect(self.habitat.setVisible)
+        self.legacy.hide()
+        self.layout().addWidget(self.legacy)
+        self.personal_scope = None
+        self.personal_icon = self.personal_chat.icon()
         self.title.setText("Buds")
-        self.first = row_button("plus", "Connect your first Bud")
-        self.first.clicked.connect(lambda: open_dots(window, new=True))
-        self.layout().addWidget(self.first)
+        self.personal_chat.hide()
+        self.add_menu = AppMenu(self)
+        self.personal_action = self.add_menu.addAction(
+            "Personal Bud", lambda: open_personal(window)
+        )
+        self.add_menu.addAction("Workspace Bud", lambda: open_dots(window, new=True))
         self.habitat.hide()
         add = self.add_button
         add.clicked.disconnect()
         add.setAccessibleName("Add a new Bud")
         add.setToolTip("Add a new Bud")
-        add.clicked.connect(lambda: open_dots(window, new=True))
+        add.clicked.connect(self.choose_bud)
+
+    def choose_bud(self):
+        if self.personal_scope:
+            open_dots(self.window, new=True)
+            return
+        anchor = self.add_button
+        self.add_menu.popup(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
+    def show_personal(self, profile, user, workspace):
+        from aedrova.desktop.personal_bud import portrait
+
+        self.personal_scope = (user, workspace)
+        settings = profile["settings"]
+        self.personal_chat.setText(settings["name"])
+        self.personal_chat.setAccessibleName("My Bud · " + settings["name"])
+        self.personal_chat.setIcon(portrait(settings["character"], settings["color"]))
+        self.title.setText("Buds")
+        self.personal_chat.show()
+        self.legacy.setChecked(False)
+        self.legacy.setVisible(bool(self.habitat.marbles))
+        self.habitat.hide()
 
     def mention(self, row):
         from aedrova.desktop.bud_chat import open_bud_chat
@@ -67,8 +104,20 @@ class DotSection(TeamSection):
         user = str(self.window.current_user().id) if self.window.current_user() else ""
         rows = [{**row, **cache.get((user, row["id"], row["version"]), {})} for row in rows]
         self.title.setText("Buds" + (f" · {len(rows)}" if rows else ""))
-        self.first.setVisible(not rows)
-        self.habitat.setVisible(bool(rows))
+        if self.personal_scope != (user, workspace):
+            self.personal_scope = None
+            self.personal_chat.setText("My Bud")
+            self.personal_chat.setAccessibleName("My Bud")
+            self.personal_chat.setIcon(self.personal_icon)
+            self.legacy.setChecked(False)
+            self.legacy.hide()
+            self.personal_chat.hide()
+            self.habitat.setVisible(bool(rows))
+        else:
+            self.title.setText("Buds")
+            self.personal_chat.show()
+            self.legacy.setVisible(bool(rows))
+            self.habitat.setVisible(bool(rows) and self.legacy.isChecked())
         display_rows = shelf_rows(rows)
         self.habitat.sync(display_rows, workspace)
         avatars = {row["name"].casefold(): row["config"] for row in display_rows}
@@ -671,7 +720,15 @@ class DotDialog(AppDialog):
         # Hide the list first: hiding the panel moves focus, and a focused list with no
         # current row selects its first Bud, which would close this flow.
         self.programmatic += 1
-        for widget in (self.list, self.setup_panel, self.dots, self.new, self.capacity_note):
+        for widget in (
+            self.list,
+            self.setup_panel,
+            self.dots,
+            self.new,
+            self.capacity_note,
+            self.brand,
+            self.personal,
+        ):
             widget.hide()
         self.programmatic -= 1
         self.intro.start()
@@ -682,6 +739,8 @@ class DotDialog(AppDialog):
             return
         self.intro_active = False
         self.intro.hide_flow()
+        self.brand.show()
+        self.personal.show()
         self.setup_panel.show()
         self.new.show()
 
@@ -812,13 +871,35 @@ class DotDialog(AppDialog):
         self.exit_button.setText("Close" if self.current() else "Finish later")
         self.next.setAccessibleName(self.next.text())
         self.update_controls()
-        self.surface.set_active(True)
-        self.surface.set_stage(step)
         if getattr(self, "intro_active", False):
             self.setup_panel.hide()
             self.dots.hide()
 
+    def edit_personal(self):
+        from aedrova.desktop.personal_bud import PersonalBud
+
+        def loaded(profile):
+            editor = PersonalBud(self, profile["settings"])
+            if editor.exec():
+                params = {
+                    "p_workspace": self.workspace,
+                    "p_revision": profile["revision"],
+                    "p_settings": editor.settings(),
+                }
+                self.run(
+                    lambda service: service.rpc("personal_bud", params),
+                    lambda _: self.status.setText("Personal Bud saved."),
+                )
+            editor.deleteLater()
+
+        self.run(
+            lambda service: service.rpc("personal_bud", {"p_workspace": self.workspace}),
+            loaded,
+        )
+
     def update_controls(self):
+        if hasattr(self, "personal"):
+            self.personal.setEnabled(not self.pending and not self.job)
         if not hasattr(self, "next"):
             return
         capacity = self.capacity

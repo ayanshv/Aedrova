@@ -75,7 +75,8 @@ def test_enter_sends_shift_enter_newline_and_blank_is_ignored(window, qtbot):
     assert len(window.channel.messages) == count + 1
     assert window.channel.messages[-1].body == "First line\nSecond line"
     assert editor.toPlainText() == ""
-    assert not window.composer.send.isEnabled()
+    assert window.composer.send_mode == "dictate"
+    assert window.composer.send.isEnabled()
     editor.setPlainText("   \n ")
     qtbot.keyClick(editor, Qt.Key.Key_Return)
     assert len(window.channel.messages) == count + 1
@@ -359,8 +360,8 @@ def test_many_workspaces_keep_window_usable(window, qtbot):
     window.resize(900, 680)
     qtbot.waitUntil(lambda: window.width() == 900)
     assert window.height() <= 680
-    assert window.create_workspace_button.isVisible()
-    assert window.create_workspace_button.geometry().bottom() <= window.height()
+    assert window.footer.isVisible()
+    assert window.footer.geometry().bottom() <= window.height()
 
 
 def test_selected_workspace_keeps_visible_background_after_theme_changes(window, qtbot):
@@ -463,11 +464,18 @@ def test_brand_artwork_icon_and_reduced_motion(window, qtbot):
 
 def test_composer_grows_and_returns_to_compact_height(window, qtbot):
     composer = window.composer
+    composer.editor.setPlainText("Short draft")
+    compact_height = composer.editor.height()
+    assert compact_height >= 44
     composer.editor.setPlainText("A thoughtful draft\n" * 12)
-    qtbot.waitUntil(lambda: composer.editor.height() > 67)
-    assert composer.editor.height() <= 134
+    qtbot.waitUntil(lambda: composer.editor.height() > compact_height)
+    capped_height = composer.editor.height()
+    composer.editor.setPlainText("A thoughtful draft\n" * 6 + "Last line")
+    assert composer.editor.height() == capped_height
+    composer.editor.setPlainText("A thoughtful draft\n" * 5 + "Last line")
+    assert composer.editor.height() < capped_height
     composer.clear()
-    qtbot.waitUntil(lambda: composer.editor.height() == 67)
+    qtbot.waitUntil(lambda: composer.editor.height() == compact_height)
 
 
 def test_mention_separates_from_previous_word_and_handles_emoji(window):

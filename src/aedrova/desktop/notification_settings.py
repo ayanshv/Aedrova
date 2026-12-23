@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
     QGridLayout,
-    QHBoxLayout,
     QLabel,
     QPushButton,
     QSlider,
@@ -67,30 +66,28 @@ class NotificationSettingsPage:
 
         # General ---------------------------------------------------------------------
         layout.addWidget(label("General", "section"))
-        self.enabled = QCheckBox("Allow notifications")
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
+        self.enabled = QCheckBox()
+        self.enabled.setAccessibleName("Allow notifications")
         self.enabled.setChecked(s.enabled)
         self.enabled.toggled.connect(lambda v: self.set("enabled", v))
-        layout.addWidget(self.enabled)
-        self.desktop = QCheckBox("Show desktop banners")
+        self.desktop = QCheckBox()
+        self.desktop.setAccessibleName("Show desktop banners")
         self.desktop.setChecked(s.desktop)
         self.desktop.toggled.connect(lambda v: self.set("desktop", v))
-        layout.addWidget(self.desktop)
-        self.sounds = QCheckBox("Play sounds")
+        self.sounds = QCheckBox()
+        self.sounds.setAccessibleName("Play sounds")
         self.sounds.setChecked(s.sounds)
         self.sounds.toggled.connect(lambda v: self.set("sounds", v))
-        layout.addWidget(self.sounds)
-        volume_row = QHBoxLayout()
-        volume_row.addWidget(label("Volume", "muted"))
         self.volume = QSlider()
         self.volume.setOrientation(self.volume.orientation().Horizontal)
         self.volume.setRange(0, 100)
         self.volume.setValue(round(s.volume * 100))
         self.volume.setAccessibleName("Notification volume")
+        self.volume.setMinimumWidth(160)
         self.volume.valueChanged.connect(lambda v: self.set("volume", v / 100))
         self.volume.sliderReleased.connect(lambda: self.preview("general"))
-        volume_row.addWidget(self.volume, 1)
-        layout.addLayout(volume_row)
-        layout.addWidget(label("Banner previews", "muted"))
         self.preview_choice = ChoiceBox()
         self.preview_choice.setAccessibleName("Banner previews")
         for text, value in (
@@ -103,7 +100,21 @@ class NotificationSettingsPage:
         self.preview_choice.currentIndexChanged.connect(
             lambda: self.set("preview", self.preview_choice.currentData())
         )
-        layout.addWidget(self.preview_choice)
+        layout.addWidget(
+            row_group(
+                [
+                    ValueRow(
+                        "Allow notifications", "Turn all Aedrova alerts on or off", self.enabled
+                    ),
+                    ValueRow(
+                        "Desktop banners", "Show a banner when something needs you", self.desktop
+                    ),
+                    ValueRow("Play sounds", "A short sound with each alert", self.sounds),
+                    ValueRow("Volume", "How loud alerts play", self.volume),
+                    ValueRow("Banner previews", "What a banner reveals", self.preview_choice),
+                ]
+            )
+        )
         layout.addWidget(
             label(
                 "Banners never break through Focus or Do Not Disturb. "

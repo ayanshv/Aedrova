@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QToolButton,
@@ -98,7 +99,7 @@ class FourDots(QWidget):
 
     Each dot starts a beat after the one before it, lifts on its own arc, grows a little
     in flight and settles with a slight overshoot. The accent dot carries a soft glow.
-    They rest while a step is pulsing below.
+    The working pill can put the dots at rest while waiting for input.
     """
 
     PATTERNS = ((1, 0, 3, 2), (0, 2, 1, 3), (3, 1, 2, 0), (1, 0, 3, 2), (2, 3, 0, 1))
@@ -114,9 +115,9 @@ class FourDots(QWidget):
         self.setFixedSize(round(spacing * 3 + radius * 2 + 4), 20)
         self.setAccessibleName("Agent is working")
         self.slots = [0, 1, 2, 3]  # slot of each dot at rest
-        self.target = list(self.slots)
+        self.target = list(self.PATTERNS[0])
         self.elapsed = 0
-        self.cycle = 0
+        self.cycle = 1
         self.resting = False
         self.timer = QTimer(self)
         self.timer.setInterval(self.TICK_MS)
@@ -268,8 +269,6 @@ class StepIcon(QWidget):
             painter.drawEllipse(rect)
 
 
-TESTS = re.compile(r"\b(?:pytest|unittest|tests?|vitest|jest|ruff|lint|mypy)\b", re.IGNORECASE)
-
 CONTEXT_PHASES = (
     "finding relevant context",
     "searching permitted",
@@ -324,6 +323,49 @@ class StepChecklist(QWidget):
         self.hide()
 
     # -- model -------------------------------------------------------------
+    def inspect_output(self, key, title, body):
+        """One disclosure per observed item, updated in place and folded with its step."""
+        if not self.steps:
+            return
+        step = self.current() or self.steps[-1]
+        records = step.setdefault("evidence", {})
+        records[key] = (title, body[-16000:])
+        if len(records) > 6:
+            records.pop(next(iter(records)))
+        self.sync_output()
+
+    def sync_output(self):
+        records = {}
+        for step in self.steps:
+            records.update(step.get("evidence", {}))
+        if not records:
+            return
+        if not hasattr(self, "output_button"):
+            self.output_button = QToolButton()
+            self.output_button.setCheckable(True)
+            self.output_button.setAutoRaise(True)
+            self.output = QPlainTextEdit()
+            self.output.setObjectName("AgentCommandOutput")
+            self.output.setAccessibleName("Terminal and file changes")
+            self.output.setReadOnly(True)
+            self.output.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+            self.output.setFixedHeight(154)
+            self.output.hide()
+            self.column.addWidget(self.output_button)
+            self.column.addWidget(self.output)
+            self.output_button.toggled.connect(self.output.setVisible)
+            self.output_button.toggled.connect(lambda _: self.changed.emit())
+            self.changed.emit()
+        entries = list(records.values())[-8:]
+        self.output_button.setText(f"Inspect output and changes · {len(entries)}")
+        text = "\n\n".join(title + "\n" + body for title, body in entries)
+        if self.output.toPlainText() != text:
+            bar = self.output.verticalScrollBar()
+            old = bar.value()
+            follow = old == bar.maximum()
+            self.output.setPlainText(text)
+            bar.setValue(bar.maximum() if follow else old)
+
     def find(self, key):
         return next((s for s in self.steps if s["key"] == key), None)
 
@@ -365,7 +407,7 @@ class StepChecklist(QWidget):
             reached = CHAT_PHASE.get(running["key"], 0) if running else 0
             commands = running["commands"] if running else []
             extras = [s for s in self.steps if s["key"] not in dict(CHAT_STEPS)]
-            self.steps = made + extras
+            self.steps = sorted(made + extras, key=lambda step: self.rank(step["key"]))
             self.phase_to(reached)
             if self.current() is not None:
                 self.current()["commands"] = commands
@@ -399,6 +441,8 @@ class StepChecklist(QWidget):
 
     @staticmethod
     def rank(key):
+        if key == "model":
+            return 0.5  # after access or project setup, before context or planning
         if key[:1] == "p" and key[1:].isdigit():
             return 2 + int(key[1:]) / 1000  # after planning, before checks
         for order in (CHAT_STEPS, BUILD_STEPS):
@@ -463,8 +507,7 @@ class StepChecklist(QWidget):
             if (
                 other["state"] == "pending"
                 and not other["commands"]
-                and self.flow == "chat"
-                and self.personal_index(other["key"]) is None
+                and (self.flow == "build" or self.personal_index(other["key"]) is None)
             ):
                 self.steps.remove(other)  # skipped: it never applied to this request
             elif other["state"] in {"running", "pending"}:
@@ -488,10 +531,13 @@ class StepChecklist(QWidget):
     def close_commands(step):
         for command in step["commands"]:
             if command["state"] == "running":
-                command["state"] = "done"
+                command["state"] = "unverified"
 
     def observe(self, text):
         """Update from one public progress line. Returns True when the list changed."""
+        from aedrova.agents import checks
+        from aedrova.desktop import model_progress
+
         before = json.dumps(self.steps, sort_keys=True)
         lowered = text.casefold().strip()
         if not self.flow:
@@ -505,7 +551,15 @@ class StepChecklist(QWidget):
                 )
             )
             self.seed("build" if building else "chat")
-        if lowered.startswith("running:"):
+        if text == model_progress.CHOOSING:
+            if self.find("model") is None:
+                self.start("model", text.removesuffix("…"))
+        elif text.startswith(model_progress.SELECTED):
+            if self.find("model") is None:
+                self.start("model", text)
+            step = self.find("model")
+            step.update(label=text, state="done")
+        elif lowered.startswith("running:"):
             command = text.split(":", 1)[1].strip()
             step = self.current()
             if step is None:
@@ -513,7 +567,7 @@ class StepChecklist(QWidget):
                 self.start(step["key"] if step else "work", "Working")
                 step = self.current()
             working = step["key"] == "build" or self.personal_index(step["key"]) is not None
-            if self.flow == "build" and TESTS.search(command) and working:
+            if self.flow == "build" and checks.kind(command) and working:
                 self.start("checks")
                 step = self.current()
             step["commands"] = (step["commands"] + [{"text": command, "state": "running"}])[-4:]
@@ -523,12 +577,14 @@ class StepChecklist(QWidget):
             ok = lines[-1].strip() == "Exit code: 0"
             for step in self.steps:
                 for entry in step["commands"]:
-                    if entry["text"] == command and entry["state"] == "running":
+                    if entry["text"] == command and entry["state"] in ("running", "unverified"):
                         entry["state"] = "done" if ok else "failed"
         elif lowered.startswith(("files changed:", "edited ")) and self.flow == "build":
             self.start("build")
-        elif lowered.startswith("plan ready"):
-            self.start("build") if self.flow == "build" else None
+        elif lowered.startswith("plan ready") and self.flow == "build":
+            if self.find("plan"):
+                self.find("plan")["state"] = "done"
+            self.start("build")
         elif lowered.startswith(("build ready", "needs attention")):
             self.finish(ok=lowered.startswith("build ready"))
         elif lowered.startswith(("preparing an independent",)):
@@ -574,6 +630,24 @@ class StepChecklist(QWidget):
             self.rebuild()
         return changed
 
+    def verification(self, state):
+        from aedrova.agents.checks import STATUS
+
+        if state not in STATUS:
+            return
+        check = self.find("checks")
+        if check is None:
+            check = {"key": "checks", "commands": []}
+            self.steps.append(check)
+        check.update(
+            label=STATUS[state],
+            state="done" if state == "passed" else "failed" if state == "failed" else "unverified",
+        )
+        for step in self.steps:
+            if step["state"] == "running" and self.personal_index(step["key"]) is not None:
+                step["state"] = "unverified"
+        self.finish(ok=state == "passed")
+
     def finish(self, *, ok=True):
         for step in list(self.steps):
             self.close_commands(step)
@@ -617,6 +691,7 @@ class StepChecklist(QWidget):
                 self.rows.append(part["icon"])
         finally:
             self.setUpdatesEnabled(True)
+        self.sync_output()
         self.setVisible(bool(self.steps))
         self.sync_timer()
         self.updateGeometry()
@@ -799,6 +874,8 @@ def describe(tool, data, where="your build copy"):
 
     `where` says honestly where it runs: a copy of the project, or the project itself on a branch.
     """
+    if tool == "DelegateBud":
+        return "Assign a private Bud task", f"{data['bud']}\n\n{data['request']}"
     if tool == "RunApp":
         return "Run your app on this computer", str(data.get("command", ""))[:600]
     if tool == "Bash":
@@ -1079,6 +1156,11 @@ class PromptCard(Card):
     """Questions from the agent as buttons and text boxes."""
 
     submitted = Signal(object)
+    changed = Signal()
+
+    def event(self, event):
+        announce_layout(self, event)
+        return super().event(event)
 
     def __init__(self, question):
         super().__init__(question["title"])
@@ -1090,31 +1172,45 @@ class PromptCard(Card):
         header.setProperty("role", "muted")
         self.body.addWidget(header)
         title = QLabel(question["title"])
+        title.setTextFormat(Qt.TextFormat.PlainText)
         title.setWordWrap(True)
         title.setStyleSheet("font-weight: 600;")
         self.body.addWidget(title)
+        self.pages = []
+        self.header = header
         for field in question["fields"]:
+            page = QWidget()
+            self.pages.append(page)
+            self.body.addWidget(page)
+            layout = QVBoxLayout(page)
+            layout.setContentsMargins(0, 0, 0, 0)
             caption = field["label"] + ("" if field["required"] else " (optional)")
             label = QLabel(caption)
+            label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             label.setProperty("role", "muted")
-            self.body.addWidget(label)
+            layout.addWidget(label)
             kind = field["type"]
             if kind == "text":
                 control = QLineEdit()
                 control.setMaxLength(4000)
                 control.setPlaceholderText("Type your answer")
                 control.setMinimumHeight(32)
-                control.returnPressed.connect(self.send)
-                self.body.addWidget(control)
+                control.returnPressed.connect(self.advance)
+                layout.addWidget(control)
                 chips = None
             else:
                 control = None
                 chips = []
-                wrap = QHBoxLayout()
-                wrap.setSpacing(8)
-                for option in field["options"]:
+                vertical = len(field["options"]) > 2 or sum(map(len, field["options"])) > 42
+                wrap = QVBoxLayout() if vertical else QHBoxLayout()
+                wrap.setSpacing(6)
+                for index, option in enumerate(field["options"]):
                     chip = self.action(option)
+                    if field.get("descriptions"):
+                        description = field["descriptions"][index]
+                        chip.setToolTip(description)
+                        chip.setAccessibleDescription(description)
                     chip.setCheckable(True)
                     chip.setProperty("chip", True)
                     chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
@@ -1126,16 +1222,24 @@ class PromptCard(Card):
                     chips.append(chip)
                     wrap.addWidget(chip)
                 wrap.addStretch()
-                self.body.addLayout(wrap)
+                layout.addLayout(wrap)
                 control = QLineEdit()  # their own answer, whatever the options are
                 control.setMaxLength(4000)
                 control.setPlaceholderText("Or type your own")
                 control.setAccessibleName("Your own answer for " + field["label"])
                 control.setMinimumHeight(32)
-                control.returnPressed.connect(self.send)
-                self.body.addWidget(control)
+                control.returnPressed.connect(self.advance)
+                layout.addWidget(control)
             self.inputs.append((field, control, chips))
         actions = QHBoxLayout()
+        self.previous = self.action("Previous")
+        self.previous.clicked.connect(lambda: self.show_page(self.index - 1))
+        self.next_button = self.action("Next", primary=True)
+        self.next_button.clicked.connect(self.advance)
+        self.skip = self.action("Skip")
+        self.skip.clicked.connect(self.skip_field)
+        for button in (self.previous, self.skip, self.next_button):
+            actions.addWidget(button)
         self.send_button = self.action("Send answer", primary=True)
         self.send_button.clicked.connect(self.send)
         actions.addWidget(self.send_button)
@@ -1146,6 +1250,57 @@ class PromptCard(Card):
         self.note.setWordWrap(True)
         self.note.hide()
         self.body.addWidget(self.note)
+
+        self.show_page(0)
+
+    def show_page(self, index):
+        self.index = index
+        self.note.hide()
+        last = index == len(self.pages) - 1
+        for i, page in enumerate(self.pages):
+            page.setVisible(i == index)
+        if len(self.pages) > 1:
+            self.header.setText(f"Question {index + 1} of {len(self.pages)}")
+        self.previous.setVisible(index > 0)
+        self.skip.setVisible(not last and not self.inputs[index][0]["required"])
+        self.next_button.setVisible(not last)
+        self.send_button.setVisible(last)
+        if self.isVisible():
+            self.inputs[index][1].setFocus()
+        self.changed.emit()
+
+    def retry_answer(self, reason):
+        self.resolved = False
+        for _, control, chips in self.inputs:
+            for widget in [control, *(chips or [])]:
+                widget.setEnabled(True)
+        self.show_page(self.index)
+        self.note.setText(reason)
+        self.note.show()
+
+    def skip_field(self):
+        _, control, chips = self.inputs[self.index]
+        control.clear()
+        for chip in chips or []:
+            chip.setChecked(False)
+        self.advance()
+
+    def advance(self):
+        if self.resolved:
+            return
+        if self.index == len(self.pages) - 1:
+            self.send()
+            return
+        field, control, chips = self.inputs[self.index]
+        if (
+            field["required"]
+            and not control.text().strip()
+            and not any(chip.isChecked() for chip in chips or [])
+        ):
+            self.note.setText("Choose or type an answer to continue.")
+            self.note.show()
+            return
+        self.show_page(self.index + 1)
 
     @staticmethod
     def choose(chip, group):
@@ -1177,8 +1332,10 @@ class PromptCard(Card):
             return
         self.resolved = True
         for _, control, chips in self.inputs:
-            for widget in [control] if control else chips:
+            for widget in [control, *(chips or [])]:
                 widget.setEnabled(False)
+        for button in (self.previous, self.skip, self.next_button):
+            button.hide()
         self.send_button.hide()
         self.note.setText("Answer sent. Continuing…")
         self.note.show()
@@ -1199,7 +1356,8 @@ class StepSummary(QWidget):
 
     def __init__(self, steps, parent=None, updates=()):
         super().__init__(parent)
-        done = [s for s in steps if s["state"] in {"done", "failed"}]
+        done = [s for s in steps if s["state"] in {"done", "failed", "unverified"}]
+        incomplete = any(s["state"] == "unverified" for s in done)
         failed = any(s["state"] == "failed" for s in done)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -1211,11 +1369,8 @@ class StepSummary(QWidget):
         self.toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggle.setStyleSheet("border: none; background: transparent; padding: 2px 0;")
         plural = "s" if count != 1 else ""
-        self.title = (
-            f"{count} step{plural} {'with an issue' if failed else 'completed'}"
-            if count
-            else "What the agent said"
-        )
+        outcome = "with an issue" if failed else "recorded" if incomplete else "completed"
+        self.title = f"{count} step{plural} {outcome}" if count else "What the agent said"
         self.toggle.setAccessibleName("Agent steps · " + self.title)
         self.list = StepChecklist()
         self.list.steps = [dict(s, commands=[dict(c) for c in s["commands"]]) for s in done]
@@ -1223,6 +1378,7 @@ class StepSummary(QWidget):
         self.list.column.setContentsMargins(0, 2, 0, 2)
         self.list.column.setSpacing(SUMMARY_GAP)
         self.list.rebuild()
+        self.list.changed.connect(self.changed)
         self.list.setVisible(False)
         self.toggle.toggled.connect(self.expand)
         column.addWidget(self.toggle)
@@ -1275,6 +1431,14 @@ class DeliveryCard(QFrame):
         result = super().event(event)
         announce_layout(self, event)
         return result
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        if hasattr(self, "buttons"):
+            direction = self.buttons.Direction
+            self.buttons.setDirection(
+                direction.TopToBottom if self.width() < 540 else direction.LeftToRight
+            )
 
     def __init__(self, dialog):
         super().__init__()

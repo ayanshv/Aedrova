@@ -58,11 +58,12 @@ class UsagePopover(QFrame):
             column.addWidget(label(notes, "muted", wrap=True))
         column.addWidget(
             label(
-                "Shared by your workspace. Chat, files and meetings never use it.",
+                "Chat, files and meetings never use your AI allowance.",
                 "muted",
                 wrap=True,
             )
         )
+        self.column=column
         self.setFixedWidth(300)
 
     def showEvent(self, event):  # noqa: N802
@@ -238,10 +239,26 @@ class WorkspaceUsage(QWidget):
             (five, self.reset_words(data.get("five_hour_reset_at"), short=True)),
             notes,
         )
+        if data.get("router") and self.scope and any(
+            m.get("workspace_id")==self.scope[2] and m.get("user_id")==self.scope[1]
+            and m.get("role") in ("owner","admin")
+            for m in self.window.account_dialog.snapshot.get("members",[])
+        ):
+            from PySide6.QtWidgets import QPushButton
+            button=QPushButton("Manage workspace models")
+            button.clicked.connect(self.manage_models)
+            self.popover.column.addWidget(button)
         self.popover.adjustSize()
         anchor = self.mapToGlobal(QPoint(self.width() + 4, self.height() - self.popover.height()))
         self.popover.move(anchor)
         self.popover.show()
+
+    def manage_models(self):
+        from aedrova.desktop.model_admin import ModelAdmin
+        self.popover.close()
+        if self.scope:
+            self.model_admin=ModelAdmin(self)
+            self.model_admin.open()
 
     def set_state(self, text, *, used=None, detail=""):
         self.remaining.setText(text)
@@ -280,6 +297,13 @@ class WorkspaceUsage(QWidget):
         if not isinstance(data, dict):
             self.set_state("Unavailable", detail="Could not refresh your workspace’s AI usage.")
             return
+        keys = ("plan", "status", "personal", "early_access", "router", "model_revision")
+        plan = tuple(data.get(key) for key in keys)
+        if hasattr(self.window, "composer") and plan != getattr(self, "_model_plan", None):
+            self._model_plan = plan
+            from aedrova.desktop.model_picker import sync
+
+            sync(self.window, force=True)
         if data.get("status") != "active":
             self.set_state("Inactive", detail="Included AI is inactive for this workspace.")
             return

@@ -45,6 +45,12 @@ from aedrova.teammates.model import (
 
 
 def paint_character(painter, rect, config, *, phase=0, blink=False):
+    if config.get("portrait"):
+        from aedrova.desktop.personal_bud import portrait
+
+        icon = portrait(*config["portrait"], config.get("state", "idle"))
+        icon.paint(painter, rect.toRect())
+        return
     from aedrova.desktop.teammate_habitat import paint_orb
 
     inset = min(10, min(rect.width(), rect.height()) * 0.075)

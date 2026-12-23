@@ -410,7 +410,7 @@ class Collaboration(QObject):
             view.action_requested.connect(self.action)
             view.link_requested.connect(self.preview_link)
             view.files_dropped.connect(lambda paths, v=view: self.drop_files(paths, v))
-        for composer in (window.composer, window.thread_composer):
+        for composer in window.all_composers():
             from aedrova.desktop.voice_messages import VoiceMessage
 
             composer.dictation = VoiceMessage(
@@ -427,6 +427,7 @@ class Collaboration(QObject):
                     )
                 ),
             )
+            composer._changed()  # an empty composer's send control now dictates
             attach = button("＋", "Attach files or images", "icon")
             attach.setFixedSize(30, 29)
             attach.clicked.connect(lambda checked=False, c=composer: self.attach(c))
@@ -749,7 +750,7 @@ class Collaboration(QObject):
                     window.thread_messages.viewport().update(),
                 ),
             )
-        for composer in (window.composer, window.thread_composer):
+        for composer in window.all_composers():
             composer.people = people
         self.activity_button.setText(
             "Activity" + (f" · {data['unseen']}" if data.get("unseen") else "")

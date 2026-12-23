@@ -11,7 +11,7 @@ from aedrova.desktop.account import AccountDialog
 from aedrova.desktop.meeting_call import MeetingCall
 from aedrova.desktop.meeting_setup import MeetingSetup
 from aedrova.desktop.preferences import SettingsDialog
-from aedrova.desktop.theme import DARK
+from aedrova.desktop.theme import DARK, LIGHT
 from aedrova.meetings.devices import DeviceCheck
 
 
@@ -35,7 +35,7 @@ def test_dark_scroll_panels_and_live_theme_change(qtbot, tmp_path):
         assert dialog.palette().color(QPalette.ColorRole.Window).name().upper() == DARK.elevated
     window.set_theme("light", persist=False)
     for dialog in dialogs:
-        assert dialog.palette().color(QPalette.ColorRole.Window).name() == "#ffffff"
+        assert dialog.palette().color(QPalette.ColorRole.Window).name().upper() == LIGHT.bg
         dialog.close()
 
 
@@ -108,14 +108,14 @@ def test_compact_chat_keeps_composer_and_footer_separate_during_activity(qtbot, 
     assert area.height() >= area.minimumSizeHint().height()
     footer = area.layout().itemAt(area.layout().count() - 1).widget()
     assert footer.isHidden()
-    assert window.composer.command_cue.isVisible()
+    assert window.composer.command_cue.isHidden()
     assert window.composer.mention_list.isVisible()
     assert window.composer.mention_list.parentWidget() is window
     assert (
         window.composer.mention_list.geometry().bottom()
         < window.composer.mapTo(window, window.composer.rect().topLeft()).y()
     )
-    assert window.notice.isHidden()
+    assert not window.notice.text()  # the row stays, empty, so a notice never shifts the composer
     window.notify("Connection interrupted. Retrying…")
     qtbot.waitUntil(window.notice.isVisible)
     assert window.notice.mapTo(window, window.notice.rect().topLeft()).y() > (

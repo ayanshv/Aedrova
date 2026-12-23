@@ -93,9 +93,14 @@ class Relay(http.server.BaseHTTPRequestHandler):
         upstream = self.server.upstream
         try:
             raw = self.rfile.read(int(self.headers.get("content-length") or 0))
+            self.patch = False
             try:
                 body, names = flatten_request(json.loads(raw))
+                self.patch = self.server.portable and portable_patch(body)
                 raw = edge_safe.encode(body)
+            except (KeyError, AttributeError, TypeError):
+                self.send_error(400)
+                return
             except ValueError:
                 names = {}  # not JSON: the service will refuse it itself
             headers = {
@@ -139,9 +144,12 @@ class Relay(http.server.BaseHTTPRequestHandler):
                     # A refusal already read above passes through as it came.
                     payload = response.read() if refused is None else refused
                     try:
-                        payload = json.dumps(restore_names(json.loads(payload), names)).encode()
+                        obj = restore_names(json.loads(payload), names)
+                        payload = json.dumps(restore_patch(obj) if self.patch else obj).encode()
                     except ValueError:
-                        pass
+                        if self.patch:
+                            self.close_connection = True
+                            return
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
                     self.wfile.write(payload)
@@ -155,9 +163,13 @@ class Relay(http.server.BaseHTTPRequestHandler):
             if line.startswith(b"data:"):
                 try:
                     event = restore_names(json.loads(line[5:]), names)
+                    if self.patch:
+                        restore_patch(event)
                     line = b"data: " + json.dumps(event).encode() + b"\n"
                 except ValueError:
-                    pass
+                    if self.patch and line[5:].strip() != b"[DONE]":
+                        self.close_connection = True
+                        return
             self.wfile.write(line)
             self.wfile.flush()
 
@@ -166,7 +178,8 @@ class Relay(http.server.BaseHTTPRequestHandler):
 
 
 class FlattenProxy:
-    def __init__(self, upstream_base_url):
+    def __init__(self, upstream_base_url, *, portable=False):
+        self.portable = portable
         self.upstream_url = upstream_base_url.rstrip("/")
         self.server = None
 
@@ -176,6 +189,7 @@ class FlattenProxy:
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Relay)
         self.server.daemon_threads = True
         self.server.upstream = parts
+        self.server.portable = self.portable
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         return f"http://127.0.0.1:{self.server.server_port}{parts.path}"
 
@@ -184,3 +198,72 @@ class FlattenProxy:
             self.server.shutdown()
             self.server.server_close()
             self.server = None
+
+
+def portable_patch(body):
+    """Express the local patch grammar as a JSON function for Responses-compatible models."""
+    if not isinstance(body, dict):
+        return False
+    found = False
+    for tool in body.get("tools") or []:
+        if tool.get("type") == "custom" and tool.get("name") == "apply_patch":
+            tool.pop("format", None)
+            tool.update(
+                type="function",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "input": {
+                            "type": "string",
+                            "description": "Full patch from *** Begin Patch to *** End Patch.",
+                        }
+                    },
+                    "required": ["input"],
+                    "additionalProperties": False,
+                },
+            )
+            found = True
+    if not found:
+        return False
+    for item in body.get("input", []) if isinstance(body.get("input"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "custom_tool_call" and item.get("name") == "apply_patch":
+            item.update(type="function_call", arguments=json.dumps({"input": item.pop("input")}))
+        elif item.get("type") == "custom_tool_call_output":
+            item["type"] = "function_call_output"
+    return True
+
+
+def restore_patch(value):
+    """Return only complete, validated patch arguments to the existing local tool handler."""
+    if not isinstance(value, dict):
+        return value
+    items = [value.get("item"), *value.get("output", [])]
+    if isinstance(value.get("response"), dict):
+        items.extend(value["response"].get("output", []))
+    for item in items:
+        if (
+            not isinstance(item, dict)
+            or item.get("type") != "function_call"
+            or item.get("name") != "apply_patch"
+        ):
+            continue
+        args = item.get("arguments")
+        if value.get("type") == "response.output_item.added":
+            patch = ""
+        else:
+            try:
+                data = json.loads(args)
+            except (TypeError, ValueError):
+                data = None
+            if (
+                not isinstance(data, dict)
+                or not isinstance(data.get("input"), str)
+                or set(data) != {"input"}
+            ):
+                raise ValueError("Invalid patch arguments")
+            patch = data["input"]
+        item.pop("arguments", None)
+        item.update(type="custom_tool_call", input=patch)
+    return value

@@ -9,7 +9,7 @@ from aedrova.desktop.window import AedrovaWindow
 def test_pulse_is_not_exposed_and_primary_navigation_survives(qtbot, tmp_path):
     window = AedrovaWindow(settings=QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat))
     qtbot.addWidget(window)
-    assert window.pages.count() == 5
+    assert window.pages.count() == 6  # chat, four pages, Home
     assert not hasattr(window, "pulse_page")
     assert not hasattr(window, "open_pulse")
     for menu in window.menuBar().findChildren(QMenu):

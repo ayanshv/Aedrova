@@ -72,7 +72,10 @@ def main():
     app.setOrganizationName("Aedrova")
     app.setStyle("Fusion")
     from aedrova.desktop.appfilters import install as install_filter
+    from aedrova.desktop.appfilters import keep_off_application
     from aedrova.desktop.theme import RoundedTooltips
+
+    keep_off_application()
 
     app.tooltip_filter = RoundedTooltips(app)
     # Through the registry, so it is lifted while a page is open: WebEngine's objects crash

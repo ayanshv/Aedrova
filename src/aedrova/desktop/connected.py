@@ -20,6 +20,14 @@ from aedrova.identity.realtime import RealtimeWakeups
 from aedrova.identity.transfers import save_download
 
 PAGE_SIZE = 100
+CHAT_IDLE_SECONDS = 120
+ACTIVITY_EVENTS = {
+    QEvent.Type.KeyPress,
+    QEvent.Type.MouseButtonPress,
+    QEvent.Type.MouseMove,
+    QEvent.Type.Wheel,
+    QEvent.Type.TouchBegin,
+}
 
 
 def with_reaction(row, emoji, present):
@@ -123,6 +131,7 @@ def message_tree(rows, user_id, *, directory=None, attachments=None):
             sender_id=row["sender_id"],
             agent=bool(row.get("agent_name")),
             bud_avatar=row.get("_bud_avatar"),
+            session=row.get("_session"),
         )
     roots = []
     for row in ordered:
@@ -141,6 +150,9 @@ def passive_action(key):
         and len(key) > 1
         and key[1] in {"heartbeat", "typing", "seen"}
     )
+
+
+from aedrova.desktop.openai_look import UNREAD_ROLE  # noqa: E402
 
 
 class ConnectedDashboard(QObject):
@@ -170,6 +182,11 @@ class ConnectedDashboard(QObject):
         self.retry_at = 0
         self.failures = 0
         self.read_marked = {}
+        self.last_activity = time.monotonic()
+        self.away = False
+        self.catchup = False
+        self.unread_visit = None
+        self.unread_message = ""
         self.realtime = None
         self.timer = QTimer(self)
         self.timer.setInterval(3000)
@@ -192,17 +209,92 @@ class ConnectedDashboard(QObject):
             shortcut.activated.connect(callback)
             self.shortcuts.append(shortcut)
         window.dm_list.setToolTip("Start a direct message: ⌘⇧M")
-        for view in (window.messages, window.thread_messages):
-            view.viewport().installEventFilter(self)
+        app = QApplication.instance()
+        # Never an application-wide Python filter: PySide dereferences a bad wrapper pointer when
+        # one is asked about an object it cannot wrap. Watch only the objects that matter, and
+        # read the pointer on a timer for movement anywhere else.
+        for target in (
+            window,
+            window.messages.viewport(),
+            window.thread_messages.viewport(),
+            window.composer.editor,
+        ):
+            target.installEventFilter(self)
+        self.pointer = None
+        self.pointer_timer = QTimer(window)
+        self.pointer_timer.setInterval(2000)
+        self.pointer_timer.timeout.connect(self.read_pointer)
+        self.pointer_timer.start()
+        app.applicationStateChanged.connect(self.application_state_changed)
         window.messages.thread_requested.connect(lambda _: QTimer.singleShot(0, self.refresh))
 
     def eventFilter(self, watched, event):  # noqa: N802
-        if self.active and event.type() == QEvent.Type.Wheel and event.angleDelta().y() > 0:
+        kind = event.type()
+        if self.active:
+            if watched is self.window and kind == QEvent.Type.WindowDeactivate:
+                self.note_away()
+            elif (watched is self.window and kind == QEvent.Type.WindowActivate) or (
+                kind in ACTIVITY_EVENTS and self.window.isActiveWindow()
+            ):
+                self.note_activity()
+        if self.active and kind == QEvent.Type.Wheel and event.angleDelta().y() > 0:
             for view in (self.window.messages, self.window.thread_messages):
                 if watched is view.viewport() and view.verticalScrollBar().value() == 0:
                     parent = self.window.thread_id if view is self.window.thread_messages else None
                     QTimer.singleShot(0, lambda p=parent: self.load_older(p))
         return False
+
+    def read_pointer(self):
+        from PySide6.QtGui import QCursor
+
+        position = QCursor.pos()
+        if position != self.pointer:
+            self.pointer = position
+            if self.active and self.window.isActiveWindow():
+                self.note_activity()
+
+    def application_state_changed(self, state):
+        if self.active:
+            if state == Qt.ApplicationState.ApplicationActive:
+                self.note_activity()
+            else:
+                self.note_away()
+
+    def note_away(self):
+        if not self.away:
+            self.catchup = True
+            self.away = True
+
+    def note_activity(self):
+        now = time.monotonic()
+        if now - self.last_activity >= CHAT_IDLE_SECONDS:
+            self.note_away()
+        self.last_activity = now
+        if self.away:
+            self.away = False
+            QTimer.singleShot(0, self.refresh)
+
+    def chat_present(self):
+        if (
+            not self.window.isActiveWindow()
+            or time.monotonic() - self.last_activity >= CHAT_IDLE_SECONDS
+        ):
+            self.note_away()
+        return not self.away and self.window.pages.currentIndex() == 0
+
+    FAILED_ACTIONS = {
+        "older": "Couldn't load earlier messages.",
+        "send": "Couldn't send that message. Your draft is kept.",
+        "pin": "Couldn't change the pin.",
+        "reaction": "Couldn't save that reaction.",
+        "dm": "Couldn't open that conversation.",
+    }
+
+    @classmethod
+    def failure_notice(cls, kind):
+        """Say which action failed, so the notice is not a guess at what went wrong."""
+        what = cls.FAILED_ACTIONS.get(kind, "That action didn't finish.")
+        return f"{what} Check your access and try again."
 
     def reset_notice(self):
         self.window._reset_notice()
@@ -252,6 +344,7 @@ class ConnectedDashboard(QObject):
                 lambda: self.refresh() if self.active and self.realtime is source else None
             )
         self.active = True
+        self.last_activity = time.monotonic()
         self.apply(self.account.snapshot, [], self.account.workspace_id(), None)
         if not self.active:
             return
@@ -322,6 +415,10 @@ class ConnectedDashboard(QObject):
         self.history_done.clear()
         self.opened_channels.clear()
         self.read_marked.clear()
+        self.unread_visit = None
+        self.unread_message = ""
+        self.catchup = self.away = False
+        self.window.messages.set_unread("")
         self.window.store.drafts.clear()
         self.window.composer.clear()
         self.window.thread_composer.clear()
@@ -378,9 +475,7 @@ class ConnectedDashboard(QObject):
                 self.queue.appendleft(action)
             else:
                 self.pending.pop(action[0], None)
-                self.window.notify(
-                    "Action not completed. Check your access and try again. Your draft is kept."
-                )
+                self.window.notify(self.failure_notice(action[0][0]))
         self.last_view = None
         self.cache.clear()
         self.files.clear()
@@ -445,6 +540,8 @@ class ConnectedDashboard(QObject):
             return
         w = self.window
 
+        if self.unread_visit != (w.workspace_id, w.channel_id):
+            w.messages.set_unread("")
         if w.channel_id in self.cache:
             self.render_local_messages()
         if w.channel_id:
@@ -504,13 +601,25 @@ class ConnectedDashboard(QObject):
             incoming = []
             reply_history = {}
             if channel_id in allowed:
+                cursor = (
+                    service.channel_read_sequence(channel_id)
+                    if hasattr(service, "channel_read_sequence")
+                    else None
+                )
+                snapshot["active_read_sequence"] = cursor
                 for thread in [None] + ([parent] if parent else []):
                     sequences = [r["sequence"] for r in cached.values() if r["parent_id"] == thread]
-                    incoming.extend(
-                        service.message_page(
-                            channel_id, after=max(sequences) if sequences else None, parent=thread
-                        )
-                    )
+                    after = max(sequences) if sequences else None
+                    page = service.message_page(channel_id, after=after, parent=thread)
+                    if (
+                        after is None
+                        and thread is None
+                        and cursor is not None
+                        and len(page) >= PAGE_SIZE
+                        and min(r["sequence"] for r in page) > cursor
+                    ):
+                        page = service.message_page(channel_id, after=cursor)
+                    incoming.extend(page)
                     if hasattr(service, "agent_reply_history"):
                         try:
                             history = service.agent_reply_history(workspace_id, channel_id, thread)
@@ -606,20 +715,25 @@ class ConnectedDashboard(QObject):
             if (workspace_id, channel_id) != (w.workspace_id, w.channel_id):
                 QTimer.singleShot(0, self.refresh)
                 return
-            self.apply(
-                snapshot, list(self.cache.get(channel_id, {}).values()), workspace_id, channel_id
-            )
+            present = self.chat_present()
+            rows = list(self.cache.get(channel_id, {}).values())
+            self.apply(snapshot, rows, workspace_id, channel_id)
+            if present and len(incoming) < PAGE_SIZE:
+                self.catchup = False
 
             if (
                 channel_id not in getattr(w.collaboration, "manual_unread", set())
-                and w.isActiveWindow()
-                and w.pages.currentIndex() == 0
+                and present
                 and channel_id in allowed
                 and w.messages.verticalScrollBar().value()
                 >= w.messages.verticalScrollBar().maximum() - 4
             ):
-                seq = max((r["sequence"] for r in incoming), default=0)
-                if seq > self.read_marked.get(channel_id, 0):
+                seq = max(
+                    (r["sequence"] for r in rows if not r["parent_id"] or r["parent_id"] == parent),
+                    default=0,
+                )
+                cursor = snapshot.get("active_read_sequence") or 0
+                if seq > max(cursor, self.read_marked.get(channel_id, 0)):
                     self.enqueue(
                         ("read", channel_id, seq),
                         lambda: service.rpc(
@@ -659,15 +773,26 @@ class ConnectedDashboard(QObject):
 
         self.enqueue(("older", channel, parent, before), operation, loaded)
 
-    def note_unread_line(self, w, count):
-        """Place the "New messages" line once per visit to a channel, before reading clears it."""
+    def note_unread_line(self, w, count, cursor=None):
+        """Keep the first missed message in place as the read cursor advances."""
         key = (w.workspace_id, w.channel_id)
-        if getattr(self, "unread_visit", None) != key:
+        new_visit = self.unread_visit != key
+        if new_visit:
             self.unread_visit = key
             self.unread_message = ""
-            theirs = [m for m in w.channel.messages if not m.mine]
-            if 0 < count <= len(theirs):
-                self.unread_message = theirs[-count].id
+            self.catchup = True
+        if self.catchup:
+            theirs = [
+                m for m in w.channel.messages if not m.mine and not m.unsent and m.sequence > 0
+            ]
+            first = (
+                next((m for m in theirs if m.sequence > cursor), None)
+                if cursor is not None
+                else (theirs[-count] if 0 < count <= len(theirs) else None)
+            )
+            if first is not None:
+                self.unread_message = first.id
+                self.catchup = False
         w.messages.set_unread(self.unread_message)
 
     def apply(self, snapshot, rows, workspace_id, channel_id):
@@ -721,7 +846,11 @@ class ConnectedDashboard(QObject):
         view = (snapshot, rows, workspace_id, channel_id, dict(self.files))
         # Skip only when nothing changed and the window still shows that channel. Reopening a
         # conversation the person just left gives the same view, and must still open it.
-        if view == self.last_view and (w.workspace_id, w.channel_id) == (workspace_id, channel_id):
+        if (
+            not self.catchup
+            and view == self.last_view
+            and (w.workspace_id, w.channel_id) == (workspace_id, channel_id)
+        ):
             return
         self.last_view = view
         cursor = w.composer.editor.textCursor()
@@ -766,10 +895,10 @@ class ConnectedDashboard(QObject):
                 if item.data(Qt.ItemDataRole.UserRole + 1) == "bud":
                     continue
                 count = unread.get(item.data(Qt.ItemDataRole.UserRole), 0)
-                if count:
-                    item.setText(item.text() + f"  ({count})")
+                item.setData(UNREAD_ROLE, count)
                 item.setToolTip(f"{count} unread messages")
-        self.note_unread_line(w, unread.get(w.channel_id, 0))
+        cursor = snapshot.get("active_read_sequence") if w.channel_id == channel_id else None
+        self.note_unread_line(w, unread.get(w.channel_id, 0), cursor)
         w._load_channel()
         if old_workspace != w.workspace_id or not getattr(self, "pages_ready", False):
             w._render_pages()

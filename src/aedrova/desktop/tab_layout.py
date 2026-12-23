@@ -8,11 +8,11 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWi
 
 from aedrova.desktop.dialogs import InsetRow, inset_group, label
 
-COLUMN_WIDTH = 640
-SIDE = 24  # the least space left of and right of the column
-TOP = 32
+COLUMN_WIDTH = 772
+SIDE = 28  # the least space left of and right of the column
+TOP = 24
 AFTER_TITLE = 4
-AFTER_HEADER = 24
+AFTER_HEADER = 20
 BEFORE_SECTION = 24
 AFTER_SECTION = 8
 BEFORE_NOTE = 12
@@ -53,8 +53,10 @@ def tab_page(title, subtitle):
     return scroll, column
 
 
-def row(symbol, title, detail, action):
+def row(symbol, title, detail, action, *, primary=False):
+    """A row of actions. One row on a page is primary, the thing most people came to do."""
     control = InsetRow(symbol, title, detail)
+    control.setProperty("primary", primary)
     # Run after the click: an action may redraw this page, which would delete the row under it.
     control.clicked.connect(lambda: QTimer.singleShot(0, control.window(), action))
     return control

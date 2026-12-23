@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from aedrova.desktop.attachment_previews import AttachmentPreviews, preview_height
+from aedrova.desktop.attachment_previews import AttachmentPreviews, preview_height, previewable
 
 
 def test_previews_are_bounded_and_discard_late_workspace_result(qtbot):
@@ -31,7 +31,8 @@ def test_previews_are_bounded_and_discard_late_workspace_result(qtbot):
 
 def test_preview_policy_avoids_auto_document_execution():
     assert preview_height("photo.png") > 58
-    assert preview_height("note.md") > 58
+    assert preview_height("note.md") == 58  # a file is one quiet row
+    assert previewable("note.md") and not previewable("document.pdf")
     assert preview_height("document.pdf") == 58
     assert preview_height("document.docx") == 58
     assert preview_height("voice.wav") == 58

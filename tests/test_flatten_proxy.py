@@ -212,3 +212,20 @@ def test_requests_reach_the_service_without_firewall_triggers(proxy):
     _path, _headers, body = Upstream.seen[0]
     assert body["input"] == text
     assert b"; DROP" not in Upstream.raw[0] and b"../" not in Upstream.raw[0]
+
+
+def test_portable_patch_round_trip():
+    from aedrova.agents.flatten_proxy import portable_patch, restore_patch
+
+    patch = "*** Begin Patch\n*** Add File: hello.txt\n+hello\n*** End Patch"
+    call = {"type": "custom_tool_call", "name": "apply_patch", "input": patch, "call_id": "p1"}
+    body = {
+        "tools": [{"type": "custom", "name": "apply_patch", "format": {"type": "grammar"}}],
+        "input": [dict(call), {"type": "custom_tool_call_output", "call_id": "p1", "output": "ok"}],
+    }
+    assert portable_patch(body)
+    assert body["tools"][0]["type"] == "function"
+    assert body["input"][1]["type"] == "function_call_output"
+    assert restore_patch({"item": body["input"][0]})["item"] == call
+    with pytest.raises(ValueError):
+        restore_patch({"item": {"type": "function_call", "name": "apply_patch", "arguments": "{}"}})

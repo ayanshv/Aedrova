@@ -161,7 +161,9 @@ def reply(
 
 def reply_request(access, prompt, web=False, effort="low"):
     """The path and body for one reply. Search is added only when asked for."""
-    limit = min(4096, access.limits.get("output_tokens", 4096))
+    capabilities = getattr(access, "capabilities", {})
+    output_limit = access.limits.get("output_tokens", 4096)
+    limit = output_limit if capabilities.get("quality_reply") else min(4096, output_limit)
     language_instruction = (
         "Respond in the language of the current user question, including mixed-language "
         "questions. Preserve code, citations and proper names."
@@ -177,7 +179,10 @@ def reply_request(access, prompt, web=False, effort="low"):
             "store": False,
             "tools": [{"type": "web_search"}] if web else [],
         }
-        if access.model.startswith("gpt-5"):
+        efforts = capabilities.get("reasoning_efforts")
+        if (efforts and effort in efforts) or (
+            efforts is None and access.model.startswith("gpt-5")
+        ):
             body["reasoning"] = {"effort": effort}
     elif access.provider == "claude_code":
         path = "/v1/messages"
@@ -301,9 +306,31 @@ async def _reply(
                             "The selected AI provider rejected this reply. Your workspace owner "
                             "should check its credit balance and model access."
                         )
+                    if kind == "response.incomplete":
+                        response = event.get("response") or {}
+                        reason = (response.get("incomplete_details") or {}).get("reason")
+                        if reason == "max_output_tokens":
+                            raise RuntimeError(
+                                "AI reached its reply limit. Ask for a shorter answer."
+                            )
+                        if reason == "content_filter":
+                            raise RuntimeError(
+                                "The AI provider stopped this reply. Rephrase your request."
+                            )
+                    if event.get("error") == {
+                        "message": (
+                            "Managed model connection interrupted. "
+                            "Review partial work before retrying."
+                        )
+                    }:
+                        raise RuntimeError(
+                            "The AI provider connection was interrupted. Try again in a moment."
+                        )
                     raise RuntimeError(
                         "AI could not finish this reply. Check provider availability and retry."
                     )
+                if web and callable(getattr(emit, "observe_web", None)):
+                    emit.observe_web(event)
                 delta = ""
                 if access.provider == "codex":
                     if kind == "response.output_text.delta":

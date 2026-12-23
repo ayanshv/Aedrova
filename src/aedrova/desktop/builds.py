@@ -29,9 +29,10 @@ from PySide6.QtWidgets import (
 
 from aedrova.agents import branch, toolchain
 from aedrova.agents.checkout import changes, git, prepare
-from aedrova.agents.context import authorize, gather
+from aedrova.agents.context import WorkspaceContext, authorize, gather
 from aedrova.agents.craft import POLISH_ROUNDS, fingerprint, polish_prompt
 from aedrova.agents.file_lock import open_private_file
+from aedrova.agents.intent import asks_for_standalone_build
 from aedrova.agents.managed import ManagedClient, ai_access_mode, application_ai_origin
 from aedrova.agents.retrieval import cited_plan, retrieval_record
 from aedrova.agents.runtime import (
@@ -65,6 +66,8 @@ logger = logging.getLogger(__name__)
 
 class Signals(QObject):
     progress = Signal(str)
+    started_reading = Signal()
+    live = Signal(object)
     access = Signal(object)  # the run's included AI access, once open, for the checklist
     reply = Signal(str)
     permission = Signal(object)
@@ -82,6 +85,8 @@ class ContextJob(QRunnable):
         query="",
         preferred_channel="",
         teammate=None,
+        standalone=False,
+        pinned=(),
     ):
         super().__init__()
         self.signals = Signals()
@@ -91,19 +96,38 @@ class ContextJob(QRunnable):
         self.query = query
         self.preferred_channel = preferred_channel
         self.teammate = teammate
+        self.standalone = standalone
+        self.pinned = tuple(pinned)
 
     def run(self):
         try:
             batch = getattr(self.service, "background_read", None)
             with batch(self.cancelled.is_set) if batch else nullcontext():
-                context = gather(
-                    self.service,
-                    self.workspace,
-                    self.cancelled.is_set,
-                    self.signals.progress.emit,
-                    query=self.query,
-                    preferred_channel=self.preferred_channel,
-                )
+                if self.standalone and not self.pinned:
+                    self.signals.progress.emit("Checking workspace access…")
+                    user = str(self.service.user.id)
+                    if hasattr(self.service, "context_snapshot"):
+                        snapshot = self.service.context_snapshot(
+                            self.workspace, self.cancelled.is_set
+                        )
+                    else:
+                        snapshot = self.service.snapshot()
+                    allowed = authorize(snapshot, self.workspace, user)
+                    if self.preferred_channel and self.preferred_channel not in allowed:
+                        raise PermissionError("The original conversation is unavailable.")
+                    context = WorkspaceContext(
+                        self.workspace, user, frozenset(), "", 0, "Aedrova", "codex"
+                    )
+                else:
+                    context = gather(
+                        self.service,
+                        self.workspace,
+                        self.cancelled.is_set,
+                        self.signals.progress.emit,
+                        query=self.query,
+                        preferred_channel=self.preferred_channel,
+                        pinned=self.pinned,
+                    )
             result = {"context": context}
             if self.teammate:
                 live = next(
@@ -141,10 +165,13 @@ class ContextJob(QRunnable):
                 result["context"] = replace(context, text=context.text + "\n" + external)
             from aedrova.agents.managed import application_origin
 
-            if application_origin() and self.service.dots(self.workspace)["items"]:
-                from aedrova.dots.client import client
+            if not self.standalone and application_origin():
+                buds = self.service.dots(self.workspace)["items"]
+                if buds:
+                    from aedrova.dots.client import client
 
-                result["dot_client"] = client(self.service)
+                    result["buds"] = buds
+                    result["dot_client"] = client(self.service)
             if self.managed_origin:
                 _, _, access, user = self.service.realtime_credentials()
                 if user != str(self.service.user.id):
@@ -162,7 +189,14 @@ class ContextJob(QRunnable):
             }
         finally:
             close = getattr(self.service, "close_context", None)
-            if close:
+            if (
+                getattr(self.service, "is_context_clone", False)
+                and not self.standalone
+                and "result" in locals()
+                and "error" not in result
+            ):
+                result["context_service"] = self.service
+            elif close:
                 close()
         deliver(self.signals.finished, {"generation": self.generation, "result": result})
 
@@ -170,9 +204,23 @@ class ContextJob(QRunnable):
 WORKSPACE_TOOLS_BRIEF = (
     "\nAedrova's workspace tools are available: project_map, workspace_search and "
     "workspace_read (the team's chat, meetings, decisions and product memory for this run), "
-    "connected_resources and github (the project's issues and pull requests). "
+    "workspace_search with refresh=true for missing or updated requirements, "
+    "team_activity (recent Bud findings and build progress), connected_resources and github "
+    "(the project's issues and pull requests). "
     "Use them to find requirements and decisions before you change code, instead of asking "
     "the person for something the workspace already says."
+)
+BUD_TOOLS_BRIEF = (
+    " When specialist input would materially improve the build, check team_activity for prior "
+    "findings, use team_buds to choose a specialist, then use bud_delegate. Include the objective, "
+    "deliverable, relevant approved context and source references. Send independent assignments "
+    "separately, continue work while they run, and check progress with bud_task. If the plan only "
+    "has one active workflow slot, a Bud may have to wait for this build to finish. Report pending "
+    "work rather than waiting indefinitely. Use a follow-up "
+    "assignment with the earlier task reference and the requested revision. Reconcile findings "
+    "with project evidence and be explicit about any work still pending. After reading each "
+    "completed result, call bud_task again with reconciliation explaining what changed or why "
+    "you declined the advice. Use revision_of to link follow-ups. Pending reviews hold delivery."
 )
 CHECKPOINT_BRIEF = (
     " Save a checkpoint when a meaningful part works, and restore_checkpoint to go back when "
@@ -257,6 +305,10 @@ def first_line(text):
 def completion_activity(request_line, result):
     """The finished build in one line for the activity log: never its output, files or diff."""
     commands = result.get("commands") or []
+    if result.get("verification"):
+        from aedrova.agents.checks import kind
+
+        commands = list({r["command"]: r for r in commands if kind(r.get("command"))}.values())
     passed = sum(check.get("state") == "passed" for check in commands)
     failed = sum(check.get("state") == "failed" for check in commands)
     unknown = len(commands) - passed - failed
@@ -316,12 +368,47 @@ class BuildJob(QRunnable):
         self.bud = None
         self.ledger = None
         self.managed_client = None
+        self.model_choice = None
+        self.context_service = None
+        self.assignments = {}
         self.dot_client = None
+        self.workspace_buds = ()
         self.run_id = None
         self.shots_dir = None  # set by the dialog: where this run's pictures are kept
         self.run_ports = None  # shared with the browser panel: ports of the app being run
         self.resume = None  # a saved session to carry on instead of starting fresh
+        self.standalone = False
         self.runner = LocalRunner(self.signals.progress.emit, self.permission)
+        self.runner.live_item = self.signals.live.emit
+
+    def planning_session(self):
+        if not (self.plan and self.ledger and self.run_id and self.provider == "codex"):
+            return
+        if (
+            self.bud
+            or self.teammate
+            or self.standalone
+            or getattr(self, "interactive_telemetry", False)
+        ):
+            return
+        model = getattr(self.runner.managed, "model", None)
+        digest, thread = self.ledger.planning_thread(
+            self.run_id, self.context, [self.provider, model]
+        )
+        if not digest:
+            return
+        if sys.platform == "win32":
+            from aedrova.agents.windows_sandbox import state_folder
+
+            home = state_folder()
+        else:
+            home = self.ledger.directory / "planning" / self.run_id
+        self.runner.session_home = home
+        if thread and already_asked(self.task):
+            self.runner.resume_thread = thread
+        self.runner.on_session = lambda value: self.ledger.save_planning_thread(
+            self.run_id, digest, value
+        )
 
     def start_run_tools(self):
         """Tools to run the app and look at it, or None where that is not available."""
@@ -375,6 +462,15 @@ class BuildJob(QRunnable):
             result, before = again, after
         return result
 
+    def refresh_context(self, query):
+        return gather(
+            self.context_service,
+            self.context.workspace_id,
+            self.runner.cancelled.is_set,
+            self.signals.progress.emit,
+            query=query,
+        )
+
     def start_workspace_tools(self, branch_run):
         """Project, workspace and checkpoint tools for the agent, or None if they cannot start."""
         from aedrova.agents.workspace_tools import WorkspaceBridge, WorkspaceController
@@ -384,6 +480,15 @@ class BuildJob(QRunnable):
                 self.project,
                 self.context,
                 cache_dir=self.map_cache(),
+                refresh=self.refresh_context if self.context_service else None,
+                bud_client=self.dot_client,
+                buds=self.workspace_buds,
+                delegation_scope=str((self.resume or {}).get("scope") or self.run_id or uuid4()),
+                assignments=self.assignments,
+                save_assignments=self.save_assignments,
+                approve=(
+                    self.permission if not self.plan and not (self.bud or self.teammate) else None
+                ),
                 branch_run=branch_run,
                 emit=self.runner.emit,
             )
@@ -410,6 +515,11 @@ class BuildJob(QRunnable):
         except Exception:  # noqa: BLE001 - a map is a help, never a reason a build fails
             return ""
 
+    def save_assignments(self, assignments):
+        self.assignments = {key: dict(item) for key, item in assignments.items()}
+        if self.runner.thread_id and self.runner.session_home:
+            self.runner.on_session(self.runner.thread_id)
+
     def keep_session(self, branch_run, home=None):
         """Keep the agent's conversation on disk so this run can resume if it is stopped.
 
@@ -428,6 +538,8 @@ class BuildJob(QRunnable):
             home = self.ledger.directory / "sessions" / self.run_id
         record = {
             "home": str(home),
+            "scope": (self.resume or {}).get("scope") or self.run_id,
+            "provider": self.provider,
             "project": str(branch_run.folder),
             "branch": branch_run.branch,
             "base_branch": branch_run.base_branch,
@@ -435,16 +547,19 @@ class BuildJob(QRunnable):
         }
         self.runner.session_home = home
         self.runner.on_session = lambda thread: self.ledger.set_session(
-            self.run_id, {**record, "thread": thread}
+            self.run_id, {**record, "thread": thread, "assignments": self.assignments}
         )
 
     def permission(self, tool, data):
         request = {"tool": tool, "data": data, "event": threading.Event(), "allow": False}
         self.signals.permission.emit(request)
-        deadline = time.monotonic() + self.runner.timeout
+        delegation = tool == "DelegateBud"
+        deadline = time.monotonic() + (35 if delegation else self.runner.timeout)
         while not request["event"].wait(0.1):
             if time.monotonic() > deadline:
-                self.runner.cancel()
+                if not delegation:
+                    self.runner.cancel()
+                request["event"].set()
                 return False
             if self.runner.cancelled.is_set():
                 return False
@@ -491,6 +606,7 @@ class BuildJob(QRunnable):
                 self.context = replace(self.context, text="\n".join(retained) + "\n" + external)
             fallback_reason = None
             if self.resume:
+                self.assignments = self.resume.get("assignments", {})
                 branch_run = resumed_branch(self.resume)
                 self.project = branch_run.folder
                 self.keep_session(branch_run, home=self.resume["home"])
@@ -548,7 +664,11 @@ class BuildJob(QRunnable):
                 encoding="utf-8",
             )
             prompt = instructions(
-                self.task, context_file, plan=self.plan, approved_plan=self.approved
+                self.task,
+                context_file,
+                plan=self.plan,
+                approved_plan=self.approved,
+                standalone=self.standalone,
             )
             prompt += toolchain.this_computer()  # build with what can run here
             prompt += "\n" + self.project_map_text()
@@ -588,10 +708,43 @@ class BuildJob(QRunnable):
                 self.runner.timeout = EFFORT[self.teammate["config"]["effort"]]
             if self.managed_client:
                 self.signals.progress.emit("Checking your workspace’s included AI access…")
+                from aedrova.desktop import model_progress
+
+                if model_progress.is_auto(self.model_choice):
+                    self.signals.progress.emit(model_progress.CHOOSING)
+                from aedrova.desktop.task_model import build_kind
+
+                routing = {}
+                if getattr(self, "catalog_version", 0) == 1 and model_progress.is_auto(
+                    self.model_choice
+                ):
+                    routing = {"task_kind": build_kind(self.task)}
                 self.runner.managed = self.managed_client.begin(
-                    self.context.workspace_id, self.provider, str(uuid4()), self.runner.cancelled
+                    self.context.workspace_id,
+                    self.provider,
+                    str(uuid4()),
+                    self.runner.cancelled,
+                    workflow="reply" if self.plan and self.standalone else "build",
+                    **(
+                        {"effort": self.model_choice[2]}
+                        if self.model_choice and len(self.model_choice) > 2
+                        else {}
+                    ),
+                    **({"model": self.model_choice[1]} if self.model_choice else {}),
+                    **routing,
+                )
+                self.provider = self.runner.managed.provider
+                if self.resume and self.provider != self.resume.get("provider", "codex"):
+                    raise ValueError(
+                        "Your current AI access cannot resume this build. Start a new build."
+                    )
+                access = self.runner.managed
+                self.signals.progress.emit(
+                    model_progress.selection_result(self.model_choice, access)
                 )
                 self.signals.access.emit(self.runner.managed)
+            elif self.model_choice and self.model_choice[1] != "auto":
+                raise ValueError("The selected model requires workspace Included AI access.")
             if self.dot_client:
                 from aedrova.dots.client import retrieve
 
@@ -611,6 +764,7 @@ class BuildJob(QRunnable):
                 )
             from aedrova.agents.routing import CodingAdapter
 
+            self.planning_session()
             if direct and not self.plan and not self.resume:
                 branch_run = branch.start(self.project, self.task)
                 self.keep_session(branch_run)
@@ -618,7 +772,18 @@ class BuildJob(QRunnable):
                 self.branch_name = branch_run.branch
                 self.signals.progress.emit(f"Working on branch {branch_run.branch}")
                 run_tools = self.start_run_tools()
-                if run_tools:
+                if (
+                    run_tools
+                    and self.runner.managed
+                    and not getattr(self.runner.managed, "capabilities", {}).get("screenshots")
+                ):
+                    self.signals.progress.emit("Visual inspection unavailable on this model route")
+                    prompt += (
+                        "\nUse app_start, app_logs and behavioral tests. This route cannot "
+                        "receive screenshots. Skip screenshot calls and report that visual "
+                        "inspection remains outstanding."
+                    )
+                elif run_tools:
                     prompt += (
                         "\nYou can run the app and look at it. app_start starts it with one "
                         "command, app_screenshot takes a picture of its window and app_logs "
@@ -638,21 +803,39 @@ class BuildJob(QRunnable):
                     + CONTINUE_TURN
                     + f" The workspace evidence for this run is now at {context_file}."
                 )
-            workspace_tools = self.start_workspace_tools(branch_run if not self.plan else None)
+            if not self.standalone:
+                workspace_tools = self.start_workspace_tools(branch_run if not self.plan else None)
             if workspace_tools:
                 prompt += WORKSPACE_TOOLS_BRIEF + (CHECKPOINT_BRIEF if not self.plan else "")
+                if self.workspace_buds and not (self.plan or self.bud or self.teammate):
+                    prompt += BUD_TOOLS_BRIEF
             polishing = bool(run_tools and branch_run and not self.bud and not self.teammate)
             untouched = fingerprint(self.project) if polishing else None
-            result = CodingAdapter(self.provider, self.runner).execute(
-                self.project, prompt, plan=self.plan
-            )
+            from aedrova.agents import repair
+
+            if not self.plan:
+                prompt += repair.BRIEF
+            self.runner.evidence_project = self.project
+            if self.standalone and self.plan and self.runner.managed:
+                result = self.runner.answer(self.provider, self.project, prompt)
+            else:
+                result = CodingAdapter(self.provider, self.runner).execute(
+                    self.project, prompt, plan=self.plan
+                )
             if self.dot_client:
                 from aedrova.dots.client import recheck
 
                 recheck(self.dot_client, self.context)
             if self.runner.cancelled.is_set():
                 raise BuildCancelled()
-            if polishing:
+            from aedrova.agents import checks
+
+            if (
+                polishing
+                and not result.lstrip().startswith("BLOCKED:")
+                and checks.assess(self.project, self.runner.command_results, True)
+                not in {"failed", "unknown", "stale"}
+            ):
                 result = self.polish(prompt, result, untouched)
             question = clarification_question(result) if self.plan else None
             if question and credential_rules(json.dumps(question, ensure_ascii=False).encode()):
@@ -673,7 +856,7 @@ class BuildJob(QRunnable):
                         "The agent kept asking instead of planning. Send the request again "
                         "with a little more detail."
                     )
-            if self.plan and not question:
+            if self.plan and not question and not self.standalone:
 
                 def ask_again(note):
                     self.signals.progress.emit("Asking the agent to check its sources…")
@@ -691,15 +874,53 @@ class BuildJob(QRunnable):
                 moved = hoist_misplaced_project(self.project)
                 if moved:
                     self.signals.progress.emit(f"Moved the files from {moved} to the project root")
+            if not self.plan and not self.bud and not self.teammate:
+                result = repair.repair(
+                    self, prompt, result, CodingAdapter(self.provider, self.runner).execute, started
+                )
+                if self.dot_client:
+                    recheck(self.dot_client, self.context)
+            if not self.plan and self.context_service:
+                from aedrova.agents.context import revalidate
+
+                revalidate(self.context_service, self.context, self.runner.cancelled.is_set)
+            verification = None
             if not self.plan and not question:
-                from aedrova.agents import checks
+                verification = checks.assess(
+                    self.project, self.runner.command_results, bool(changes(self.project).strip())
+                )
+                if getattr(self.runner, "check_history_overflow", False):
+                    verification = "unknown"
+                pending = [key for key, item in self.assignments.items() if not item["resolved"]]
+                if pending:
+                    verification = "pending"
+                    result += (
+                        f"\n\nBud assignments awaiting review: {len(pending)}. "
+                        "Automatic delivery is paused."
+                    )
+                if result.lstrip().startswith("BLOCKED:"):
+                    verification = "blocked"
+                if self.ledger and self.run_id:
+                    self.ledger.record_checks(
+                        self.run_id,
+                        4,
+                        verification,
+                        self.runner.progress_marker()[1],
+                        self.runner.command_results,
+                    )
+                    self.ledger.set_problem(
+                        self.run_id, "" if verification == "passed" else checks.STATUS[verification]
+                    )
 
                 observed = checks.report(
                     self.runner.command_results, changed=bool(changes(self.project))
                 )
                 result = result.rstrip() + ("\n\n" + observed if observed else "")
+                if verification != "passed":
+                    result = f"**{checks.STATUS[verification]}**\n\n" + result
             outcome = {
                 "ok": True,
+                "verification": verification,
                 "text": question["title"] if question else result,
                 "question": question,
                 "project": self.project,
@@ -714,7 +935,12 @@ class BuildJob(QRunnable):
                 if branch_run:
                     message = "Aedrova: " + " ".join(self.task.split())[:60]
                     outcome.update(
-                        branch.settle(branch_run, self.runner.permission_mode, message),
+                        branch.settle(
+                            branch_run,
+                            self.runner.permission_mode,
+                            message,
+                            verification=verification,
+                        ),
                         branch=branch_run.branch,
                         base_branch=branch_run.base_branch,
                         branch_run=branch_run,
@@ -768,6 +994,8 @@ class BuildJob(QRunnable):
                 except Exception:  # noqa: BLE001 - cleanup must never keep the run from finishing
                     pass
                 self.runner.workspace_tools = None
+            if self.context_service:
+                self.context_service.close_context()
             if self.runner.run_dir:
                 shutil.rmtree(self.runner.run_dir, ignore_errors=True)
             if retention_lease:
@@ -787,7 +1015,18 @@ class BuildJob(QRunnable):
                     )
                 self.runner.managed = None
         home = self.runner.session_home
-        if home is not None and outcome.get("ok") and not self.plan:
+        if self.plan and home is not None and not outcome.get("question") and not self.resume:
+            from aedrova.agents.runtime import forget_session
+
+            self.ledger.save_planning_thread(self.run_id, None, None)
+            if self.runner.thread_id or sys.platform != "win32":
+                forget_session(home, self.runner.thread_id)
+        if (
+            home is not None
+            and outcome.get("ok")
+            and outcome.get("verification") == "passed"
+            and not self.plan
+        ):
             # A finished run has nothing to resume. Its conversation is not kept.
             from aedrova.agents.runtime import forget_session
 
@@ -807,7 +1046,7 @@ class BuildJob(QRunnable):
                     "cancelled"
                     if self.runner.cancelled.is_set()
                     else "completed"
-                    if outcome.get("ok")
+                    if outcome.get("ok") and outcome.get("verification") in (None, "passed")
                     else "failed",
                 )
             self.ledger.record_usage(
@@ -823,6 +1062,8 @@ class BuildJob(QRunnable):
                 "cancelled"
                 if self.runner.cancelled.is_set()
                 else "completed"
+                if outcome.get("ok") and outcome.get("verification") in (None, "passed")
+                else "needs_review"
                 if outcome.get("ok")
                 else "failed",
             )
@@ -865,7 +1106,7 @@ class BuildDialog(AppDialog):
         self.card_answers = None
         self.context_browser = None
         self.review_dialog = None
-        self.successful_build = False
+        self.review_available = False
         self.background_run = False
         self.background_transition = False
         self.background_settings = None
@@ -901,6 +1142,15 @@ class BuildDialog(AppDialog):
         self.request.setPlaceholderText("What would you like to build?")
         self.request.setMaximumHeight(110)
         setup.addWidget(self.request)
+        from aedrova.desktop.model_picker import ModelPicker
+
+        self.models = ModelPicker()
+        self.models.set_catalog(
+            getattr(window, "model_catalog", []),
+            auto_only=getattr(window, "model_auto_only", False),
+        )
+        self.models.currentIndexChanged.connect(self.invalidate_plan)
+        setup.addWidget(self.models, alignment=Qt.AlignmentFlag.AlignLeft)
         row = QHBoxLayout()
         row.addWidget(label("Project", "muted"))
         self.repository = QLineEdit()
@@ -1104,12 +1354,58 @@ class BuildDialog(AppDialog):
             self.start(True)
             return
         start_background_build(
-            self.window, self.request.toPlainText(), bud=getattr(self, "bud", None)
+            self.window,
+            self.request.toPlainText(),
+            bud=getattr(self, "bud", None),
+            model=self.models.selection(),
         )
+
+    @Slot(object)
+    def live_item(self, event):
+        user = self.window.current_user()
+        if (
+            self.job
+            and self.sender() is self.job.signals
+            and not self.invalidated
+            and user
+            and str(user.id) == self.user
+            and self.workspace == self.window.workspace_id
+            and not self.job.runner.cancelled.is_set()
+        ):
+            self.window.agent_feed.live_item(*event)
+
+    def show_question(self, question):
+        self.clarification = question
+        self.approved_plan = ""
+        self.question_form = ClarificationForm(self.clarification, self.resume_with_answer)
+        self.question_slot.addWidget(self.question_form)
+        self.introduction.hide()
+        self.request_toggle.hide()
+        self.setup_fields.hide()
+        self.report_tabs.hide()
+        self.question_spacer.show()
+        self.set_busy(False)
+        self.status.setText("Waiting for your answer")
+        self.start_button.setText("Send answer")
+        self.window.agent_activity(self.workspace, "Build paused · answer a question")
+        self.prompt_card = self.window.agent_feed.add_prompt(self.clarification)
+        self.window.request_attention()
+        from aedrova.desktop.notification_events import build_needs_answer
+
+        build_needs_answer(self, self.clarification)
+        self.prompt_card.submitted.connect(self.answer_from_card)
+        self.window.present_agent_card(self.workspace)
+        if not self.background_run:
+            self.show()
+            self.raise_()
+            self.question_form.focus_first()
 
     def answer_from_card(self, answers):
         self.card_answers = answers
         self.resume_with_answer()
+        if self.clarification and self.prompt_card:
+            self.card_answers = None
+            self.prompt_card.retry_answer(self.status.text())
 
     def clear_question(self):
         self.clarification = None
@@ -1160,6 +1456,8 @@ class BuildDialog(AppDialog):
         if len(task) > 20000:
             self.status.setText("Shorten the answer to stay under the 20,000-character limit.")
             return
+        if self.execution_queue and self.run_id:
+            self.execution_queue.ledger.accept_answer(self.run_id, task)
         self.clear_question()
         self.request.setPlainText(task)
         self.start(True)
@@ -1211,14 +1509,22 @@ class BuildDialog(AppDialog):
             and str(user.id) == self.user
             and self.window.workspace_id == self.workspace
             and self.project
-            and self.successful_build
+            and self.review_available
             and not self.pending
             and not self.invalidated
         )
 
-    def open_review_panel(self):
+    def open_review_panel(self, *, preview=False):
         if self.review_allowed():
+            if preview:
+                from aedrova.desktop.build_preview import entry_point
+
+                entry = entry_point(self.project)
+                if entry:
+                    self.window.open_review_panel(self, app_entry=entry)
+                    return True
             self.window.open_review_panel(self)
+        return False
 
     def open_review(self):
         from aedrova.desktop.review import ReviewDialog
@@ -1240,6 +1546,10 @@ class BuildDialog(AppDialog):
         self.context_browser = ContextBrowser(self)
         self.context_browser.show()
 
+    @property
+    def successful_build(self):
+        return self.review_available and getattr(self, "verification", None) == "passed"
+
     def invalidate_plan(self):
         if not self.pending:
             self.approved_plan = ""
@@ -1258,20 +1568,23 @@ class BuildDialog(AppDialog):
             self.choose,
             self.repository,
             self.request,
+            self.models,
             self.consent,
             self.plan_button,
             self.start_button,
             self.sources_button,
         ):
             control.setEnabled(not busy and not self.invalidated)
+        if getattr(self.window, "model_auto_only", False):
+            self.models.setEnabled(False)
         self.build_button.setEnabled(not busy and bool(self.approved_plan) and not self.invalidated)
         if self.clarification:
             for control in (self.choose, self.request, self.consent):
                 control.setEnabled(False)
         self.cancel_button.setVisible(busy or bool(self.clarification))
         self.cancel_button.setEnabled(busy or bool(self.clarification))
-        self.review_button.setEnabled(not busy and self.successful_build and not self.invalidated)
-        self.review_button.setVisible(self.successful_build and not self.invalidated)
+        self.review_button.setEnabled(not busy and self.review_available and not self.invalidated)
+        self.review_button.setVisible(self.review_available and not self.invalidated)
         self.folder_button.setVisible(bool(self.project) and not self.invalidated)
         if self.invalidated:
             self.window.build_activity.hide()
@@ -1313,6 +1626,7 @@ class BuildDialog(AppDialog):
             self.consent.setFocus()
             return
         request = self.request.toPlainText().strip()
+        model_choice = self.models.selection()
         if len(request) > 20000:
             self.status.setText("Keep your build request under 20,000 characters.")
             return
@@ -1343,7 +1657,7 @@ class BuildDialog(AppDialog):
         self.status.setText("Checking workspace access…")
         self.window.agent_activity(self.workspace, self.status.text())
         if plan:
-            self.successful_build = False
+            self.review_available = False
             self.output.clear()
             self.response.clear()
             self.last_progress = ""
@@ -1367,6 +1681,20 @@ class BuildDialog(AppDialog):
             except Exception:
                 return {"error": "Could not connect to your workspace. Sign in again and retry."}
 
+        standalone = (
+            self.background_run
+            and not getattr(self, "bud", None)
+            and not getattr(self, "teammate", None)
+            and not getattr(self, "resume_session", None)
+            and not self.origin_channel
+            and asks_for_standalone_build(request)
+        )
+        if standalone:
+            try:
+                standalone = not any(Path(self.repository.text()).iterdir())
+            except OSError:
+                standalone = False
+
         def connected(result):
             if generation != self.generation or not self.pending or self.invalidated:
                 close = getattr(result.get("service"), "close_context", None)
@@ -1376,6 +1704,8 @@ class BuildDialog(AppDialog):
             if "error" in result:
                 self.stop_before_run(result["error"])
                 return
+            from aedrova.desktop.hand_off import take_pinned
+
             job = ContextJob(
                 result["service"],
                 self.workspace,
@@ -1385,6 +1715,8 @@ class BuildDialog(AppDialog):
                 query=request,
                 preferred_channel=self.origin_channel,
                 teammate=getattr(self, "teammate", None),
+                standalone=standalone,
+                pinned=take_pinned(self.window),
             )
             self.context_jobs[generation] = job
             self.context_callbacks[generation] = collected
@@ -1468,7 +1800,15 @@ class BuildDialog(AppDialog):
             self.job.permission_mode = self.job.runner.permission_mode
             from aedrova.desktop.window_browser import browser_launch_config
 
-            self.job.runner.browser = browser_launch_config(self.window)
+            self.job.model_choice = model_choice
+            self.job.catalog_version = getattr(self.window, "model_catalog_version", 0)
+            if self.job.model_choice:
+                self.job.provider = self.job.model_choice[0]
+            self.job.standalone = standalone
+            self.job.runner.standalone = standalone
+            self.job.runner.web_search = not standalone
+            if not standalone:
+                self.job.runner.browser = browser_launch_config(self.window)
             controller = getattr(self.window, "browser_controller", None)
             if not plan:
                 from aedrova.runner.shots import new_folder
@@ -1485,6 +1825,7 @@ class BuildDialog(AppDialog):
             self.job.resume = resuming
             self.job.managed_client = result.get("managed")
             self.job.dot_client = result.get("dot_client")
+            self.job.workspace_buds = result.get("buds", ())
             if self.execution_queue and self.run_id:
                 self.job.ledger = self.execution_queue.ledger
                 self.job.run_id = self.run_id
@@ -1502,13 +1843,15 @@ class BuildDialog(AppDialog):
                     self.user,
                     self.workspace,
                     "Interactive build phase",
-                    {"request": str(uuid4()), "provider": self.provider.currentData()},
+                    {"request": str(uuid4()), "provider": self.job.provider},
                 )
                 self.job.ledger.update(self.job.run_id, "running")
             self.job.interactive_telemetry = not bool(self.execution_queue and self.run_id)
             self.job.signals.progress.connect(self.progress)
+            self.job.signals.live.connect(self.live_item)
             self.job.signals.permission.connect(self.permission)
             self.job.signals.finished.connect(self.phase_finished)
+            self.job.context_service = result.pop("context_service", None)
             QThreadPool.globalInstance().start(self.job)
             if not plan:
                 self.activity_request = first_line(request)
@@ -1528,7 +1871,8 @@ class BuildDialog(AppDialog):
         """Tell the workspace's Buds about this build; only its requester if it began privately."""
         visible_to = (
             f"user:{self.user}"
-            if private_origin(self.window, self.workspace, self.origin_channel)
+            if getattr(self, "private_request", False)
+            or private_origin(self.window, self.workspace, self.origin_channel)
             else "workspace"
         )
         # The account that started the build, even if someone else has signed in since.
@@ -1543,7 +1887,7 @@ class BuildDialog(AppDialog):
         asked = getattr(self, "activity_request", "") or "Build"
         if cancelled:
             self.record_activity("build_failed", "Cancelled")
-        elif result["ok"] and not idle:
+        elif result["ok"] and not idle and result.get("verification") in (None, "passed"):
             self.record_activity("build_completed", *completion_activity(asked, result))
         else:
             reason = (
@@ -1582,8 +1926,13 @@ class BuildDialog(AppDialog):
         generation = payload["generation"]
         self.context_jobs.pop(generation, None)
         callback = self.context_callbacks.pop(generation, None)
-        if generation == self.generation and callback:
-            callback(payload["result"])
+        try:
+            if generation == self.generation and callback:
+                callback(payload["result"])
+        finally:
+            unused = payload["result"].get("context_service")
+            if unused:
+                unused.close_context()
 
     @Slot(object)
     def phase_finished(self, result):
@@ -1594,6 +1943,10 @@ class BuildDialog(AppDialog):
     def progress(self, text):
         if self.invalidated or text.lstrip().partition("\n")[0].strip() == CLARIFICATION:
             return
+        from aedrova.security.credentials import credential_rules
+
+        if credential_rules(text.encode()):
+            text = REDACTED
         line = text[-50000:]
         if not line or line == self.last_progress:
             return
@@ -1618,6 +1971,7 @@ class BuildDialog(AppDialog):
             user = self.window.current_user()
             if (
                 self.invalidated
+                or request["event"].is_set()
                 or not self.pending
                 or not job
                 or job.runner.cancelled.is_set()
@@ -1626,17 +1980,29 @@ class BuildDialog(AppDialog):
                 or self.window.workspace_id != self.workspace
             ):
                 return
-            from aedrova.agents.permissions import automatic
+            from aedrova.agents.permissions import automatic, routine_in_copy
             from aedrova.desktop.agent_permissions import mode
 
             selected = mode(self.window, self.workspace)
             if self.background_run and not self.background_authorized():
                 return
             project = getattr(job, "project", None) or self.project
-            if selected == "full" or (
-                selected == "auto"
-                and project
-                and automatic(request["tool"], request["data"], project)
+            delegation = request["tool"] == "DelegateBud"
+            if delegation and self.permission_box is not None:
+                return
+            if not delegation and (
+                selected == "full"
+                or (
+                    selected == "ask"
+                    and project
+                    and (Path(project).parent / "snapshot-info.json").is_file()
+                    and routine_in_copy(request["tool"], request["data"], project)
+                )
+                or (
+                    selected == "auto"
+                    and project
+                    and automatic(request["tool"], request["data"], project)
+                )
             ):
                 request["allow"] = True
                 return
@@ -1701,6 +2067,7 @@ class BuildDialog(AppDialog):
                     current = self.window.current_user()
                     request["allow"] = bool(
                         approved
+                        and not request["event"].is_set()
                         and not self.invalidated
                         and self.pending
                         and self.job is job
@@ -1747,38 +2114,23 @@ class BuildDialog(AppDialog):
             and result["ok"]
             and "changes" in result
             and not result["changes"].strip()
-            and not result.get("commands")
             and CHOICE_MARKER not in result["text"]
         )
+        from aedrova.agents.checks import STATUS
+
+        self.verification = result.get("verification")
         self.settle_activity(plan, result, idle, cancelled)
         from aedrova.desktop.notification_events import build_outcome
 
         build_outcome(self, plan, result, idle=idle, cancelled=cancelled)
-        if plan and result["ok"] and result.get("question"):
-            self.clarification = result["question"]
-            self.approved_plan = ""
-            self.question_form = ClarificationForm(self.clarification, self.resume_with_answer)
-            self.question_slot.addWidget(self.question_form)
-            self.introduction.hide()
-            self.request_toggle.hide()
-            self.setup_fields.hide()
-            self.report_tabs.hide()
-            self.question_spacer.show()
-            self.set_busy(False)
-            self.status.setText("Waiting for your answer")
-            self.start_button.setText("Send answer")
-            self.window.agent_activity(self.workspace, "Build paused · answer a question")
-            self.prompt_card = self.window.agent_feed.add_prompt(self.clarification)
-            self.window.request_attention()
-            from aedrova.desktop.notification_events import build_needs_answer
+        if not plan and getattr(self, "personal_origin", None):
+            from aedrova.desktop.personal_missions import return_outcome
 
-            build_needs_answer(self, self.clarification)
-            self.prompt_card.submitted.connect(self.answer_from_card)
-            self.window.present_agent_card(self.workspace)
-            if not self.background_run:
-                self.show()
-                self.raise_()
-                self.question_form.focus_first()
+            return_outcome(self, result, idle=idle, cancelled=cancelled)
+        if plan and result["ok"] and result.get("question"):
+            if self.execution_queue and self.run_id:
+                self.execution_queue.ledger.save_question(self.run_id, result["question"])
+            self.show_question(result["question"])
             return
         if result["ok"]:
             self.response.setHtml(markdown_html(result["text"], base_font=self.response.font()))
@@ -1798,15 +2150,17 @@ class BuildDialog(AppDialog):
                 if plan
                 else "Run complete. Review the agent’s test results and local changes."
             )
-            self.window.agent_activity(
-                self.workspace,
-                "Plan ready" if plan else "Build ready · review changes",
-            )
-            if idle:
-                self.status.setText("Nothing was built. Send the request again.")
+            label = "Plan ready" if plan else STATUS.get(self.verification, "Review changes")
+            self.window.agent_activity(self.workspace, label)
+            if not plan:
+                self.status.setText(label)
+            if idle and self.verification == "blocked":
+                self.window.agent_activity(self.workspace, "Build blocked · review details")
+            elif idle:
+                self.status.setText("Nothing was built. Review the last attempt in Builds.")
                 self.window.agent_activity(self.workspace, "Needs attention · nothing was built")
             elif not plan:
-                self.successful_build = True
+                self.review_available = True
                 self.repository.setText(str(self.project))
                 if result["changes"].strip():
                     self.output.appendPlainText("Local changes\n" + result["changes"])
@@ -1820,7 +2174,7 @@ class BuildDialog(AppDialog):
             getattr(self, "teammate", None) and self.teammate["config"]["role"] != "engineering"
         )
         if analysis and plan and result["ok"]:
-            self.successful_build = True
+            self.review_available = True
             self.approved_plan = ""
             self.status.setText(
                 "Analysis complete. Sources are cited in the result; no files were edited."
@@ -1839,7 +2193,9 @@ class BuildDialog(AppDialog):
             queue, run_id = self.execution_queue, self.run_id
             if not result["ok"] and queue and run_id:
                 queue.ledger.set_problem(run_id, result["text"])
-            if idle and queue and run_id:
+            if self.verification and self.verification != "passed" and queue and run_id:
+                queue.ledger.set_problem(run_id, STATUS[self.verification])
+            if idle and self.verification != "blocked" and queue and run_id:
                 queue.ledger.set_problem(
                     run_id, "Nothing was built. The agent replied without changing a file."
                 )
@@ -1857,11 +2213,8 @@ class BuildDialog(AppDialog):
                     self.window.notify("This build’s review is no longer open.")
 
             text = result["text"]
-            if idle:
-                text += (
-                    "\n\n**Nothing was built.** The agent replied without changing a file or "
-                    "running a command. Send the request again."
-                )
+            if idle and self.verification != "blocked":
+                text += "\n\n**Nothing was built.** The agent replied without changing a file."
             elif result["ok"] and not plan:
                 if result.get("git_note"):
                     text += "\n\n" + result["git_note"]
@@ -1875,6 +2228,14 @@ class BuildDialog(AppDialog):
                     else "No command results were recorded."
                 )
                 text += f"\n\n**Recorded command results**  \n{verification}"
+            row = self.window.agent_feed.status_row
+            if (
+                self.workspace == self.window.workspace_id
+                and row
+                and not plan
+                and self.verification
+            ):
+                row.checklist.verification(self.verification)
             self.window.finish_agent_response(
                 self.workspace,
                 text,
@@ -1883,7 +2244,10 @@ class BuildDialog(AppDialog):
                 open_changes=review_current_build if summary else None,
             )
             if (
-                summary
+                result["ok"]
+                and not plan
+                and not idle
+                and (summary or result.get("changed"))
                 and self.window.workspace_id == self.workspace
                 and not getattr(self, "bud", None)
                 and not getattr(self, "teammate", None)
@@ -1892,7 +2256,7 @@ class BuildDialog(AppDialog):
                 # of a browser panel the agent left open and empty.
                 def show_changes_now():
                     if self.generation == generation and not self.invalidated:
-                        self.open_review_panel()
+                        self.open_review_panel(preview=True)
 
                 QTimer.singleShot(0, show_changes_now)
             on_branch = result.get("workspace") == "branch"
@@ -1930,7 +2294,7 @@ class BuildDialog(AppDialog):
                 self.window.agent_feed.attach_card(BranchCard(result))
             if (
                 result["ok"]
-                and self.successful_build
+                and self.review_available
                 and not plan
                 and not on_branch
                 and self.window.workspace_id == self.workspace
@@ -1943,7 +2307,7 @@ class BuildDialog(AppDialog):
                 self.window.agent_feed.attach_card(DeliveryCard(self.delivery_review()))
             elif (
                 result["ok"]
-                and self.successful_build
+                and self.review_available
                 and not plan
                 and not summary
                 and not on_branch
@@ -1994,7 +2358,7 @@ class BuildDialog(AppDialog):
                 self.invalidated = True
                 self.cancel()
                 self.approved_plan = ""
-                self.successful_build = False
+                self.review_available = False
                 if self.review_dialog:
                     self.review_dialog.revoke()
                 self.status.setText(
@@ -2113,6 +2477,8 @@ class BuildDialog(AppDialog):
     def cancel(self):
         if not (self.pending or self.background_transition or self.clarification):
             return
+        if self.clarification and self.execution_queue and self.run_id:
+            self.execution_queue.ledger.discard_question(self.run_id, self.user, self.workspace)
         self.clear_question()
         self.start_button.setText("Start build")
         self.background_run = False
@@ -2157,15 +2523,14 @@ class BuildDialog(AppDialog):
         event.accept()
 
 
-def open_build(window, task="", *, bud=None):
+def open_build(window, task="", *, bud=None, model=None):
     from aedrova.desktop.projects import binding
 
     if task and binding(window).get("background_build"):
-        return (
-            start_background_build(window, task, bud=bud)
-            if bud
-            else start_background_build(window, task)
-        )
+        options = {"bud": bud} if bud else {}
+        if model:
+            options["model"] = model
+        return start_background_build(window, task, **options)
     existing = getattr(window, "build_dialog", None)
     if existing and existing.clarification and existing.workspace == window.workspace_id:
         existing.show()
@@ -2188,6 +2553,7 @@ def open_build(window, task="", *, bud=None):
             if task and not existing.pending:
                 existing.origin_channel = window.channel_id
                 existing.request.setPlainText(task)
+                existing.models.choose(model)
                 existing.request_toggle.setChecked(True)
             existing.show()
             existing.raise_()
@@ -2204,6 +2570,7 @@ def open_build(window, task="", *, bud=None):
         if not existing.job:
             existing.deleteLater()
     dialog = BuildDialog(window, task)
+    dialog.models.choose(model)
     dialog.bud = bud
     from aedrova.desktop.dots import shelf_rows
 
@@ -2213,18 +2580,26 @@ def open_build(window, task="", *, bud=None):
     return True
 
 
-def start_background_build(window, task, *, bud=None):
+def start_background_build(window, task, *, bud=None, model=None):
     from aedrova.desktop.execution import execution_queue
 
-    return (
-        execution_queue(window).submit(task, bud=bud)
-        if bud
-        else execution_queue(window).submit(task)
-    )
+    options = {"bud": bud} if bud else {}
+    if model:
+        options["model"] = model
+    return execution_queue(window).submit(task, **options)
 
 
 def _start_background_build(
-    window, task, *, teammate=None, bud=None, origin_channel=None, resume=None
+    window,
+    task,
+    *,
+    teammate=None,
+    bud=None,
+    origin_channel=None,
+    private=False,
+    resume=None,
+    model=None,
+    question=None,
 ):
     """A chat mention never opens a dialog or starts a second overlapping run."""
     from aedrova.desktop.projects import binding
@@ -2255,6 +2630,7 @@ def _start_background_build(
         existing.invalidate()
         existing = None
     dialog = existing or BuildDialog(window, task)
+    dialog.models.choose(model)
     dialog.teammate = teammate
     dialog.bud = bud
     window.build_dialog = dialog
@@ -2265,7 +2641,7 @@ def _start_background_build(
         dialog.repository.setText(saved["folder"])
     keep_iteration = False
     if (
-        dialog.successful_build
+        dialog.review_available
         and dialog.project
         and dialog.repository.text() == str(dialog.project)
     ):
@@ -2282,6 +2658,7 @@ def _start_background_build(
     dialog.background_settings = (saved["folder"], saved.get("provider", "codex"), True)
     dialog.background_run = True
     window.agent_clock.reset()
+    dialog.private_request = private
     dialog.origin_channel = origin_channel or window.channel_id
     window.activity_channel = dialog.origin_channel
     from aedrova.desktop.dots import shelf_rows
@@ -2299,10 +2676,16 @@ def _start_background_build(
     )
     dialog.hide()
     dialog.resume_session = resume
+    if question:
+        dialog.collection_cancelled = threading.Event()
+        dialog.review_available = False
+        dialog.project = None
+        dialog.show_question(question)
+        return True
     if resume:
         # A saved session carries on building: its plan is already in the conversation.
         dialog.approved_plan = "Resume the saved session."
-        dialog.successful_build = False
+        dialog.review_available = False
         dialog.project = None
         dialog.start(False)
     else:

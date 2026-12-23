@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -126,15 +127,25 @@ class ReviewPanel(QFrame):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setContentsMargins(24, 16, 14, 16)
-        header.setSpacing(10)
-        self.path_label = QLabel()
-        self.path_label.setTextFormat(Qt.TextFormat.RichText)
-        self.path_label.setMinimumWidth(80)
-        self.kind_label = label("", "muted")
-        self.counts_label = QLabel()
-        self.counts_label.setTextFormat(Qt.TextFormat.RichText)
+        self.tabs = QTabWidget()
+        self.tabs.tabBar().hide()
+        self.preview = None
+        outer = layout
+        outer.addWidget(self.tabs)
+        self.code_tab = QWidget()
+        self.tabs.addTab(self.code_tab, "Code")
+        layout = QVBoxLayout(self.code_tab)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        # Two quiet rows, as in the design: the panel's own tab with the totals, then the file.
+        bar = QHBoxLayout()
+        bar.setContentsMargins(16, 10, 12, 8)
+        bar.setSpacing(8)
+        self.tab_label = QLabel("Review")
+        self.tab_label.setObjectName("ReviewTab")
+        self.total_label = QLabel()
+        self.total_label.setTextFormat(Qt.TextFormat.RichText)
         self.previous_button = button("", "Previous file", "icon")
         self.position_label = label("", "muted")
         self.next_button = button("", "Next file", "icon")
@@ -143,15 +154,27 @@ class ReviewPanel(QFrame):
         assign(self.next_button, "chevron_right")
         for control in (self.previous_button, self.next_button, self.close_button):
             control.setFixedSize(28, 28)
-        header.addWidget(self.path_label, 1)
-        header.addWidget(self.kind_label)
-        header.addWidget(self.counts_label)
-        header.addSpacing(6)
-        header.addWidget(self.previous_button)
-        header.addWidget(self.position_label)
-        header.addWidget(self.next_button)
-        header.addWidget(self.close_button)
-        layout.addLayout(header)
+        bar.addWidget(self.tab_label)
+        bar.addWidget(self.total_label)
+        bar.addStretch(1)
+        bar.addWidget(self.previous_button)
+        bar.addWidget(self.position_label)
+        bar.addWidget(self.next_button)
+        bar.addWidget(self.close_button)
+        layout.addLayout(bar)
+        file_row = QHBoxLayout()
+        file_row.setContentsMargins(16, 4, 16, 10)
+        file_row.setSpacing(10)
+        self.path_label = QLabel()
+        self.path_label.setTextFormat(Qt.TextFormat.RichText)
+        self.path_label.setMinimumWidth(80)
+        self.kind_label = label("", "muted")
+        self.counts_label = QLabel()
+        self.counts_label.setTextFormat(Qt.TextFormat.RichText)
+        file_row.addWidget(self.path_label, 1)
+        file_row.addWidget(self.kind_label)
+        file_row.addWidget(self.counts_label)
+        layout.addLayout(file_row)
         self.top_rule = QFrame()
         self.top_rule.setFixedHeight(1)
         layout.addWidget(self.top_rule)
@@ -207,6 +230,16 @@ class ReviewPanel(QFrame):
     def show_review(self, review):
         self.review, self.index, self.cached, self.approved = review, 0, {}, False
         self.summary.setText(summary_line(review.changes))
+        tints = diff_tints(self.theme)
+        added = removed = 0
+        for change in review.changes:
+            plus, minus = change.line_counts()
+            added += plus or 0
+            removed += minus or 0
+        self.total_label.setText(
+            f'<span style="color:{tints["add_bar"]}">+{added}</span>&nbsp;&nbsp;'
+            f'<span style="color:{tints["remove_bar"]}">−{removed}</span>'
+        )
         self.status.setText("")
         self.approve_button.setText("Approve")
         self.approve_button.setEnabled(bool(review.changes))
@@ -312,7 +345,39 @@ class ReviewPanel(QFrame):
 
     # States
 
+    def show_app(self, project, entry):
+        from aedrova.desktop.appfilters import registry
+        from aedrova.desktop.build_preview import BuildPreview
+
+        self.clear_app()
+        app = QWidget()
+        layout = QVBoxLayout(app)
+        layout.setContentsMargins(0, 0, 0, 0)
+        close = button("×", "Close app preview", "icon")
+        close.clicked.connect(self.closed.emit)
+        layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
+        registry.hold("build-preview")
+        self.preview_view = BuildPreview(project, entry, app)
+        layout.addWidget(self.preview_view, 1)
+        self.preview = app
+        self.tabs.insertTab(0, app, "App")
+        self.tabs.tabBar().show()
+        self.tabs.setCurrentWidget(app)
+
+    def clear_app(self):
+        if self.preview is not None:
+            from aedrova.desktop.appfilters import registry
+
+            self.preview_view.release()
+            self.preview_view = None
+            self.tabs.removeTab(self.tabs.indexOf(self.preview))
+            self.preview.deleteLater()
+            self.preview = None
+            registry.release("build-preview")
+        self.tabs.tabBar().hide()
+
     def clear(self):
+        self.clear_app()
         self.review, self.index, self.cached, self.approved = None, 0, {}, False
         self.code.tints = []
         self.code.setPlainText("")

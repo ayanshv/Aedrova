@@ -122,7 +122,6 @@ class StepDots(QWidget):
 def build_setup(d, window):
     from aedrova.desktop.brand import BrandLockup
     from aedrova.desktop.icons import assign
-    from aedrova.desktop.onboarding_art import AuroraSurface
     from aedrova.desktop.zen_theme import resolve_theme
 
     d.setWindowTitle("Aedrova · Configure your Buds")
@@ -132,20 +131,36 @@ def build_setup(d, window):
     d.theme = resolve_theme(window.theme_mode)
     root = QVBoxLayout(d)
     root.setContentsMargins(0, 0, 0, 0)
-    d.surface = AuroraSurface()
+    d.surface = QFrame()
+    d.surface.setObjectName("BudSurface")
+    dark = d.theme.name == "dark"
+    canvas, ink = ("#212121", "#FAFAFA") if dark else ("#FFFFFF", "#101010")
+    d.surface.setStyleSheet(f"""
+        QFrame#BudSurface {{background:{canvas};}}
+        QPushButton#BudContinue {{background:{ink};color:{canvas};border:none;
+            border-radius:16px;padding:6px 12px;font-weight:600;}}
+        QPushButton#BudContinue:disabled {{background:#888;color:#EEE;}}
+        QPushButton#BudContinue:hover:enabled {{background:{"#DDD" if dark else "#333"};}}
+        QLineEdit#BudIntroName {{font-size:23px;font-weight:600;background:transparent;
+            color:{ink};border:1px solid #999;border-radius:12px;}}
+    """)
     root.addWidget(d.surface)
     outer = QVBoxLayout(d.surface)
-    outer.setContentsMargins(40, 28, 40, 24)
+    outer.setContentsMargins(18, 24, 18, 20)
     outer.setSpacing(14)
     toolbar = QHBoxLayout()
     toolbar.setSpacing(14)
-    toolbar.addWidget(BrandLockup(24, 15))
+    d.brand = BrandLockup(24, 15)
+    toolbar.addWidget(d.brand)
     toolbar.addStretch()
     d.dots = StepDots(d.surface)
     toolbar.addWidget(d.dots)
     d.new = button("New Bud")
     d.new.setObjectName("BudBack")
     d.new.clicked.connect(d.new_dot)
+    d.personal = button("My Bud")
+    d.personal.clicked.connect(d.edit_personal)
+    toolbar.addWidget(d.personal)
     toolbar.addWidget(d.new)
     outer.addLayout(toolbar)
     d.list = QListWidget(d)

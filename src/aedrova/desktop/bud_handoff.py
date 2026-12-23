@@ -32,8 +32,8 @@ QUIET = 420  # reduced motion: a fade in place, no travel
 HOLD_LIMIT = 2500  # it waits at its spot this long at most for its message to arrive
 START_SIZE = 112
 # Where a message row draws its author (conversation.py): from the row's left and top.
-AVATAR_LEFT, AVATAR_ROW_TOP, AVATAR_SIZE = 28, 14, 34
-INTRO_ROW = 149  # an introduction message (141, it wraps to a fixed width) and the space below it
+AVATAR_LEFT, AVATAR_ROW_TOP, AVATAR_SIZE = 28, 14, 28
+INTRO_ROW = 149 + 32  # Introduction, spacing and date line.
 ARC = 0.16  # how far the path lifts, as a share of the distance travelled
 
 
@@ -159,7 +159,22 @@ class Glide(QWidget):
         painter.setOpacity(1.0)
 
 
-def glide(window, row):
+def extra_text_height(view, text):
+    """Extra height relative to the two-line introduction."""
+    from aedrova.desktop.conversation import TWO_LINES_HEIGHT
+    from aedrova.desktop.state import Message
+
+    delegate = view.itemDelegate()
+    document = getattr(delegate, "document", None)
+    if document is None:
+        return 0
+    message = Message("intro", "", "", "", text)
+    return max(
+        0, document(message, view.viewport().width() - 94).size().height() - TWO_LINES_HEIGHT
+    )
+
+
+def glide(window, row, text=""):
     view = getattr(window, "messages", None)
     if view is None or not window.isVisible():
         return None
@@ -167,7 +182,8 @@ def glide(window, row):
     top_left = area.mapTo(window, area.rect().topLeft())
     rect = QRectF(top_left.x(), top_left.y(), area.width(), area.height())
     start = QPointF(rect.center())
-    end = QPointF(rect.left() + AVATAR_LEFT + AVATAR_SIZE / 2, landing_y(rect))
+    extra = extra_text_height(view, text) if text else 0
+    end = QPointF(rect.left() + AVATAR_LEFT + AVATAR_SIZE / 2, landing_y(rect) - extra)
     return Glide(window, row, start, end, reduced=motion.reduced())
 
 
@@ -204,7 +220,7 @@ def play_handoff(window, row, owner_first_name):
         owner_first_name, row["name"], SPECIALTIES[look].label, connected_names(row)
     )
     avatar = {"appearance": look, "color": row.get("color", "")}
-    arrival = glide(window, row)
+    arrival = glide(window, row, text)
 
     def arrived():
         if arrival is not None and isValid(arrival):

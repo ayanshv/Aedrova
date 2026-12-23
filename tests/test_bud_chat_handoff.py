@@ -237,6 +237,7 @@ def test_reopened_chat_shows_finished_task_handoff(qtbot, tmp_path, monkeypatch)
         reopened.rows.itemAt(i).widget()
         for i in range(reopened.rows.count())
         if reopened.rows.itemAt(i).widget() is not view
+        and type(reopened.rows.itemAt(i).widget()).__name__ == "Message"
     ]
     assert len(bodies) == 2
 

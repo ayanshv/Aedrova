@@ -8,12 +8,17 @@ from PySide6.QtGui import QImageReader, QPixmap
 from aedrova.identity.file_policy import TEXT, inspect_file
 
 
+def previewable(name):
+    """Images and plain text are fetched; text shows as a one-row chip, images as a preview."""
+    return Path(name).suffix.lower() in ({".png", ".jpg", ".jpeg"} | set(TEXT))
+
+
 def preview_height(name):
     suffix = Path(name).suffix.lower()
     if suffix in {".png", ".jpg", ".jpeg"}:
         return 170
     if suffix in TEXT:
-        return 112
+        return 58  # a file is one quiet row; open it for the text
     return 58
 
 
@@ -49,7 +54,7 @@ class AttachmentPreviews(QObject):
                 not identifier
                 or identifier in self.cache
                 or identifier in self.pending
-                or preview_height(name) == 58
+                or not previewable(name)
             ):
                 continue
             self.pending.add(identifier)

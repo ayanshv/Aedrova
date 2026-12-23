@@ -330,15 +330,15 @@ class TeamSection(QFrame):
         self.window = window
         self.setObjectName("TeamSection")
         column = QVBoxLayout(self)
-        column.setContentsMargins(8, 4, 8, 8)
-        column.setSpacing(4)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(2)
         header = QHBoxLayout()
-        header.setContentsMargins(2, 0, 0, 0)
+        header.setContentsMargins(10, 0, 0, 0)
         self.title = label("AI teammates", "section")
         header.addWidget(self.title)
         header.addStretch()
         add = button("+", "Create or manage AI teammates", "icon")
-        add.setFixedSize(24, 24)
+        add.setFixedSize(28, 28)
         from aedrova.desktop.ai_teammates import open_teammates
 
         add.clicked.connect(lambda: open_teammates(window))

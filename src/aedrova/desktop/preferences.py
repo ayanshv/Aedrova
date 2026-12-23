@@ -28,8 +28,8 @@ class SettingsDialog(AppDialog):
         self.window = window
         self.scope = scope
         self.setWindowTitle("Aedrova · Settings")
-        self.setMinimumSize(720, 540)
-        self.resize(820, 600)
+        self.setMinimumSize(860, 600)
+        self.resize(1000, 700)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -46,6 +46,13 @@ class SettingsDialog(AppDialog):
             else "Your preferences, across workspaces.",
         )
         outer.addWidget(self.view, 1)
+        if user:
+            profile = account.snapshot.get("user_profile", {})
+            self.view.set_account(
+                profile.get("display_name")
+                or (getattr(user, "user_metadata", None) or {}).get("full_name", ""),
+                getattr(user, "email", "") or "",
+            )
 
         columns = []
         self.text_size_boxes = []
@@ -89,21 +96,42 @@ class SettingsDialog(AppDialog):
             shown_name = profile.get("display_name") or (
                 getattr(self.user, "user_metadata", None) or {}
             ).get("full_name", "")
-            layout.addWidget(label(shown_name or "Your name", "title"))
-            layout.addWidget(label(getattr(self.user, "email", None) or "Google account"))
+            from aedrova.desktop.profile import open_profile_editor
+            from aedrova.desktop.settings_rows import ValueRow, row_group
+
             mine_rows = [
                 m
                 for m in account.snapshot.get("members", [])
                 if str(m.get("user_id")) == str(self.user.id)
             ]
+            self.name = QLineEdit(shown_name)
+            self.name.setPlaceholderText("Your display name")
+            self.name.setAccessibleName("Display name")
+            self.name.setMaxLength(80)
+            self.save = button("Save name", role="outline")
+            self.save.clicked.connect(self.save_name)
+            name_box = QWidget()
+            name_row = QHBoxLayout(name_box)
+            name_row.setContentsMargins(0, 0, 0, 0)
+            name_row.addWidget(self.name)
+            name_row.addWidget(self.save)
+            full_profile = button("Edit", role="outline")
+            full_profile.setAccessibleName("Edit full profile")
+            full_profile.clicked.connect(lambda: open_profile_editor(window))
+            count = len(mine_rows)
             layout.addWidget(
-                label(
-                    "Member of "
-                    + str(len(mine_rows))
-                    + (" workspace" if len(mine_rows) == 1 else " workspaces")
-                    + ". Signed in with Google.",
-                    "muted",
-                    wrap=True,
+                row_group(
+                    [
+                        ValueRow("Display name", "How teammates see you", name_box),
+                        ValueRow(
+                            "Sign-in",
+                            (getattr(self.user, "email", None) or "Google account")
+                            + " · member of "
+                            + str(count)
+                            + (" workspace" if count == 1 else " workspaces"),
+                        ),
+                        ValueRow("Full profile", "Photo, username and language", full_profile),
+                    ]
                 )
             )
             layout.addWidget(
@@ -113,24 +141,6 @@ class SettingsDialog(AppDialog):
                     wrap=True,
                 )
             )
-            row = QHBoxLayout()
-            self.name = QLineEdit(
-                account.snapshot.get("user_profile", {}).get("display_name")
-                or (getattr(self.user, "user_metadata", None) or {}).get("full_name", "")
-            )
-            self.name.setPlaceholderText("Your display name")
-            self.name.setAccessibleName("Display name")
-            self.name.setMaxLength(80)
-            from aedrova.desktop.profile import open_profile_editor
-
-            full_profile = button("Edit full profile…", role="outline")
-            full_profile.clicked.connect(lambda: open_profile_editor(window))
-            layout.addWidget(full_profile)
-            self.save = button("Save name", role="outline")
-            self.save.clicked.connect(self.save_name)
-            row.addWidget(self.name, 1)
-            row.addWidget(self.save)
-            layout.addLayout(row)
         layout = section(
             "appearance", "Appearance", "Choose a comfortable way to work.", "appearance"
         )
@@ -142,17 +152,9 @@ class SettingsDialog(AppDialog):
         self.appearance.currentIndexChanged.connect(
             lambda: window.set_theme(self.appearance.currentData())
         )
-        layout.addWidget(label("Theme", "muted"))
-        layout.addWidget(self.appearance)
-        layout.addWidget(
-            label(
-                "System default follows your Mac or Windows light and dark setting.",
-                "muted",
-                wrap=True,
-            )
-        )
-        layout.addWidget(label("Message text size", "muted"))
-        layout.addWidget(text_size_box())
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
+        text_size = text_size_box()
         self.clock_format = ChoiceBox()
         self.clock_format.setAccessibleName("Time format")
         for text, value in (("System default", "system"), ("12-hour", "12h"), ("24-hour", "24h")):
@@ -166,8 +168,19 @@ class SettingsDialog(AppDialog):
             window.apply_message_preferences()
 
         self.clock_format.currentIndexChanged.connect(change_clock)
-        layout.addWidget(label("Time format", "muted"))
-        layout.addWidget(self.clock_format)
+        layout.addWidget(
+            row_group(
+                [
+                    ValueRow(
+                        "Theme",
+                        "System default follows your Mac or Windows light and dark setting.",
+                        self.appearance,
+                    ),
+                    ValueRow("Message text size", "How large messages read", text_size),
+                    ValueRow("Time format", "How times of day read in messages", self.clock_format),
+                ]
+            )
+        )
         layout.addStretch(1)
         layout = section(
             "accessibility",
@@ -175,16 +188,29 @@ class SettingsDialog(AppDialog):
             "Motion and transparency adapt throughout Aedrova.",
             "permission_auto",
         )
-        self.motion = QCheckBox("Reduce motion")
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
+        self.motion = QCheckBox()
+        self.motion.setAccessibleName("Reduce motion")
         self.motion.setChecked(window.user_reduced_motion)
         self.motion.toggled.connect(window.reduce_motion_action.setChecked)
-        layout.addWidget(self.motion)
-        self.transparency = QCheckBox("Reduce transparency")
+        self.transparency = QCheckBox()
+        self.transparency.setAccessibleName("Reduce transparency")
         self.transparency.setChecked(window.reduced_transparency)
         self.transparency.toggled.connect(window.reduce_transparency_action.setChecked)
-        layout.addWidget(self.transparency)
-        layout.addWidget(label("Message text size", "muted"))
-        layout.addWidget(text_size_box())
+        layout.addWidget(
+            row_group(
+                [
+                    ValueRow("Reduce motion", "Fewer animations throughout the app", self.motion),
+                    ValueRow(
+                        "Reduce transparency",
+                        "Solid surfaces instead of see-through ones",
+                        self.transparency,
+                    ),
+                    ValueRow("Message text size", "How large messages read", text_size_box()),
+                ]
+            )
+        )
         layout.addWidget(
             label(
                 "Buttons, messages and fields are labelled for screen readers such as "
@@ -198,8 +224,6 @@ class SettingsDialog(AppDialog):
             "messages", "Messages", "How messages look and how you send them.", "context"
         )
         self.text_size = text_size_box()
-        layout.addWidget(label("Message text size", "muted"))
-        layout.addWidget(self.text_size)
         self.send_key = ChoiceBox()
         self.send_key.setAccessibleName("Send messages with")
         self.send_key.addItem("Enter (Shift+Enter adds a line)", False)
@@ -213,8 +237,16 @@ class SettingsDialog(AppDialog):
             window.apply_message_preferences()
 
         self.send_key.currentIndexChanged.connect(change_send_key)
-        layout.addWidget(label("Send messages with", "muted"))
-        layout.addWidget(self.send_key)
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
+        layout.addWidget(
+            row_group(
+                [
+                    ValueRow("Message text size", "How large messages read", self.text_size),
+                    ValueRow("Send messages with", "The key that sends a message", self.send_key),
+                ]
+            )
+        )
         layout.addStretch(1)
         layout = section(
             "notifications",
@@ -243,14 +275,18 @@ class SettingsDialog(AppDialog):
         self.editor.currentTextChanged.connect(
             lambda value: window.settings.setValue("editor", value)
         )
-        layout.addWidget(label("Open project files with", "muted"))
-        layout.addWidget(self.editor)
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
         layout.addWidget(
-            label(
-                "Used whenever Aedrova opens a file or folder from a project, a build or an "
-                "agent’s work.",
-                "muted",
-                wrap=True,
+            row_group(
+                [
+                    ValueRow(
+                        "Open project files with",
+                        "Used whenever Aedrova opens a file or folder from a project, a build "
+                        "or an agent’s work.",
+                        self.editor,
+                    )
+                ]
             )
         )
         layout.addStretch(1)
@@ -261,10 +297,14 @@ class SettingsDialog(AppDialog):
             "context",
         )
         from aedrova.desktop.localization import show_language_settings
+        from aedrova.desktop.settings_rows import ValueRow, row_group
 
-        languages = button("Manage languages", role="outline")
+        languages = button("Manage", role="outline")
+        languages.setAccessibleName("Manage languages")
         languages.clicked.connect(lambda: show_language_settings(window))
-        layout.addWidget(languages)
+        layout.addWidget(
+            row_group([ValueRow("Languages", "Reading, writing and translation", languages)])
+        )
         layout.addStretch(1)
         if self.user:
             layout = section(
@@ -274,18 +314,33 @@ class SettingsDialog(AppDialog):
                 "permission_ask",
                 "Privacy",
             )
-            privacy = button("Review data controls…", role="outline")
+            from aedrova.desktop.settings_rows import ValueRow, row_group
+
+            privacy = button("Review", role="outline")
             privacy.setAccessibleName("Review Aedrova data and AI privacy controls")
             privacy.clicked.connect(
                 lambda: QDesktopServices.openUrl(QUrl("https://aedrova.com/data-controls"))
             )
-            layout.addWidget(privacy)
-            self.share_typing = QCheckBox("Let teammates see when I’m typing")
+            self.share_typing = QCheckBox()
+            self.share_typing.setAccessibleName("Let teammates see when I’m typing")
             self.share_typing.setChecked(window.settings.value("shareTyping", True, type=bool))
             self.share_typing.toggled.connect(
                 lambda checked: window.settings.setValue("shareTyping", checked)
             )
-            layout.addWidget(self.share_typing)
+            layout.addWidget(
+                row_group(
+                    [
+                        ValueRow(
+                            "Data controls", "Review what reaches AI, export or delete", privacy
+                        ),
+                        ValueRow(
+                            "Typing indicator",
+                            "Let teammates see when I’m typing",
+                            self.share_typing,
+                        ),
+                    ]
+                )
+            )
         if team:
             self.build_workspace_sections(section)
             from aedrova.desktop.bud_connectors import open_connectors
@@ -299,7 +354,11 @@ class SettingsDialog(AppDialog):
             )
             connectors = button("Manage connectors…", role="outline")
             connectors.clicked.connect(lambda: open_connectors(window))
-            layout.addWidget(connectors)
+            from aedrova.desktop.settings_rows import ValueRow, row_group
+
+            layout.addWidget(
+                row_group([ValueRow("Connectors", "Tools each Bud may use", connectors)])
+            )
         self.billing_origin = application_origin()
         if team:
             layout = section(
@@ -360,28 +419,42 @@ class SettingsDialog(AppDialog):
         layout = section(
             "support", "Help & support", "Get help from the Aedrova team.", "smile", "Support"
         )
-        guide = button("Show the workspace guide", role="outline")
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
+        guide = button("Show", role="outline")
+        guide.setAccessibleName("Show the workspace guide")
         guide.clicked.connect(self.replay_guide)
-        layout.addWidget(guide)
+        support_rows = [ValueRow("Workspace guide", "Replay the first-run tour", guide)]
         for caption, url in (
             ("Help center", "https://aedrova.com/support"),
             ("Contact support", "mailto:contact@aedrova.com"),
             ("Privacy policy", "https://aedrova.com/privacy"),
             ("Terms of service", "https://aedrova.com/terms"),
         ):
-            action = button(caption, role="outline")
+            action = button("Open", role="outline")
+            action.setAccessibleName(caption)
             action.clicked.connect(
                 lambda checked=False, target=url: QDesktopServices.openUrl(QUrl(target))
             )
-            layout.addWidget(action)
+            support_rows.append(ValueRow(caption, "", action))
+        layout.addWidget(row_group(support_rows))
         layout.addStretch(1)
         from aedrova import __version__
 
         layout = section("about", "About Aedrova", "Your team, plus Agents", "spaces", "Support")
-        layout.addWidget(label("Version " + __version__, "muted"))
-        website = button("Visit aedrova.com", role="outline")
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
+        website = button("Visit", role="outline")
+        website.setAccessibleName("Visit aedrova.com")
         website.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://aedrova.com")))
-        layout.addWidget(website)
+        layout.addWidget(
+            row_group(
+                [
+                    ValueRow("Version", __version__),
+                    ValueRow("Website", "aedrova.com", website),
+                ]
+            )
+        )
         layout.addStretch(1)
         if team and scope == "workspace":
             self.view.show_section("overview")
@@ -432,19 +505,20 @@ class SettingsDialog(AppDialog):
         layout = section(
             "overview", "Overview", "Who and what this workspace is.", "spaces", "Workspace"
         )
-        layout.addWidget(label(window.workspace.name, "heading"))
-        for caption, value in (
-            ("Your role", (mine.get("role") or "member").title()),
-            ("Members", str(len(members))),
-        ):
-            row = QHBoxLayout()
-            row.addWidget(label(caption, "muted"))
-            row.addStretch(1)
-            row.addWidget(label(value))
-            layout.addLayout(row)
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
         everything = button("Channels, invitations and access…", role="outline")
         everything.clicked.connect(self.workspace_settings)
-        layout.addWidget(everything)
+        layout.addWidget(
+            row_group(
+                [
+                    ValueRow("Workspace", window.workspace.name),
+                    ValueRow("Your role", (mine.get("role") or "member").title()),
+                    ValueRow("Members", str(len(members))),
+                    ValueRow("Access", "Manage the workspace", everything),
+                ]
+            )
+        )
         layout.addStretch(1)
 
         layout = section(
@@ -453,10 +527,21 @@ class SettingsDialog(AppDialog):
         self.invite_button = button("Invite teammates…", role="primary")
         self.invite_button.setEnabled(self.is_admin and connected)
         self.invite_button.clicked.connect(self.open_invites)
-        layout.addWidget(self.invite_button)
-        manage = button("Manage members and roles…", role="outline")
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
+        manage = button("Manage", role="outline")
+        manage.setAccessibleName("Manage members and roles")
         manage.clicked.connect(self.workspace_settings)
-        layout.addWidget(manage)
+        layout.addWidget(
+            row_group(
+                [
+                    ValueRow(
+                        "Invite teammates", "Send a join code or invitation", self.invite_button
+                    ),
+                    ValueRow("Members and roles", "Change who can do what", manage),
+                ]
+            )
+        )
         if not self.is_admin:
             layout.addWidget(label("Only owners and admins can invite people.", "muted", wrap=True))
         layout.addStretch(1)
@@ -475,23 +560,31 @@ class SettingsDialog(AppDialog):
             ),
             {},
         )
-        layout.addWidget(label("Agent name", "muted"))
         self.agent_name = QLineEdit(preference.get("nickname", ""))
         self.agent_name.setMaxLength(32)
         self.agent_name.setAccessibleName("Agent nickname")
-        layout.addWidget(self.agent_name)
-        layout.addWidget(label("Agent", "muted"))
         self.agent_provider = CodingProviderChoice()
         self.agent_provider.setAccessibleName("Aedrova agent")
         index = self.agent_provider.findData(preference.get("provider", "auto"))
         self.agent_provider.setCurrentIndex(
             index if index >= 0 else self.agent_provider.findData("auto")
         )
-        layout.addWidget(self.agent_provider)
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
         self.save_agent = button("Save agent", role="primary")
         self.save_agent.setEnabled(self.is_admin and connected)
         self.save_agent.clicked.connect(self.save_agent_preferences)
-        layout.addWidget(self.save_agent)
+        layout.addWidget(
+            row_group(
+                [
+                    ValueRow("Agent name", "What your team calls it", self.agent_name),
+                    ValueRow("Agent", "The coding agent behind it", self.agent_provider),
+                    ValueRow(
+                        "Save changes", "Applies to everyone in this workspace", self.save_agent
+                    ),
+                ]
+            )
+        )
         if not self.is_admin:
             layout.addWidget(
                 label("Only owners and admins can change the agent.", "muted", wrap=True)
@@ -507,7 +600,9 @@ class SettingsDialog(AppDialog):
         slack = button("Import from Slack…", role="outline")
         slack.setEnabled(self.is_admin and connected)
         slack.clicked.connect(self.open_history)
-        layout.addWidget(slack)
+        from aedrova.desktop.settings_rows import ValueRow, row_group
+
+        layout.addWidget(row_group([ValueRow("Slack", "Import channels and messages", slack)]))
         layout.addStretch(1)
 
     def open_invites(self):

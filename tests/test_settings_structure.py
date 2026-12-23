@@ -71,3 +71,22 @@ def test_workspace_tool_links_require_current_authorized_workspace(qtbot, tmp_pa
     account.open_workspace_tool(lambda: opened.append(window.workspace_id))
     assert opened == ["w"]
     assert "Refresh your workspace access" in account.status.text()
+
+
+def test_settings_groups_follow_the_reference_order(qtbot, tmp_path):
+    from test_connected import setup
+
+    window, _ = setup(qtbot, tmp_path)
+    window.show_settings(scope="workspace")
+    view = window.preferences_dialog.view
+    heads = [view.navigation.itemAt(i).widget() for i in range(view.navigation.count())]
+    names = [
+        w.text()
+        for w in heads
+        if w is not None
+        and w.objectName() != "SettingsNavButton"
+        and hasattr(w, "text")
+        and w.text() in ("Account", "Workspace", "Codebase", "Integrations")
+    ]
+    assert names == [n for n in ("Account", "Workspace", "Codebase", "Integrations") if n in names]
+    assert names[:3] == ["Account", "Workspace", "Codebase"]

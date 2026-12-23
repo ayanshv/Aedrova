@@ -1,0 +1,330 @@
+"""The composer displays models offered by the signed-in workspace's gateway."""
+
+from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QApplication, QSizePolicy
+
+from aedrova.agents.managed import ManagedClient, application_ai_origin
+from aedrova.desktop.controls import ChoiceBox
+from aedrova.desktop.jobs import deliver
+
+AUTO = ("codex", "auto")
+USAGE_WARNING = "This model uses more of your seat’s AI allowance."
+PICKER_HINT = "Choose the model for the next Aedrova request."
+FREE_HINT = "On Free, Aedrova Auto uses Claude Haiku 5.5 for every request."
+AUTO_HINT = (
+    "Auto prefers Balanced for chat and Flagship for builds and research. "
+    "It only picks models your workspace allows."
+)
+
+
+class ModelPicker(ChoiceBox):
+    fit_popup_labels = True
+
+    def __init__(self):
+        super().__init__()
+        self.preferences = None
+        self.setObjectName("ComposerModelPicker")
+        self.setAccessibleName("Main agent model")
+        self.setProperty("anchorTooltip", True)
+        self.setToolTipDuration(4000)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(36)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumContentsLength(13)
+        self.setMinimumHeight(30)
+        self.setFixedHeight(30)
+        self.currentIndexChanged.connect(self._update_usage_hint)
+        self.activated.connect(self._show_usage_warning)
+        self.set_catalog([])
+
+    def read_list(self, name):
+        if not self.preferences:
+            return []
+        settings, prefix = self.preferences
+        data = settings.value(prefix + name, [])
+        return list(data) if isinstance(data, list) else []
+
+    def write_list(self, name, items):
+        if self.preferences:
+            settings, prefix = self.preferences
+            settings.setValue(prefix + name, items)
+
+    def set_catalog(self, rows, *, auto_only=False):
+        if hasattr(self, "panel") and self.panel is not None:
+            self.panel.close()
+        previous = self.currentData()
+        old_effort = getattr(self, "effort", None)
+        self.effort = None
+        rows = (
+            []
+            if auto_only
+            else [
+                {"vendor": "Anthropic" if row.get("provider") == "claude_code" else "OpenAI", **row}
+                for row in rows
+            ]
+        )
+        explanation = (
+            AUTO_HINT
+            if any(row.get("tier") for row in rows)
+            else ("Auto uses your workspace’s default model. Pick another for your next request.")
+        )
+        self.rows = [{"description": FREE_HINT if auto_only else explanation}, *rows]
+        self.clear()
+        auto = (
+            AUTO
+            if not rows or any(row["provider"] == "codex" for row in rows)
+            else (rows[0]["provider"], "auto")
+        )
+        self.addItem("Aedrova Auto", auto)
+        for row in rows:
+            self._add_model(row["label"], (row["provider"], row["id"]), row.get("high_usage"))
+        self.setCurrentIndex(max(0, self._index(previous)))
+        self.setVisible(bool(rows) or auto_only)
+        parent = self.parentWidget()
+        if parent and parent.objectName() == "Composer" and hasattr(parent, "send"):
+            parent.update_mention_label()
+        self.setEnabled(not auto_only)
+        self._update_usage_hint()
+        if old_effort in self.rows[self.currentIndex()].get("reasoning_efforts", []):
+            self.effort = old_effort
+
+    def sizeHint(self):  # noqa: N802
+        text = self.currentText().split(" · ")[0]
+        return QSize(min(216, self.fontMetrics().horizontalAdvance(text) + 62), 30)
+
+    def minimumSizeHint(self):  # noqa: N802
+        return QSize(36, 30)
+
+    def paintEvent(self, event):  # noqa: N802
+        from aedrova.desktop.icons import icon
+        from aedrova.desktop.model_panel import colors, model_icon
+
+        t = colors(self)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.isEnabled() and (self.underMouse() or self.hasFocus()):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(t.hover))
+            painter.drawRoundedRect(self.rect(), 8, 8)
+        color = t.secondary if self.isEnabled() else t.muted
+        painter.setPen(QColor(color))
+        font = self.font()
+        font.setPixelSize(13)
+        font.setWeight(font.Weight.Medium)
+        painter.setFont(font)
+        mark = model_icon(self, self.currentIndex(), t)
+        gap = 22 if not mark.isNull() else 0
+        available = self.width() - 32 - gap
+        label = self.currentText().split(" · ")[0]
+        metrics = painter.fontMetrics()
+        if self.currentIndex() == 0 and metrics.horizontalAdvance(label) > available:
+            label = "Auto"
+        if available >= metrics.horizontalAdvance("Auto"):
+            text = metrics.elidedText(label, Qt.TextElideMode.ElideRight, available)
+            x = self.width() - 23 - metrics.horizontalAdvance(text)
+            mark.paint(painter, x - gap, 7, 16, 16)
+            painter.drawText(
+                self.rect().adjusted(x, 0, -23, 0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                text,
+            )
+        else:
+            mark.paint(painter, max(0, (self.width() - 36) // 2), 7, 16, 16)
+        icon("chevron", color).paint(painter, self.width() - 21, 8, 14, 14)
+
+    def wheelEvent(self, event):  # noqa: N802
+        # A stray scroll over the composer must never change the next request's model.
+        if getattr(self, "panel", None) and self.panel.isVisible():
+            self.panel.models.wheelEvent(event)
+        else:
+            event.ignore()
+
+    def showPopup(self):  # noqa: N802
+        if not self.isEnabled() or not self.count():
+            return
+        from aedrova.desktop.model_panel import ModelPanel
+
+        if not hasattr(self, "panel"):
+            self.panel = ModelPanel(self)
+        panel = self.panel
+        panel.restyle()
+        panel.search.clear()
+        panel.filter("")
+        screen = self.screen().availableGeometry()
+        panel.resize(min(400, screen.width()), min(476, screen.height()))
+        anchor = self.mapToGlobal(self.rect().topRight())
+        x = max(
+            screen.left(), min(anchor.x() + 20 - panel.width(), screen.right() - panel.width() + 1)
+        )
+        y = anchor.y() - panel.height() + 17
+        if y < screen.top():
+            y = min(anchor.y() + self.height() - 10, screen.bottom() - panel.height() + 1)
+        panel.move(x, y)
+        panel.show()
+        if panel.models.currentItem():
+            panel.models.scrollToItem(panel.models.currentItem())
+        panel.search.setFocus()
+
+    def _add_model(self, label, model, high_usage=False):
+        family = model[1].casefold().split("-")
+        high_usage = high_usage is True or "astra" in family or "fable" in family
+        self.addItem(label + (" · High usage" if high_usage else ""), model)
+        if high_usage:
+            self.setItemData(self.count() - 1, USAGE_WARNING, Qt.ItemDataRole.ToolTipRole)
+
+    def _update_usage_hint(self):
+        tips = getattr(QApplication.instance(), "aedrova_tooltips", None)
+        if tips and tips.owner is self:
+            tips.hide()
+        self.effort = None
+        warning = self.currentData(Qt.ItemDataRole.ToolTipRole)
+        self.updateGeometry()
+        if self.currentIndex() == 0:
+            hint = self.rows[0]["description"]
+            self.setAccessibleDescription(hint)
+            self.setToolTip(hint)
+            return
+        self.setAccessibleDescription(warning or self.currentText())
+        self.setToolTip(
+            warning
+            or (
+                self.currentText()
+                if self.currentIndex() > 0
+                else PICKER_HINT
+                if self.isEnabled()
+                else FREE_HINT
+            )
+        )
+
+    def _show_usage_warning(self, index):
+        warning = self.itemData(index, Qt.ItemDataRole.ToolTipRole)
+        if warning and self.isVisible():
+            from aedrova.desktop.model_panel import colors
+            from aedrova.desktop.tooltips import install_tooltips
+
+            install_tooltips().show_text(
+                self, warning, colors(self), self.mapToGlobal(self.rect().center())
+            )
+
+    def _index(self, value):
+        # Qt compares Python tuple objects by identity on some platforms.
+        return next((i for i in range(self.count()) if self.itemData(i) == value), -1)
+
+    def choose(self, model):
+        if not model:
+            self.setCurrentIndex(0)
+            return
+        index = self._index(model[:2])
+        if index < 0:
+            if not self.isEnabled() or any(r.get("vendor") for r in self.rows):
+                raise ValueError("Choose an available workspace model.")
+            self.rows.append({})
+            self._add_model(model[1], model[:2])
+            index = self.count() - 1
+            self.show()
+        self.setCurrentIndex(index)
+        self.effort = model[2] if len(model) > 2 else None
+
+    def selection(self):
+        if self.isHidden():
+            return None
+        return (*self.currentData(), self.effort) if self.effort else self.currentData()
+
+
+class CatalogSignal(QObject):
+    ready = Signal(object)
+
+
+class CatalogJob(QRunnable):
+    def __init__(self, origin, service, workspace):
+        super().__init__()
+        self.origin, self.service, self.workspace = origin, service, workspace
+        self.signal = CatalogSignal()
+
+    def run(self):
+        service = None
+        try:
+            service = self.service.fork_for_context()
+            _, _, token, user = service.realtime_credentials()
+            if str(service.user.id) != user:
+                raise PermissionError("The account changed.")
+            catalog = ManagedClient(self.origin, token).models(self.workspace)
+            if catalog.get("catalog_version", 1) != 1 or not isinstance(catalog.get("items"), list):
+                raise ValueError("Unsupported model catalog")
+            rows = [
+                row
+                for row in catalog.get("items", [])
+                if isinstance(row, dict)
+                and row.get("provider") in ("codex", "claude_code")
+                and all(isinstance(row.get(key), str) and row[key] for key in ("id", "label"))
+            ]
+            payload = rows, catalog.get("auto_only") is True, catalog.get("catalog_version", 0)
+        except Exception:
+            payload = None
+        finally:
+            if service:
+                service.close_context()
+        deliver(self.signal.ready, payload)
+
+
+def sync(window, *, force=False):
+    account = getattr(window, "account_dialog", None)
+    user = window.current_user()
+    service = getattr(account, "service", None)
+    try:
+        origin = application_ai_origin()
+    except ValueError:
+        origin = None
+    scope = (
+        (origin, id(service), str(user.id), window.workspace_id)
+        if origin and user and service
+        else None
+    )
+    if not force and scope == getattr(window, "_model_catalog_scope", None):
+        return
+    changed = scope != getattr(window, "_model_catalog_scope", None)
+    window._model_catalog_scope = scope
+    refresh = object()
+    window._model_catalog_refresh = refresh
+    if changed or not scope:
+        window.model_catalog_version = 0
+        window.model_catalog = []
+        window.model_auto_only = False
+        for composer in window.all_composers():
+            composer.models.set_catalog([])
+    if not scope:
+        return
+
+    def received(payload):
+        if window._model_catalog_refresh is not refresh:
+            return
+        window._model_catalog_job = None
+        if payload is None:
+            window._model_catalog_scope = None
+            window.notify(
+                "Model choices could not refresh. Check your connection and workspace access."
+            )
+            return
+        rows, auto_only, window.model_catalog_version = payload
+        window.model_catalog = rows
+        window.model_auto_only = auto_only
+        for composer in window.all_composers():
+            if getattr(window, "settings", None):
+                composer.models.preferences = (
+                    window.settings,
+                    f"modelPicker/{scope[2]}/{scope[3]}/",
+                )
+            composer.models.set_catalog(rows, auto_only=auto_only)
+        dialog = getattr(window, "build_dialog", None)
+        if (
+            dialog
+            and getattr(dialog, "workspace", None) == window.workspace_id
+            and not dialog.pending
+        ):
+            dialog.models.set_catalog(rows, auto_only=auto_only)
+
+    job = CatalogJob(origin, service, window.workspace_id)
+    job.signal.ready.connect(received)
+    window._model_catalog_job = job
+    QThreadPool.globalInstance().start(job)
