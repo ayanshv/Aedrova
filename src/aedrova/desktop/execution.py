@@ -4,15 +4,16 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Slot
+from PySide6.QtCore import QObject, QSettings, QTimer, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QListWidget, QPlainTextEdit, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QListWidget, QPlainTextEdit, QVBoxLayout
 
 from aedrova.agents.context import authorize
 from aedrova.agents.ledger import RunLedger
 from aedrova.desktop.controls import AppDialog
 from aedrova.desktop.dialog_frame import actions, frame
 from aedrova.desktop.dialogs import button, label
+from aedrova.desktop.plain_errors import plain_error
 from aedrova.desktop.projects import binding
 
 
@@ -51,6 +52,8 @@ class ExecutionQueue(QObject):
             self.dialog.details.clear()
             self.dialog.list.clear()
             self.dialog.close()
+        if getattr(self.window, "build_page", None) is not None:
+            self.window.build_page.signed_out()
 
     def identity(self):
         user = self.window.current_user()
@@ -237,161 +240,44 @@ class ExecutionQueue(QObject):
         self.dialog.show()
 
 
-class RunHistory(AppDialog):
-    def __init__(self, queue):
-        super().__init__(queue.window)
-        self.queue = queue
-        self.user, self.workspace = queue.identity(), queue.window.workspace_id
-        self.setObjectName("BuildsWindow")
-        self.setWindowTitle("Aedrova · Builds")
-        self.resize(720, 600)
-        layout = QVBoxLayout(self)
-        frame(layout)
-        layout.addWidget(label("Builds & usage", "heading"))
-        layout.addWidget(
-            label(
-                "One build at a time on this Mac · up to 10 waiting requests. "
-                "After a restart, requests pause for your review. Retrying starts a fresh build; "
-                "inspect partial files first. Usage is local telemetry, not a bill.",
-                "muted",
-                wrap=True,
-            )
-        )
-        shared = button("Shared build reviews…", role="outline")
-        shared.clicked.connect(self.open_shared)
-        layout.addWidget(shared, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.list = QListWidget()
-        self.list.setProperty("accountList", True)
-        self.list.setAccessibleName("Your builds")
-        layout.addWidget(self.list, 1)
-        self.details = QPlainTextEdit()
-        self.details.setReadOnly(True)
-        self.details.setAccessibleName("Build details")
-        self.details.setMaximumHeight(160)
-        layout.addWidget(self.details)
-        self.retry = button("Retry", role="primary")
-        self.cancel = button("Cancel queued", role="outline")
-        self.folder = button("Open saved files", role="outline")
-        self.review = button("Review result", role="outline")
-        layout.addLayout(actions(self.cancel, self.folder, self.review, self.retry))
-        self.list.currentRowChanged.connect(self.select)
-        self.retry.clicked.connect(self.resume)
-        self.cancel.clicked.connect(self.cancel_selected)
-        self.folder.clicked.connect(self.open_folder)
-        self.review.clicked.connect(self.review_result)
-        self.rows = []
-        self.refresh()
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.refresh)
-        self.timer.start(1000)
+STATE_WORDS = {
+    "completed": "Finished",
+    "needs_review": "Ready for your review",
+    "running": "Working",
+    "queued": "Waiting to start",
+    "paused": "Needs you",
+    "interrupted": "Stopped partway",
+    "failed": "Did not finish",
+    "cancelled": "Cancelled",
+}
 
-    def open_shared(self):
-        if self.valid():
-            from aedrova.desktop.build_evidence import SharedBuilds
 
-            self.shared_dialog = SharedBuilds(self.queue.window)
-            self.shared_dialog.show()
+def offers(queue, row):
+    """What can be done with a build now: the retry wording, and which actions apply."""
+    if not row:
+        return {"retry": "", "cancel": False, "folder": False, "review": False}
+    state = row["state"]
+    retry = ""
+    if state in {"paused", "failed", "interrupted", "cancelled", "needs_review"}:
+        if row.get("question") and state in {"paused", "interrupted"}:
+            retry = "Return to question"
+        elif state == "paused":
+            retry = "Resume queued build"
+        elif state != "cancelled" and queue.ledger.session(row["id"]).get("thread"):
+            retry = "Resume session"
+        else:
+            retry = "Start fresh attempt"
+    return {
+        "retry": retry,
+        "cancel": state in {"queued", "paused"},
+        "folder": bool(row["project"] and Path(row["project"]).is_dir()),
+        "review": bool(state in ("completed", "needs_review") and row["project"]),
+    }
 
-    def valid(self):
-        try:
-            if (
-                self.user != self.queue.identity()
-                or self.workspace != self.queue.window.workspace_id
-            ):
-                raise PermissionError()
-            authorize(self.queue.window.account_dialog.snapshot, self.workspace, self.user)
-            return True
-        except (PermissionError, AttributeError):
-            self.details.clear()
-            self.list.clear()
-            self.close()
-            return False
 
-    def refresh(self):
-        if not self.valid():
-            return
-        index = self.list.currentRow()
-        rows = self.queue.ledger.rows(self.user, self.workspace)
-        if rows != self.rows:
-            self.rows = rows
-            self.list.clear()
-            self.list.addItems(
-                [f"{r['state'].replace('_', ' ').capitalize()} · {r['task'][:100]}" for r in rows]
-            )
-            self.list.setCurrentRow(max(0, min(index, len(rows) - 1)))
-        self.select(self.list.currentRow())
-
-    def selected(self):
-        index = self.list.currentRow()
-        return self.rows[index] if 0 <= index < len(self.rows) else None
-
-    def select(self, _index):
-        row = self.selected()
-        self.retry.setEnabled(
-            bool(
-                row
-                and row["state"] in {"paused", "failed", "interrupted", "cancelled", "needs_review"}
-            )
-        )
-        resumable = (
-            row
-            and row["state"] not in {"cancelled", "paused"}
-            and self.queue.ledger.session(row["id"]).get("thread")
-        )
-        self.retry.setText(
-            "Return to question"
-            if row and row.get("question") and row["state"] in {"paused", "interrupted"}
-            else "Resume queued build"
-            if row and row["state"] == "paused"
-            else "Resume session"
-            if resumable
-            else "Start fresh attempt"
-        )
-        self.cancel.setEnabled(bool(row and row["state"] in {"queued", "paused"}))
-        self.folder.setEnabled(bool(row and row["project"] and Path(row["project"]).is_dir()))
-        self.review.setEnabled(
-            bool(row and row["state"] in ("completed", "needs_review") and row["project"])
-        )
-        if not row:
-            self.details.clear()
-            return
-        usage = self.queue.ledger.usage(row["id"], self.user, self.workspace)
-        lines = [row["task"], ""]
-        from aedrova.agents.checks import STATUS
-
-        for check in self.queue.ledger.checks_for(row["id"], self.user, self.workspace):
-            prefix = (
-                "Final checks" if check["attempt"] == 4 else f"Before repair {check['attempt'] + 1}"
-            )
-            lines.append(f"{prefix} · {STATUS.get(check['state'], 'Unverified')}")
-        latest = getattr(self.queue.window, "build_dialog", None)
-        if (
-            latest
-            and not latest.invalidated
-            and latest.user == self.user
-            and latest.workspace == self.workspace
-            and getattr(latest, "run_id", None) == row["id"]
-        ):
-            lines.extend([latest.status.text(), latest.response.toPlainText(), ""])
-            if latest.output.toPlainText().strip():
-                lines.extend(["Build activity", latest.output.toPlainText(), ""])
-        elif row["state"] in {"failed", "interrupted", "cancelled"}:
-            if row.get("problem"):
-                lines.extend(["Why it stopped", row["problem"], ""])
-            lines.extend(
-                [
-                    "This run stopped. Inspect saved files before retrying. "
-                    "Detailed provider output is kept only for the current session.",
-                    "",
-                ]
-            )
-        lines.append("Provider usage (missing values are unknown):")
-        for entry in usage:
-            lines.append(
-                f"{entry['phase']} · {entry['seconds']:.1f}s · "
-                f"input {entry['input_tokens']} · output {entry['output_tokens']}"
-            )
-        self.details.setPlainText("\n".join(lines))
+class RunActions:
+    """Acting on one saved build. Holders supply queue, user, workspace, valid(), selected()
+    and refresh()."""
 
     def resume(self):
         if not self.valid():
@@ -516,7 +402,7 @@ class RunHistory(AppDialog):
 
         studio = BuildDialog(window, row["task"])
         studio.teammate = teammate
-        studio.bud = bud
+        studio.bud = None  # only the agent builds
         window.build_dialog = studio
         studio.project = Path(row["project"])
         studio.baseline = row["baseline"]
@@ -529,6 +415,9 @@ class RunHistory(AppDialog):
             studio.command_results = []
         studio.review_available = True
         studio.verification = "unknown"
+        self.show_review(studio)
+
+    def show_review(self, studio):
         studio.open_review()
 
     def open_folder(self):
@@ -536,6 +425,183 @@ class RunHistory(AppDialog):
             row = self.selected()
             if row and row["project"] and Path(row["project"]).is_dir():
                 QDesktopServices.openUrl(QUrl.fromLocalFile(row["project"]))
+
+
+class RunHistory(RunActions, AppDialog):
+    def __init__(self, queue):
+        super().__init__(queue.window)
+        self.queue = queue
+        self.user, self.workspace = queue.identity(), queue.window.workspace_id
+        self.setObjectName("BuildsWindow")
+        self.setWindowTitle("Aedrova · Builds")
+        self.resize(720, 600)
+        layout = QVBoxLayout(self)
+        frame(layout)
+        layout.addWidget(label("Builds", "heading"))
+        layout.addWidget(
+            label(
+                "One build runs at a time on this Mac. Pick one to see what it made.",
+                "muted",
+                wrap=True,
+            )
+        )
+        shared = button("Shared build reviews…", role="outline")
+        shared.clicked.connect(self.open_shared)
+        self.list = QListWidget()
+        self.list.setProperty("accountList", True)
+        self.list.setAccessibleName("Your builds")
+        layout.addWidget(self.list, 1)
+        self.details = QPlainTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setAccessibleName("Build details")
+        self.details.setMinimumHeight(150)
+        layout.addWidget(self.details, 1)
+        self.usage = QPlainTextEdit()
+        self.usage.setReadOnly(True)
+        self.usage.setAccessibleName("Model usage for this build")
+        self.usage.setMaximumHeight(100)
+        self.usage.hide()
+        self.usage_toggle = button("Show usage details", role="outline")
+        self.usage_toggle.clicked.connect(self.toggle_usage)
+        links = QHBoxLayout()
+        links.addWidget(self.usage_toggle)
+        links.addWidget(shared)
+        links.addStretch()
+        layout.addWidget(self.usage)
+        layout.addLayout(links)
+        self.retry = button("Retry", role="primary")
+        self.cancel = button("Cancel queued", role="outline")
+        self.folder = button("Open saved files", role="outline")
+        self.review = button("Review result", role="outline")
+        layout.addLayout(actions(self.cancel, self.folder, self.review, self.retry))
+        self.list.currentRowChanged.connect(self.select)
+        self.retry.clicked.connect(self.resume)
+        self.cancel.clicked.connect(self.cancel_selected)
+        self.folder.clicked.connect(self.open_folder)
+        self.review.clicked.connect(self.review_result)
+        self.rows = []
+        self.refresh()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(1000)
+
+    def toggle_usage(self):
+        show = self.usage.isHidden()
+        self.usage.setVisible(show)
+        self.usage_toggle.setText("Hide usage details" if show else "Show usage details")
+
+    def lead(self, primary):
+        """One filled action, for what this build most likely needs next."""
+        for control in (self.review, self.retry, self.folder, self.cancel):
+            role = "primary" if control is primary else "outline"
+            if control.property("role") != role:
+                control.setProperty("role", role)
+                control.style().unpolish(control)
+                control.style().polish(control)
+            control.setVisible(control.isEnabled())
+
+    def open_shared(self):
+        if self.valid():
+            from aedrova.desktop.build_evidence import SharedBuilds
+
+            self.shared_dialog = SharedBuilds(self.queue.window)
+            self.shared_dialog.show()
+
+    def valid(self):
+        try:
+            if (
+                self.user != self.queue.identity()
+                or self.workspace != self.queue.window.workspace_id
+            ):
+                raise PermissionError()
+            authorize(self.queue.window.account_dialog.snapshot, self.workspace, self.user)
+            return True
+        except (PermissionError, AttributeError):
+            self.details.clear()
+            self.usage.clear()
+            self.list.clear()
+            self.close()
+            return False
+
+    def refresh(self):
+        if not self.valid():
+            return
+        index = self.list.currentRow()
+        rows = self.queue.ledger.rows(self.user, self.workspace)
+        if rows != self.rows:
+            self.rows = rows
+            self.list.clear()
+            self.list.addItems(
+                [f"{r['state'].replace('_', ' ').capitalize()} · {r['task'][:100]}" for r in rows]
+            )
+            self.list.setCurrentRow(max(0, min(index, len(rows) - 1)))
+        self.select(self.list.currentRow())
+
+    def selected(self):
+        index = self.list.currentRow()
+        return self.rows[index] if 0 <= index < len(self.rows) else None
+
+    def select(self, _index):
+        row = self.selected()
+        can = offers(self.queue, row)
+        self.retry.setEnabled(bool(can["retry"]))
+        self.retry.setText(can["retry"] or "Start fresh attempt")
+        self.cancel.setEnabled(can["cancel"])
+        self.folder.setEnabled(can["folder"])
+        self.review.setEnabled(can["review"])
+        if not row:
+            self.details.clear()
+            self.usage.clear()
+            self.lead(None)
+            return
+        self.lead(self.review if self.review.isEnabled() else self.retry)
+        usage = self.queue.ledger.usage(row["id"], self.user, self.workspace)
+        lines = [row["task"], "", STATE_WORDS.get(row["state"], row["state"].capitalize())]
+        if row.get("summary"):
+            count, added, removed, files = json.loads(row["summary"])
+            lines.append(f"{count} files changed · +{added} −{removed}")
+            lines.extend("  " + str(name) for name in files[:12])
+        lines.append("")
+        from aedrova.agents.checks import STATUS
+
+        for check in self.queue.ledger.checks_for(row["id"], self.user, self.workspace):
+            prefix = (
+                "Final checks" if check["attempt"] == 4 else f"Before repair {check['attempt'] + 1}"
+            )
+            lines.append(f"{prefix} · {STATUS.get(check['state'], 'Unverified')}")
+        latest = getattr(self.queue.window, "build_dialog", None)
+        if (
+            latest
+            and not latest.invalidated
+            and latest.user == self.user
+            and latest.workspace == self.workspace
+            and getattr(latest, "run_id", None) == row["id"]
+        ):
+            lines.extend([latest.status.text(), latest.response.toPlainText(), ""])
+            if latest.output.toPlainText().strip():
+                lines.extend(["Build activity", latest.output.toPlainText(), ""])
+        elif row["state"] in {"failed", "interrupted", "cancelled"}:
+            if row.get("problem"):
+                lines.extend(["Why it stopped", plain_error(row["problem"]), ""])
+            lines.extend(
+                [
+                    "This run stopped. Inspect saved files before retrying. "
+                    "Detailed provider output is kept only for the current session.",
+                    "",
+                ]
+            )
+        spent = ["Model usage for this build (not a bill; missing values are unknown):"]
+        for entry in usage:
+            spent.append(
+                f"{entry['phase']} · {entry['seconds']:.1f}s · "
+                f"input {entry['input_tokens']} · output {entry['output_tokens']}"
+            )
+        if row.get("problem") and plain_error(row["problem"]) != row["problem"]:
+            spent.extend(["", "Technical detail", row["problem"]])
+        for box, words in ((self.details, lines), (self.usage, spent)):
+            text = "\n".join(words)
+            if box.toPlainText() != text:  # a refresh each second must not reset scrolling
+                box.setPlainText(text)
 
 
 def execution_queue(window):

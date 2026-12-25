@@ -86,3 +86,30 @@ def test_weekly_reset_date_uses_formats_supported_by_windows(monkeypatch):
         f"resets {local.strftime('%a %b')} {local.day}, "
         f"{local.hour % 12 or 12}:{local.minute:02d} {local.strftime('%p')}"
     )
+
+
+def test_one_failed_check_is_tried_again_before_saying_unavailable(meter):
+    meter.scope = meter.job_scope = ("service", "u", "w", "https://example.test")
+    meter.set_state("Checking…")
+    meter.loaded(None, False)
+    assert meter.remaining.text() == "Checking…"
+    assert meter.retry.isActive()
+    meter.job_scope = meter.scope
+    meter.loaded(None, False)
+    assert meter.remaining.text() == "Unavailable"
+
+
+def test_one_failed_check_keeps_the_last_reading(meter):
+    meter.scope = meter.job_scope = ("service", "u", "w", "https://example.test")
+    meter.loaded(balance(), True)
+    meter.job_scope = meter.scope
+    meter.loaded(None, False)
+    assert meter.remaining.text() == "90% left"
+
+
+def test_the_sidebar_names_the_real_workspace_after_sign_in(meter, monkeypatch):
+    window = meter.window
+    monkeypatch.setattr(window, "display_name", lambda: "Sam Lee")
+    window.footer.setText("Northstar Labs")  # the demo name, set before the workspace loaded
+    window._populate_channels()
+    assert window.footer.text() == "Real team"

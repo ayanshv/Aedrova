@@ -146,9 +146,7 @@ class RecentBuilds(QWidget):
         self.column.addWidget(group)
 
     def open(self, run_id):
-        from aedrova.desktop.execution import execution_queue
-
-        execution_queue(self.host).show_history(selected_run=run_id)
+        self.host.agent_runs.open_run(run_id)
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)

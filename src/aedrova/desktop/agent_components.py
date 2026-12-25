@@ -49,6 +49,7 @@ from shiboken6 import isValid
 
 from aedrova.agents import narration
 from aedrova.desktop import motion
+from aedrova.desktop.jobs import owns_signals
 from aedrova.desktop.working_spot import WorkingSpot
 
 COUNT_MS = 500  # a finished build is rare enough to take its time
@@ -185,6 +186,8 @@ class FourDots(QWidget):
 class StepIcon(QWidget):
     """Pending ring, check or cross; running is a spinning arc, or in a task list a dot."""
 
+    quiet = False  # set where the run is read as a plain log
+
     def __init__(self, state="pending", parent=None):
         super().__init__(parent)
         self.state, self.angle = state, 0
@@ -215,18 +218,30 @@ class StepIcon(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         text = self.palette().color(QPalette.ColorRole.Text)
         rect = QRectF(self.rect()).adjusted(3, 3, -3, -3)
-        if self.state == "running" and self.dot:
-            if not self.pulse:  # the spot is drawn above the list, not here
+        accent = text if self.quiet else QColor(ACCENT)
+        if self.quiet and self.state == "done":
+            # A plain tick: no filled badge.
+            faint = QColor(text)
+            faint.setAlpha(130)
+            pen = QPen(faint, 1.5)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            x, y, w = rect.x(), rect.y(), rect.width()
+            points = ((0.22, 0.52), (0.42, 0.72), (0.80, 0.30))
+            painter.drawPolyline([QPointF(x + w * px, y + w * py) for px, py in points])
+        elif self.state == "running" and self.dot:
+            if self.quiet or not self.pulse:  # the spot is drawn above the list, not here
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor(ACCENT))
-                size = rect.width() / 2 * 0.55
+                painter.setBrush(accent)
+                size = rect.width() / 2 * (0.4 if self.quiet else 0.55)
                 painter.drawEllipse(rect.center(), size, size)
         elif self.state == "running":
             track = QColor(text)
             track.setAlpha(40)
             painter.setPen(QPen(track, 2))
             painter.drawEllipse(rect)
-            pen = QPen(QColor(ACCENT), 2)
+            pen = QPen(accent, 1.5 if self.quiet else 2)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
             painter.drawArc(rect, -self.angle * 16, 100 * 16)
@@ -301,6 +316,7 @@ BUILD_STEPS = (
 class StepChecklist(QWidget):
     """A task list that fills in as the agent works."""
 
+    quiet = False
     changed = Signal()
 
     def __init__(self, parent=None):
@@ -784,7 +800,7 @@ class StepChecklist(QWidget):
             self.followed = icon
             if icon is not None:
                 icon.installEventFilter(self)
-        if icon is None:
+        if icon is None or self.quiet:
             if self.spot is not None and isValid(self.spot):
                 self.spot.hide()
             return
@@ -879,7 +895,15 @@ def describe(tool, data, where="your build copy"):
     if tool == "RunApp":
         return "Run your app on this computer", str(data.get("command", ""))[:600]
     if tool == "Bash":
-        return f"Run a command in {where}", str(data.get("command", ""))[:600]
+        from aedrova.agents.allow_rules import unwrap
+        from aedrova.agents.permissions import destructive
+
+        why = destructive(tool, data, None)
+        if why == "Delete files":
+            why = f"Delete files in {where}"
+        # Without the shell it is wrapped in, which is the same every time and says nothing.
+        command = unwrap(data.get("command")) or str(data.get("command", ""))
+        return why or f"Run a command in {where}", command.strip()
     paths = data.get("paths") or [data.get("file_path", "")]
     names = [str(p) for p in paths if p]
     return (
@@ -944,15 +968,22 @@ class ApprovalCard(Card):
         self.heading.setStyleSheet("font-weight: 600;")
         self.heading.setWordWrap(True)
         self.body.addWidget(self.heading)
-        self.code = None
+        self.code = self.more = None
         if detail:
-            self.code = QLabel(detail)
+            # A long command is one short line until the person asks for all of it.
+            self.brief = one_line(detail, 56) if tool == "Bash" else detail
+            self.code = QLabel(self.brief)
             self.code.setTextFormat(Qt.TextFormat.PlainText)
             self.code.setWordWrap(True)
             self.code.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
             self.code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.code.setObjectName("AgentCardCode")
             self.body.addWidget(self.code)
+            if self.brief != detail:
+                self.more = self.action("Show all")
+                self.more.setCheckable(True)
+                self.more.setAccessibleName("Show the full command")
+                self.more.toggled.connect(self.show_all)
         self.why = None
         reason = data.get("reason")
         if isinstance(reason, str) and reason.strip():
@@ -978,6 +1009,8 @@ class ApprovalCard(Card):
         self.buttons.addWidget(self.allow)
         self.buttons.addWidget(self.always_button)
         self.buttons.addWidget(self.deny)
+        if self.more is not None:
+            self.buttons.addWidget(self.more)
         self.buttons.addStretch()
         self.always_button.setVisible(bool(can_always))
         self.body.addLayout(self.buttons)
@@ -1012,12 +1045,17 @@ class ApprovalCard(Card):
         outcome_row.addWidget(self.undo_button)
         self.body.addLayout(outcome_row)
 
+    def show_all(self, shown):
+        self.code.setText(self.detail if shown else self.brief)
+        self.more.setText("Show less" if shown else "Show all")
+        self.updateGeometry()
+
     def resolve(self, approved, *, always=False):
         if self.resolved:
             return
         self.resolved = True
         self.approved = bool(approved)
-        for widget in (self.header, self.heading, self.code, self.why):
+        for widget in (self.header, self.heading, self.code, self.more, self.why):
             if widget is not None:
                 widget.hide()
         for widget in (self.allow, self.always_button, self.deny):
@@ -1093,6 +1131,23 @@ class UpdateRow(QWidget):
 
     def text(self):
         return self.plain
+
+    live = False  # being typed, or typed and not yet confirmed as an update
+
+    def type_out(self, text):
+        """The agent's words as they arrive. They stay here, so nothing jumps when they end."""
+        from aedrova.desktop.conversation import markdown_html
+        from aedrova.desktop.materials import system_font
+
+        self.live = self.shown_once = True
+        self.plain = self.summary = text
+        shown = narration.typed(text)
+        for mark in ("**", "`"):  # a mark still waiting for its other half
+            if shown.count(mark) % 2:
+                before, _, after = shown.rpartition(mark)
+                shown = before + after
+        self.label.setText(markdown_html(shown, base_font=system_font(14), agent=True))
+        self.label.setAccessibleDescription(shown)
 
     def set_older(self):
         self.label.setProperty("update", "older")
@@ -1683,6 +1738,7 @@ class ShotsStrip(QFrame):
             motion.fade_in(self) if reduced_motion() else motion.rise_in(self)
 
 
+@owns_signals()
 class GitAction(QRunnable):
     """One approved git step, run off the interface thread."""
 

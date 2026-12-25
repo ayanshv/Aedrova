@@ -2,11 +2,11 @@
 
 It reads the run ledger that Build queue uses. A run that waits on you comes first, then runs in
 progress, then the latest finished one. A row is the task and one word of status; the only colour
-is the accent on "Needs you". Clicking a row opens that run in the build queue.
+is the accent on "Needs you". Clicking a row opens that run's chat on Build.
 """
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 WAITING = ("paused", "needs_review", "interrupted")
 ACTIVE = ("running", "queued")
@@ -22,6 +22,7 @@ STATUS = {
     "cancelled": "Cancelled",
 }
 FINISHED_LIMIT = 2
+ROW = 38  # the same pitch as the other sidebar rows
 SHOWN_LIMIT = 4
 
 
@@ -33,6 +34,26 @@ def ordered(rows, limit=SHOWN_LIMIT):
         group.sort(key=lambda r: r.get("updated", 0), reverse=True)
         result.extend(group if cap is None else group[:cap])
     return result[:limit]
+
+
+def status_color(state, theme):
+    """Working, needs you, done and failed each get their own colour, beside the word."""
+    dark = theme.name == "dark"
+    if state in ACTIVE:
+        return theme.accent
+    if state in WAITING:
+        return "#D9A400" if dark else "#8A6A00"
+    if state == "failed":
+        return "#FF8A92" if dark else "#C62F45"
+    if state == "completed":
+        return "#4CC38A" if dark else "#1E7F4F"
+    return theme.muted
+
+
+def mark(state):
+    if state in WAITING:
+        return "!"
+    return {"completed": "\u2713", "failed": "\u2715"}.get(state, "\u25cf")
 
 
 def short_task(task, limit=60):
@@ -69,8 +90,8 @@ class AgentRuns(QWidget):
         self.window_ = window
         self.setObjectName("AgentRuns")
         self.column = QVBoxLayout(self)
-        self.column.setContentsMargins(0, 14, 0, 0)  # the gap above exists only while shown
-        self.column.setSpacing(2)
+        self.column.setContentsMargins(0, 24, 0, 0)  # the gap above exists only while shown
+        self.column.setSpacing(0)  # rows sit at the same pitch as the rows above
         self.signature = None
         self.last_rows = []
         self.limit = None
@@ -102,8 +123,8 @@ class AgentRuns(QWidget):
         self.limit = None
         self.sync(self.last_rows)
 
-    HEADING = 24  # the "Agents" label and the gap under it
-    GAPS = 16  # the gap above the section and the layout gap next to it
+    HEADING = 34  # the "Agents" label and the gap under it
+    GAPS = 26  # the gap above the section and the layout gap next to it
 
     def room(self):
         """How many rows fit above the lists without crowding them (0 when none do).
@@ -121,7 +142,7 @@ class AgentRuns(QWidget):
         base = side.layout().minimumSize().height()
         self.setVisible(was)
         spare = side.height() - base - self.HEADING - self.GAPS
-        return max(0, min(SHOWN_LIMIT, (spare + 2) // 42))
+        return max(0, min(SHOWN_LIMIT, spare // ROW))
 
     def sync(self, rows):
         self.last_rows = rows
@@ -148,9 +169,9 @@ class AgentRuns(QWidget):
         self.setVisible(bool(runs))
         if not runs:
             return
-        heading = QLabel("Agents")
+        heading = QLabel("Builds")
         heading.setProperty("role", "section")
-        heading.setContentsMargins(10, 0, 0, 4)
+        heading.setContentsMargins(10, 0, 0, 6)
         self.column.addWidget(heading)
         for run in runs:
             self.column.addWidget(self.row(run, theme))
@@ -159,33 +180,34 @@ class AgentRuns(QWidget):
         control = QPushButton()
         control.setObjectName("AgentRunRow")
         control.setCursor(Qt.CursorShape.PointingHandCursor)
-        control.setFixedHeight(40)
+        control.setFixedHeight(ROW)
         word = STATUS.get(run["state"], run["state"])
         control.setAccessibleName(f"{short_task(run['task'])}. {word}.")
         control.setToolTip(f"{run['task']}\n{word}")
-        inner = QVBoxLayout(control)
-        inner.setContentsMargins(10, 4, 8, 4)
-        inner.setSpacing(0)
+        inner = QHBoxLayout(control)
+        inner.setContentsMargins(10, 0, 10, 0)
+        inner.setSpacing(8)
+        dot = QLabel(mark(run["state"]))  # shape and colour, so colour is not alone
+        dot.setFixedWidth(12)
+        dot.setStyleSheet(
+            f"color:{status_color(run['state'], theme)}; font-size:11px; background:transparent;"
+        )
         text = ElidedLabel(" ".join(str(run["task"]).split()))
         font = text.font()
         font.setPixelSize(14)
         text.setFont(font)
         text.setStyleSheet(f"background:transparent; color:{theme.text};")
-        needs = run["state"] in WAITING and run["state"] != "interrupted"
-        failed = run["state"] == "failed"
-        color = theme.accent_text if needs else ("#D4474F" if failed else theme.secondary)
-        if theme.name == "dark":
-            color = theme.link if needs else ("#FF8A92" if failed else theme.secondary)
-        status = QLabel(f"\u25cf  {word}")
-        status.setStyleSheet(f"color:{color}; font-size:12px; background:transparent;")
-        for part in (text, status):
+        parts = [dot, text]
+        for part in parts:
             part.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        inner.addWidget(text)
-        inner.addWidget(status)
+            inner.addWidget(part, 1 if part is text else 0)
         control.clicked.connect(lambda _=False, r=run["id"]: self.open_run(r))
         return control
 
     def open_run(self, run_id):
-        from aedrova.desktop.execution import execution_queue
+        """The build's own chat on the Build page; the full list when it is not here."""
+        self.window_.set_mode("build")
+        if not self.window_.build_page.open_past(run_id):
+            from aedrova.desktop.execution import execution_queue
 
-        execution_queue(self.window_).show_history(selected_run=run_id)
+            execution_queue(self.window_).show_history(selected_run=run_id)

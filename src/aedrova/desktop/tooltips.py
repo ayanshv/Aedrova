@@ -1,8 +1,17 @@
-"""Compact inverted tooltips: a small dark chip on light, a light chip on dark."""
+"""Tooltips: one near-black rounded chip in both themes, with a quiet shortcut or note."""
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QBoxLayout,
+    QLabel,
+    QWidget,
+)
+
+CHIP, INK, QUIET = "#0D0D0D", "#FFFFFF", "#A8A8A8"
+SHORTCUT_CHARS = 16  # a trailing part this short is a key hint; longer is a second line
 
 
 class Tooltip(QWidget):
@@ -18,21 +27,46 @@ class Tooltip(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setObjectName("DepthTooltip")
         self.setStyleSheet("QWidget#DepthTooltip { background: transparent; border: none; }")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(9, 5, 9, 5)
-        self.text = QLabel()
-        self.text.setTextFormat(Qt.TextFormat.PlainText)
-        self.text.setWordWrap(True)
-        self.text.setMaximumWidth(340)
-        layout.addWidget(self.text)
+        layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        layout.setContentsMargins(12, 7, 12, 7)
+        self.text, self.hint = QLabel(), QLabel()
+        for label, ink in ((self.text, INK), (self.hint, QUIET)):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.setStyleSheet(
+                f"background: transparent; border: none; color: {ink};"
+                "font-size: 12px; font-weight: 500; padding: 0;"
+            )
+            layout.addWidget(label)
+
+    def set_message(self, message):
+        """ "Label · hint": a short hint sits beside the label, a longer one under it."""
+        head, _, tail = message.partition(" · ")
+        short = len(tail) <= SHORTCUT_CHARS
+        layout = self.layout()
+        layout.setDirection(
+            QBoxLayout.Direction.LeftToRight if short else QBoxLayout.Direction.TopToBottom
+        )
+        layout.setSpacing(10 if short else 2)
+        self.hint.setVisible(bool(tail))
+        for label, words in ((self.text, head), (self.hint, tail)):
+            label.setText(words)
+            label.ensurePolished()
+            metrics = label.fontMetrics()
+            widest = max(
+                (metrics.horizontalAdvance(line) for line in words.splitlines()), default=0
+            )
+            label.setFixedWidth(min(320, widest + 4))
 
     def paintEvent(self, event):  # noqa: N802
         theme = getattr(self, "theme", None)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(theme.text if theme else "#202124"))
-        painter.drawRoundedRect(QRectF(self.rect()), 6, 6)
+        # On a dark page the chip needs a hairline to keep its edge.
+        dark = bool(theme) and theme.name == "dark"
+        painter.setPen(QColor(255, 255, 255, 36) if dark else Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(CHIP))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
 
 
 class Tooltips(QObject):
@@ -57,14 +91,7 @@ class Tooltips(QObject):
         self.owner = watched
         self.tip.theme = theme
         self.tip.setFont(watched.font())
-        self.tip.text.setStyleSheet(
-            f"background: transparent; border: none; color: {theme.bg};"
-            "font-size: 12px; font-weight: 500; padding: 0;"
-        )
-        self.tip.text.setText(text)
-        metrics = self.tip.text.fontMetrics()
-        width = max((metrics.horizontalAdvance(line) for line in text.splitlines()), default=80)
-        self.tip.text.setFixedWidth(min(340, max(80, width + 14)))
+        self.tip.set_message(text)
         self.tip.layout().activate()
         self.tip.adjustSize()
         screen = QApplication.screenAt(position) or watched.screen()

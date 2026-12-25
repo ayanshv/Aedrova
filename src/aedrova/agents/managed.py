@@ -4,12 +4,16 @@ import json
 import os
 import re
 import sys
+import threading
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
 import httpx
+
+from aedrova.agents import open_runs
 
 
 def validate_origin(value):
@@ -84,7 +88,33 @@ class BuildAccess:
 
 
 SLOT_WAIT_SECONDS = 90.0  # how long a request waits for the workspace's busy slot
-SLOT_POLL_SECONDS = 3.0
+SLOT_POLL_SECONDS = 3.0  # the longest pause between checks
+# A slot is usually busy only while the previous reply gives its run back, which takes one
+# request. Check again soon, then back off to SLOT_POLL_SECONDS.
+SLOT_FIRST_POLLS = (0.25, 0.5, 1.0, 2.0)
+
+_REAL_CLIENT = httpx.Client
+_shared = {}
+_shared_lock = threading.Lock()
+
+
+def _client(timeout):
+    """One pooled connection per process for the real transport, so each request to the
+    service skips a fresh TCP and TLS handshake. Tests that swap the client class get theirs.
+    httpx.Client is safe to share between threads."""
+    if httpx.Client is not _REAL_CLIENT:
+        return httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False)
+    with _shared_lock:
+        client = _shared.get("client")
+        if client is None or client.is_closed:
+            client = _shared["client"] = httpx.Client(
+                follow_redirects=False,
+                trust_env=False,
+                limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=60),
+            )
+    return nullcontext(client)
+
+
 CLOSE_RETRY_SECONDS = 1.5
 BUSY_SLOT = "Another AI request in this workspace is still finishing."
 
@@ -106,12 +136,13 @@ class ManagedClient:
     def request(self, path, body=None, *, timeout=20, method=None):
         """GET without a body, POST with one, unless `method` (PATCH or DELETE) says otherwise."""
         try:
-            with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
+            with _client(timeout) as client:
                 response = client.request(
                     method or ("GET" if body is None else "POST"),
                     self.origin + path,
                     headers={"Authorization": "Bearer " + self._access_token},
                     json=body,
+                    timeout=timeout,
                 )
             data = response.json()
         except httpx.TimeoutException as exc:
@@ -166,16 +197,22 @@ class ManagedClient:
     def request_run(self, body, cancelled=None):
         """Start a run, waiting quietly while the workspace's slot or the service is busy."""
         deadline = time.monotonic() + SLOT_WAIT_SECONDS
+        pauses = list(SLOT_FIRST_POLLS)
+        reclaimed = False
         while True:
             try:
                 return self.request("/api/runs", body, timeout=90)
             except ServiceRefused as refused:
                 waiting = str(refused).startswith(BUSY_SLOT) or refused.status >= 500
+                if not reclaimed and str(refused).startswith(BUSY_SLOT):
+                    reclaimed = True
+                    if self.close_abandoned():
+                        continue
                 if not waiting or time.monotonic() >= deadline:
                     raise
             if cancelled is not None and cancelled.is_set():
                 raise ServiceRefused("The request was stopped.", 499)
-            time.sleep(SLOT_POLL_SECONDS)
+            time.sleep(min(pauses.pop(0), SLOT_POLL_SECONDS) if pauses else SLOT_POLL_SECONDS)
 
     def models(self, workspace):
         data = self.request("/api/ai/models/" + quote(workspace, safe=""))
@@ -193,21 +230,25 @@ class ManagedClient:
         task_kind="general",
         effort=None,
     ):
-        result = self.request_run(
-            {
-                "workspace": workspace,
-                "provider": provider,
-                "request_id": request_id,
-                **({"effort": effort} if effort else {}),
-                **({"workflow": workflow} if workflow != "reply" else {}),
-                **(
-                    {"model": model or "auto", "task_kind": task_kind}
-                    if model or task_kind != "general"
-                    else {}
-                ),
-            },
-            cancelled,
-        )
+        body = {
+            "workspace": workspace,
+            "provider": provider,
+            "request_id": request_id,
+            **({"effort": effort} if effort else {}),
+            **({"workflow": workflow} if workflow != "reply" else {}),
+            **(
+                {"model": model or "auto", "task_kind": task_kind}
+                if model or task_kind != "general"
+                else {}
+            ),
+        }
+        try:
+            result = self.request_run(body, cancelled)
+        except ServiceRefused as refused:
+            # A service from before "context" existed refuses the field: ask the way it knows.
+            if task_kind != "context" or refused.status not in (400, 422):
+                raise
+            result = self.request_run({**body, "task_kind": "research"}, cancelled)
         effective_provider = (
             result.get("provider", provider) if isinstance(result, dict) else provider
         )
@@ -227,6 +268,7 @@ class ManagedClient:
                 "Included AI returned invalid build access. No provider was started."
             )
         self._run_id = result["id"]
+        open_runs.remember(self.origin, self._run_id)
         if model not in (None, "auto", result["model"]):
             raise RuntimeError("The service returned a different model. No provider was started.")
         limits = result.get("limits", {})
@@ -247,6 +289,20 @@ class ManagedClient:
             capabilities,
         )
 
+    def close_abandoned(self):
+        """Close runs a quit or crashed app left open here. True when any slot came free."""
+        freed = False
+        for run_id in open_runs.abandoned(self.origin):
+            try:
+                self.request("/api/runs/" + run_id + "/close", {})
+                freed = True
+            except ServiceRefused:
+                pass  # not this account's, or already gone
+            except RuntimeError:
+                continue  # unreachable: try again next time
+            open_runs.forget(run_id)
+        return freed
+
     def close(self):
         """Give the workspace's slot back; a slot left open blocks the next request."""
         try:
@@ -259,6 +315,7 @@ class ManagedClient:
                         if attempt == 2:
                             raise
                         time.sleep(CLOSE_RETRY_SECONDS)
+                open_runs.forget(self._run_id)
         finally:
             self._run_id = ""
             self._access_token = ""

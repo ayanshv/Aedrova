@@ -162,7 +162,7 @@ def style(chat):
       QLabel[part="quiet"] {{color:{muted};font-size:12px;}}
       QLabel[failed="true"] {{color:#C2412D;}}
       QPushButton[part="hover"] {{background:{surface};border:1px solid {line};
-        border-radius:12px;padding:2px 9px;font-size:12px;}}
+        border-radius:8px;padding:2px 9px;font-size:12px;}}
       QLabel[part="byline"] {{color:{active};font-weight:600;font-size:14px;}}
       QLabel[part="name"] {{font-size:19px;font-weight:650;}}
       QPushButton[part="viewlink"] {{background:transparent;border:none;color:{ink};
@@ -191,7 +191,7 @@ def style(chat):
       QPushButton[part="small"] {{background:transparent;color:{ink};border:0;padding:4px;}}
       QPushButton[part="small"]:hover {{background:{line};}}
       QPushButton#Plus {{font-size:24px;font-weight:400;padding:0;text-align:center;}}
-      QPlainTextEdit#ComposerEditor {{padding:2px 0;font-size:15px;}}
+      QPlainTextEdit#ComposerEditor, QTextEdit#ComposerEditor {{padding:2px 0;font-size:15px;}}
       QScrollArea#AgentStream QScrollBar:vertical {{background:transparent;width:5px;}}
       QScrollArea#AgentStream QScrollBar::handle:vertical {{background:{line};
         border-radius:2px;min-height:30px;}}
@@ -202,7 +202,8 @@ def style(chat):
       QFrame#AgentCardPanel QPushButton {{background:{bg};border:none;border-radius:12px;}}
       QFrame#AgentCardPanel QPushButton:hover {{background:{line};}}
       QFrame#AgentCardPanel QPushButton:disabled {{color:{muted};}}
-      QScrollArea#AgentStream, QWidget#BudPaper, QTextBrowser, QPlainTextEdit#ComposerEditor {{
+      QScrollArea#AgentStream, QWidget#BudPaper, QTextBrowser, QPlainTextEdit#ComposerEditor,
+      QTextEdit#ComposerEditor {{
         color:{ink};background:transparent;border:none;font-size:15px;}}
       QPushButton {{background:{surface};color:{ink}; border-radius:12px; border:1px solid {line};
         font-size:13px;font-weight:500;padding:6px 12px;}}

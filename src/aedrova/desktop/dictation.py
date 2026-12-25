@@ -43,7 +43,7 @@ class VoiceWave(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         dark = self.palette().color(QPalette.ColorRole.Window).lightness() < 128
-        painter.setBrush(QColor("#64A1FF" if dark else "#007AFF"))
+        painter.setBrush(QColor("#64A1FF" if dark else "#E03202"))
         for index in range(11):
             height = 3 + min(1, self.level / 35) * 18 * (
                 0.45 + 0.55 * abs(math.sin(self.phase + index * 0.65))

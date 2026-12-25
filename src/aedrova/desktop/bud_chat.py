@@ -28,6 +28,7 @@ from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.dot_analysis import QueryJob
 from aedrova.desktop.dots import shelf_rows
 from aedrova.desktop.notification_events import bud_task_state
+from aedrova.desktop.plain_errors import plain_error
 from aedrova.desktop.projects import binding
 from aedrova.dots.tasks import REQUEST_LIMIT, TERMINAL
 
@@ -104,7 +105,9 @@ class BudChat(AppDialog):
         avatar = Character(shelf_rows([bud])[0]["config"], reduced_motion=window.reduced_motion)
         self.avatar = avatar
         avatar.setFixedSize(48, 44)
-        if bud.get("personal"):
+        # Only a pop-up window keeps the old compact header; the page has one look for every Bud.
+        self.classic = bool(bud.get("personal")) and not self.embedded
+        if self.classic:
             self.resize(876, 818)
             layout.setContentsMargins(38, 10, 38, 22)
             header.addSpacing(134)
@@ -167,7 +170,12 @@ class BudChat(AppDialog):
             header.addStretch(1)
             header.addLayout(centre)
             header.addWidget(right, 1)
-        bar = header if bud.get("personal") else self.team_right
+        bar = header if self.classic else self.team_right
+        if bud.get("personal") and self.embedded:
+            from aedrova.desktop.bud_selector import ModeButton
+
+            self.selector = ModeButton(self)
+            bar.addWidget(self.selector)
         # Shown with "Daily update": the profile is read from the same task service.
         self.profile_action = button("Profile", bud["name"] + "’s profile", "outline")
         self.profile_action.clicked.connect(self.open_profile)
@@ -219,15 +227,15 @@ class BudChat(AppDialog):
                 (close, "close", "Close"),
             ):
                 control.setText("")
-                size = 28 if bud.get("personal") else 36
+                size = 28 if self.classic else 36
                 control.setFixedSize(size, size)
-                control.setProperty("part", "small" if bud.get("personal") else "circle")
+                control.setProperty("part", "small" if self.classic else "circle")
                 control.setToolTip(description)
                 assign(control, key)
                 control.setIcon(icon(key, companion.tokens_for_chat(self)["text"]))
             if bud.get("personal"):
                 missions.setProperty("part", "small")
-        if bud.get("personal"):
+        if self.classic:
             layout.addLayout(header)
         layout.addWidget(
             label(
@@ -296,7 +304,7 @@ class BudChat(AppDialog):
         self.rows.setSpacing(10)
         self.feed.setWidget(content)
         layout.addWidget(self.feed, 1)
-        if not bud.get("personal"):
+        if not self.classic:
             from aedrova.desktop.bud_chrome import ConversationTop
 
             self.top = ConversationTop(self, header)
@@ -785,7 +793,7 @@ class BudChat(AppDialog):
         self.social_dialog.show()
 
     def expression(self, state):
-        if self.bud.get("personal"):
+        if self.classic:
             self.presence.setText(
                 {
                     "thinking": "Reading",
@@ -798,6 +806,9 @@ class BudChat(AppDialog):
             self.avatar.setAccessibleName(self.bud["name"] + " · " + state)
             self.avatar.update()
             self.name_lens.update()
+        elif self.bud.get("personal"):
+            self.avatar.config["state"] = state
+            self.avatar.update()
 
     def waiting(self, active):
         self.busy = active
@@ -922,7 +933,7 @@ class BudChat(AppDialog):
             self.set_loading(self.feed, False)
             self.history = rows
             self.loaded = True
-            if self.bud.get("personal"):
+            if self.classic:
                 self.presence.setText("Available")
             from aedrova.desktop.bud_dms import remember
 
@@ -1059,9 +1070,7 @@ class BudChat(AppDialog):
             if pending
             else []
         )
-        self.rows.setAlignment(
-            Qt.AlignBottom if visible or not self.bud.get("personal") else Qt.AlignTop
-        )
+        self.rows.setAlignment(Qt.AlignBottom)
         previous = None
         last_role = None
         new_shown = False
@@ -1110,23 +1119,9 @@ class BudChat(AppDialog):
         if not visible and not self.bud.get("personal"):
             self.rows.addWidget(self.first_run())
         elif not visible:
-            welcome = QWidget()
-            stack = QVBoxLayout(welcome)
-            stack.setContentsMargins(12, 22, 12, 18)
-            stack.setSpacing(14)
-            stack.addWidget(companion.avatar(self.bud, 140), 0, Qt.AlignHCenter)
-            stack.addWidget(
-                companion.caption("Hi, I’m " + self.bud["name"] + ".", "name"), 0, Qt.AlignHCenter
-            )
-            note = companion.caption(MODES[self.selector.mode].summary, "quiet")
-            note.setWordWrap(True)
-            note.setAlignment(Qt.AlignHCenter)
-            stack.addWidget(note)
-            for suggestion in MODES[self.selector.mode].prompts:
-                choice = button(suggestion, role="outline")
-                choice.clicked.connect(lambda _, q=suggestion: self.composer.editor.setPlainText(q))
-                stack.addWidget(choice, 0, Qt.AlignHCenter)
-            self.rows.addWidget(welcome)
+            # The reference's first screen: the Bud at the top, one hello above the composer.
+            hello = {"role": "assistant", "body": "Hi, I’m " + self.bud["name"] + "."}
+            self.rows.addWidget(companion.Message(self, hello))
         self.scroll_to_end()
 
     def paint_paper(self, empty):
@@ -1399,7 +1394,7 @@ class BudChat(AppDialog):
                 return
             if "error" in result:
                 self.status.setText(
-                    result["error"]
+                    plain_error(result["error"])
                     or "Couldn’t reach " + self.bud["name"] + ". Your question is saved. Retry."
                 )
                 self.retry.show()

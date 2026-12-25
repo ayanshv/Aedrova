@@ -258,6 +258,6 @@ def test_a_build_says_project_or_copy_correctly_and_always_allow_can_be_undone(q
     (copy_root / "project").mkdir(parents=True)
     (copy_root / "snapshot-info.json").write_text("{}")
     copied = build_dialog(qtbot, window, copy_root / "project")
-    copied.permission(request("Bash", SEARCH))
+    copied.permission(request("Bash", {"command": "npm run build"}))
     assert "build copy" in window.agent_feed.cards()[0].heading.text()
     copied.pending, copied.job = False, None

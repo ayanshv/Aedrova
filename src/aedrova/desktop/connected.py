@@ -131,7 +131,6 @@ def message_tree(rows, user_id, *, directory=None, attachments=None):
             sender_id=row["sender_id"],
             agent=bool(row.get("agent_name")),
             bud_avatar=row.get("_bud_avatar"),
-            session=row.get("_session"),
         )
     roots = []
     for row in ordered:
@@ -428,7 +427,8 @@ class ConnectedDashboard(QObject):
         self.window.thread_messages.show_messages([])
         self.window.store.workspaces.clear()
         self.window.build_activity.hide()
-        self.window.stop_agent.hide()
+        for composer in self.window.all_composers():
+            composer.set_running(False)
         self.window.agent_clock.reset()
         self.window.agent_feed.clear()
         self.window.agent_feed.hide()
@@ -594,23 +594,55 @@ class ConnectedDashboard(QObject):
         self.sync_interrupt.clear()
 
         def collect():
-            snapshot = service.snapshot()
-            if hasattr(service, "meeting_activity"):
-                snapshot["meeting_activity"] = service.meeting_activity()
+            gather = getattr(service, "gather", None) or (lambda *reads: [r() for r in reads])
+
+            def activity():
+                if hasattr(service, "meeting_activity"):
+                    return service.meeting_activity()
+                return None
+
+            snapshot, meetings = gather(service.snapshot, activity)
+            if meetings is not None:
+                snapshot["meeting_activity"] = meetings
             allowed = {c["id"] for c in snapshot["channels"]}
             incoming = []
             reply_history = {}
+
+            def read_cursor():
+                if channel_id in allowed and hasattr(service, "channel_read_sequence"):
+                    return service.channel_read_sequence(channel_id)
+                return None
+
+            def thread_reads(thread):
+                sequences = [r["sequence"] for r in cached.values() if r["parent_id"] == thread]
+                after = max(sequences) if sequences else None
+
+                def page():
+                    return after, service.message_page(channel_id, after=after, parent=thread)
+
+                def history():
+                    if not hasattr(service, "agent_reply_history"):
+                        return None
+                    try:
+                        return service.agent_reply_history(workspace_id, channel_id, thread)
+                    except Exception as error:
+                        from aedrova.identity.service import ReadInterrupted
+
+                        if isinstance(error, ReadInterrupted):
+                            raise
+                        return []
+
+                return page, history
+
             if channel_id in allowed:
-                cursor = (
-                    service.channel_read_sequence(channel_id)
-                    if hasattr(service, "channel_read_sequence")
-                    else None
+                threads = [None] + ([parent] if parent else [])
+                cursor, *results = gather(
+                    read_cursor, *(read for thread in threads for read in thread_reads(thread))
                 )
                 snapshot["active_read_sequence"] = cursor
-                for thread in [None] + ([parent] if parent else []):
-                    sequences = [r["sequence"] for r in cached.values() if r["parent_id"] == thread]
-                    after = max(sequences) if sequences else None
-                    page = service.message_page(channel_id, after=after, parent=thread)
+                for thread, (after, page), history in zip(
+                    threads, results[::2], results[1::2], strict=True
+                ):
                     if (
                         after is None
                         and thread is None
@@ -620,34 +652,39 @@ class ConnectedDashboard(QObject):
                     ):
                         page = service.message_page(channel_id, after=cursor)
                     incoming.extend(page)
-                    if hasattr(service, "agent_reply_history"):
-                        try:
-                            history = service.agent_reply_history(workspace_id, channel_id, thread)
-                        except Exception as error:
-                            from aedrova.identity.service import ReadInterrupted
-
-                            if isinstance(error, ReadInterrupted):
-                                raise
-                            history = []
+                    if history is not None:
                         reply_history[(workspace_id, channel_id, thread)] = history
             ids = list(
                 dict.fromkeys(
                     [r["id"] for r in incoming] + (list(cached) if reload_metadata else [])
                 )
             )
-            interactions = []
-            if channel_id in allowed and hasattr(service, "message_interactions"):
-                all_ids = list(dict.fromkeys(list(cached) + [r["id"] for r in incoming]))
-                for start in range(0, len(all_ids), 100):
-                    interactions.extend(service.message_interactions(all_ids[start : start + 100]))
-            files = []
-            if channel_id in allowed:
-                for start in range(0, len(ids), 100):
-                    files.extend(service.attachments_for(ids[start : start + 100]))
+
+            def interaction_reads():
+                found = []
+                if channel_id in allowed and hasattr(service, "message_interactions"):
+                    all_ids = list(dict.fromkeys(list(cached) + [r["id"] for r in incoming]))
+                    for start in range(0, len(all_ids), 100):
+                        found.extend(service.message_interactions(all_ids[start : start + 100]))
+                return found
+
+            def file_reads():
+                found = []
+                if channel_id in allowed:
+                    for start in range(0, len(ids), 100):
+                        found.extend(service.attachments_for(ids[start : start + 100]))
+                return found
+
+            chat_reads = []
             if hasattr(service, "chat_inventory") and workspace_id:
-                snapshot["chat"] = service.chat_inventory(workspace_id, section="recent")
+                chat_reads.append(lambda: service.chat_inventory(workspace_id, section="recent"))
                 if channel_id in allowed and hasattr(service, "chat_agent_progress"):
-                    snapshot["chat"]["agent_progress"] = service.chat_agent_progress(channel_id)
+                    chat_reads.append(lambda: service.chat_agent_progress(channel_id))
+            interactions, files, *chat = gather(interaction_reads, file_reads, *chat_reads)
+            if chat:
+                snapshot["chat"] = chat[0]
+                if len(chat) > 1:
+                    snapshot["chat"]["agent_progress"] = chat[1]
                 channel_details = {c["id"]: c for c in snapshot["chat"].get("channels", [])}
                 snapshot["channels"] = [
                     {**c, **channel_details.get(c["id"], {})} for c in snapshot["channels"]
@@ -1430,6 +1467,20 @@ class ConnectedDashboard(QObject):
 
         choose(self.account.snapshot)
 
+    def draft_publisher(self, path, parent=None):
+        """What Send does with a staged file: upload it to the conversation it was staged in."""
+        channel = self.window.channel_id
+        if not self.active or not channel:
+            return None
+
+        def publish():
+            if self.window.channel_id != channel:
+                self.window.notify("Return to the original conversation to send this file.")
+                return
+            self.upload(path, parent=parent)
+
+        return publish
+
     def upload(self, path=None, *, parent=None, voice_data=None, completed=None, cancelled=None):
         if not self.active or not self.window.channel_id:
             return
@@ -1453,19 +1504,8 @@ class ConnectedDashboard(QObject):
             if len(paths) > 10:
                 self.window.notify("Choose up to 10 files at a time.")
                 return False
-            for selected in paths:
-                from aedrova.desktop.attachment_draft import stage
-
-                composer = self.window.thread_composer if parent else self.window.composer
-                channel = self.window.channel_id
-
-                def publish(path=selected, thread=parent, captured=channel):
-                    if self.window.channel_id != captured:
-                        self.window.notify("Return to the original conversation to send this file.")
-                        return
-                    self.upload(path, parent=thread)
-
-                stage(composer, selected, publish)
+            composer = self.window.thread_composer if parent else self.window.composer
+            composer.stage_files(paths)
             return bool(paths)
         if not path:
             return

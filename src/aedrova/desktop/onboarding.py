@@ -45,9 +45,9 @@ STEPS = (
         side="right",
     ),
     Step(
-        "Buds",
-        "AI teammates with a role. Add your first.",
-        "ai_team_section",
+        "Your Bud",
+        "Your own AI teammate. Open it to chat in private.",
+        "nav_bud_button",
         side="right",
     ),
     Step(

@@ -12,7 +12,8 @@ from shiboken6 import isValid
 
 from aedrova.desktop.agent_stream import ActivityRow
 from aedrova.desktop.dialogs import button, label
-from aedrova.desktop.jobs import deliver
+from aedrova.desktop.jobs import deliver, owns_signals
+from aedrova.desktop.plain_errors import plain_error
 from aedrova.dots.tasks import TERMINAL, task_gone
 
 POLL_INTERVAL = 2000
@@ -29,7 +30,7 @@ def retry_delay(interval, failures):
 
 
 def state_text(state, error=None):
-    reason = " ".join(str(error or "").split())
+    reason = plain_error(" ".join(str(error or "").split()))
     if state in ("assigned", "planning", "running"):
         return "Working on it"
     if state == "waiting_for_app":
@@ -122,6 +123,7 @@ class CallSignals(QObject):
     result = Signal(object)
 
 
+@owns_signals()
 class Call(QRunnable):
     def __init__(self, operation):
         super().__init__()

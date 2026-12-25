@@ -4,7 +4,8 @@ Codex sends every tool server's tools as one grouped "namespace" tool. The inclu
 service accepts only plain function tools and refuses the group, so a build with browser or
 run tools failed. This relay sits between Codex and the service on this computer only: it
 turns each group into plain functions on the way out, and puts a called tool's group name
-back on the way in. Nothing else in the request or the reply changes, and the person's
+back on the way in. A request the service refuses as too large is shortened and sent again
+(see context_fit). Nothing else in the request or the reply changes, and the person's
 token passes through untouched; the service still decides what is allowed.
 """
 
@@ -17,7 +18,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from aedrova.agents import edge_safe, turns
+from aedrova.agents import context_fit, edge_safe, turns
 
 SEPARATOR = "__"
 HOP_BY_HOP = {"host", "content-length", "connection", "transfer-encoding", "accept-encoding"}
@@ -94,9 +95,12 @@ class Relay(http.server.BaseHTTPRequestHandler):
         try:
             raw = self.rfile.read(int(self.headers.get("content-length") or 0))
             self.patch = False
+            body = original = None
             try:
                 body, names = flatten_request(json.loads(raw))
                 self.patch = self.server.portable and portable_patch(body)
+                if self.server.budget:  # this service has already refused a larger request
+                    original, body = body, self.trimmed(body, self.server.budget)
                 raw = edge_safe.encode(body)
             except (KeyError, AttributeError, TypeError):
                 self.send_error(400)
@@ -114,19 +118,34 @@ class Relay(http.server.BaseHTTPRequestHandler):
                 else http.client.HTTPConnection
             )
             give_up = time.monotonic() + turns.WAIT_SECONDS
+            shortened = 0
             while True:
                 refused = None
                 connection = connection_class(upstream.netloc, timeout=900)
                 connection.request("POST", self.path, body=raw, headers=headers)
                 response = connection.getresponse()
-                if response.status != 403 or time.monotonic() >= give_up:
+                if response.status != 403:
                     break
                 refused = response.read()
                 try:
                     message = json.loads(refused).get("error")
                 except (ValueError, AttributeError):
                     message = None
-                if not turns.is_busy(message):
+                if context_fit.is_limit(message) and body is not None and shortened < 4:
+                    # Nothing was sent to a model or charged. Shorten older steps and go again.
+                    shortened += 1
+                    connection.close()
+                    before = context_fit.size(body)
+                    budget = min(self.server.limit or before, before * 3 // 4)
+                    original = original or body
+                    smaller = self.trimmed(original, budget)
+                    if context_fit.size(smaller) >= before:
+                        break
+                    body, self.server.budget = smaller, budget
+                    raw = edge_safe.encode(body)
+                    headers["Content-Length"] = str(len(raw))
+                    continue
+                if not turns.is_busy(message) or time.monotonic() >= give_up:
                     break
                 # The step checklist holds this run's one request; the build waits its turn.
                 connection.close()
@@ -158,6 +177,27 @@ class Relay(http.server.BaseHTTPRequestHandler):
         except (OSError, http.client.HTTPException):
             self.close_connection = True  # Codex sees a dropped connection and reports it
 
+    def trimmed(self, body, budget):
+        """The request within budget, starting exactly like the last one whenever it can.
+
+        The provider charges a fraction for the part of a request it has just seen, but only
+        when that part is unchanged. So a shortened history is kept and added to, with room to
+        grow, instead of being shortened a little differently at every step.
+        """
+        history = body.get("input") if isinstance(body, dict) else None
+        if not isinstance(history, list):
+            return body
+        whole, short = self.server.shortened or ([], [])
+        if whole and history[: len(whole)] == whole:
+            grown = {**body, "input": short + history[len(whole) :]}
+            if context_fit.size(grown) <= budget:
+                return grown
+        if context_fit.size(body) <= budget:
+            return body
+        small = context_fit.fit(body, budget * 7 // 10)
+        self.server.shortened = (history, small["input"])
+        return small
+
     def relay_events(self, response, names):
         for line in response:
             if line.startswith(b"data:"):
@@ -178,8 +218,9 @@ class Relay(http.server.BaseHTTPRequestHandler):
 
 
 class FlattenProxy:
-    def __init__(self, upstream_base_url, *, portable=False):
+    def __init__(self, upstream_base_url, *, portable=False, limit=None):
         self.portable = portable
+        self.limit = limit
         self.upstream_url = upstream_base_url.rstrip("/")
         self.server = None
 
@@ -190,6 +231,10 @@ class FlattenProxy:
         self.server.daemon_threads = True
         self.server.upstream = parts
         self.server.portable = self.portable
+        self.server.budget = None  # set once the service refuses a request as too large
+        self.server.shortened = None  # (a history as it was, the same history shortened)
+        room = self.limit - context_fit.OVERHEAD if type(self.limit) is int else 0
+        self.server.limit = room if room > 0 else None
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         return f"http://127.0.0.1:{self.server.server_port}{parts.path}"
 

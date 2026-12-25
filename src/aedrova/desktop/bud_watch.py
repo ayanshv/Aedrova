@@ -192,10 +192,7 @@ def handle(chat, question):
             if data["source"] == "Public web" and re.search(
                 r"\b(accelerators?|incubators?|programs?|fellowships?)\b", topic, re.I
             ):
-                return (
-                    f"I’ll check {frequency}. If I spot a new program, "
-                    "I’ll drop the link here."
-                )
+                return f"I’ll check {frequency}. If I spot a new program, I’ll drop the link here."
             what = "that page" if data["source"] == "Public page" else "the web"
             return f"I’ll check {what} {frequency} and message you here when something changes."
 

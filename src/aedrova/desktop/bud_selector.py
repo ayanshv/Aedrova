@@ -39,7 +39,7 @@ class ModeButton(QPushButton):
     def __init__(self, chat):
         super().__init__(chat)
         self.chat = chat
-        self.dark = chat.name_lens.dark
+        self.dark = getattr(getattr(chat.host, "theme", None), "name", "") == "dark"
         self.prefs = QSettings("Aedrova", "PersonalBud")
         self.key = f"mode/{chat.user}/{chat.workspace}/{chat.bud['id']}"
         saved = self.prefs.value(self.key, "general")

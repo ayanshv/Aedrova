@@ -29,8 +29,8 @@ from aedrova.desktop.onboarding_art import GLOW_DARK, WASH_LIGHT, paint_onboardi
 
 ASSETS = Path(__file__).parent / "assets"
 # One accent in both appearances (theme.LIGHT.accent and its pressed shade).
-ACCENT = QColor("#246BFD")
-ACCENT_DEEP = QColor("#1347C4")
+ACCENT = QColor("#E03202")
+ACCENT_DEEP = QColor("#AD2602")
 
 # Light and dark tones for the stage around the card, the card and its line pattern.
 STAGE = {
@@ -40,7 +40,10 @@ STAGE = {
 
 SLIDES = (
     ("Build together.", "Bring team conversations, projects, and AI into one workspace."),
-    ("Decisions stay found.", "Pin what your team agreed, right in the conversation."),
+    (
+        "Context follows you.",
+        "Your agent and Buds remember every chat, meeting and build, on every device.",
+    ),
     (
         "Buds do the work.",
         "Mention a Bud in a channel. It builds and reports back.",
@@ -102,7 +105,7 @@ class LoginStage(QWidget):
             form.setRight(self.preview.geometry().left())
         if mode == "dark":
             glows = GLOW_DARK
-            strength = 0.56
+            strength = 0.46
         else:
             glows = (
                 (WASH_LIGHT[1], 0.29, 0.90, 0.10, 0.84),
@@ -219,16 +222,18 @@ class LoginPreview(QWidget):
         panel = QPainterPath()
         panel.addRoundedRect(bounds, 12, 12)
         painter.setClipPath(panel)
+        # Beside a dark form the full light-to-deep sweep glares, so dark mode runs it flatter.
+        dark = appearance(self) == "dark"
         fill = QLinearGradient(bounds.topLeft(), bounds.bottomRight())
-        fill.setColorAt(0, QColor("#2F74FF"))
+        fill.setColorAt(0, QColor("#F24E00"))
         fill.setColorAt(0.6, ACCENT)
-        fill.setColorAt(1, ACCENT_DEEP)
+        fill.setColorAt(1, QColor("#1A52D6") if dark else ACCENT_DEEP)
         painter.fillPath(panel, fill)
         # Light from the upper left, so the panel has a surface rather than a flat colour.
         glow = QLinearGradient(
             bounds.topLeft(), QPointF(bounds.width() * 0.6, bounds.height() * 0.5)
         )
-        glow.setColorAt(0, QColor(255, 255, 255, 34))
+        glow.setColorAt(0, QColor(255, 255, 255, 20 if dark else 34))
         glow.setColorAt(1, QColor(255, 255, 255, 0))
         painter.fillPath(panel, glow)
         painter.fillPath(panel, QBrush(grain()))
@@ -244,7 +249,7 @@ class LoginPreview(QWidget):
             painter.setPen(QColor("#FFFFFF"))
             painter.setFont(system_font(28, QFont.Weight.DemiBold, -0.4))
             painter.drawText(QRectF(inset, top, text_width, 40), wrap, self.tr(headline))
-            painter.setPen(QColor(236, 242, 255, 220))
+            painter.setPen(QColor(255, 242, 236, 220))
             painter.setFont(system_font(15))
             painter.drawText(QRectF(inset, top + 50, text_width, 54), wrap, self.tr(body))
         painter.setOpacity(1)
@@ -255,7 +260,7 @@ class LoginPreview(QWidget):
             painter.drawRoundedRect(rect, 3, 3)
 
         # Each headline brings its own picture: the newer one rises a few points as it arrives.
-        scenes = (self._paint_workspace, self._paint_decision, self._paint_bud)
+        scenes = (self._paint_workspace, self._paint_context, self._paint_bud)
         for index, opacity in self._phases():
             if opacity <= 0.01 or (index == self.previous and index == self.slide):
                 continue
@@ -292,7 +297,7 @@ class LoginPreview(QWidget):
         shape.addRoundedRect(source, 22, 22)
         for offset, alpha in ((54, 14), (34, 20), (18, 26)):
             painter.fillPath(
-                transform.map(shape).translated(-offset * 0.25, offset), QColor(6, 26, 84, alpha)
+                transform.map(shape).translated(-offset * 0.25, offset), QColor(84, 22, 4, alpha)
             )
         painter.setTransform(transform, True)
         painter.setClipPath(shape, Qt.ClipOperation.IntersectClip)
@@ -311,19 +316,21 @@ class LoginPreview(QWidget):
             shadow = QPainterPath()
             grown = rect.adjusted(-spread * 0.3, spread * 0.5, spread * 0.3, spread * 1.1)
             shadow.addRoundedRect(grown, radius + spread * 0.4, radius + spread * 0.4)
-            painter.fillPath(shadow, QColor(6, 26, 84, round(alpha * lift)))
+            painter.fillPath(shadow, QColor(84, 22, 4, round(alpha * lift)))
         painter.fillPath(path, QColor("#FFFFFF"))
         painter.setPen(QPen(QColor(255, 255, 255, 180), 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(path)
         return path
 
-    def _paint_decision(self, painter):
-        """One pinned decision on its own card, with the earlier ones resting behind it."""
+    def _paint_context(self, painter):
+        """One thing the agent knows, and the places it learned it, stacked like many sources."""
+        from aedrova.desktop.brand import paint_brand_mark
+
         w, h = self.width(), self.height()
         width = min(w * 0.76, 420)
         card = QRectF((w - width) / 2, h * 0.42, width, width * 0.52)
-        # Earlier pins, stacked behind: shape only, so the eye stays on the front card.
+        # Other conversations it also remembers, stacked behind: shape only.
         for step, alpha in ((2, 46), (1, 92)):
             behind = card.adjusted(step * 22, -step * 18, -step * 22, -step * 18)
             path = QPainterPath()
@@ -336,28 +343,21 @@ class LoginPreview(QWidget):
         painter.save()
         painter.setClipPath(path)
 
-        # Pinned in #product
+        # Aedrova remembers
         badge = QRectF(x, y, 22, 22)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#EDF3FF"))
+        painter.setBrush(QColor("#FFEDE5"))
         painter.drawRoundedRect(badge, 8, 8)
-        pin = QPen(ACCENT, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-        pin.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pin)
-        c = badge.center()
-        painter.drawLine(c + QPointF(-3.5, 3.5), c + QPointF(3.5, -3.5))
-        painter.drawPolyline(
-            QPolygonF([c + QPointF(-1, -3.5), c + QPointF(3.5, -3.5), c + QPointF(3.5, 1)])
-        )
+        paint_brand_mark(painter, badge.adjusted(1, 1, -1, -1), light=True)  # a pale badge
         painter.setPen(QColor("#5B6573"))
         painter.setFont(system_font(12, QFont.Weight.Medium))
         painter.drawText(
             QRectF(x + 32, y, right - x - 32, 22),
             Qt.AlignmentFlag.AlignVCenter,
-            self.tr("Pinned decision · #product"),
+            self.tr("Aedrova remembers"),
         )
 
-        # The decision, said once and large.
+        # What it knows, said once and large.
         painter.setPen(QColor("#20242C"))
         painter.setFont(system_font(22, QFont.Weight.DemiBold, -0.3))
         painter.drawText(
@@ -365,37 +365,36 @@ class LoginPreview(QWidget):
             Qt.AlignmentFlag.AlignLeft,
             self.tr("Three steps. Less friction."),
         )
-
         painter.setPen(QColor("#5B6573"))
         painter.setFont(system_font(13))
         painter.drawText(
             QRectF(x, y + 76, right - x, 40),
             Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap,
-            self.tr("Optional invites and a clear path into the workspace."),
+            self.tr("Agreed on the call, then approved from your phone."),
         )
 
-        # Who decided it.
+        # Where it came from: every place the team talked about it.
         rule_y = card.bottom() - pad - 40
         painter.setPen(QPen(QColor("#E4E7EC"), 1))
         painter.drawLine(QPointF(x, rule_y), QPointF(right, rule_y))
-        avatar = QRectF(x, card.bottom() - pad - 26, 26, 26)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#EBEBEE"))
-        painter.drawEllipse(avatar)
-        painter.setPen(QColor("#414955"))
-        painter.setFont(system_font(10, QFont.Weight.DemiBold))
-        painter.drawText(avatar, Qt.AlignmentFlag.AlignCenter, "AM")
-        painter.setPen(QColor("#20242C"))
-        painter.setFont(system_font(13, QFont.Weight.DemiBold))
-        name = QRectF(avatar.right() + 10, avatar.top(), right - avatar.right() - 10, 26)
-        painter.drawText(name, Qt.AlignmentFlag.AlignVCenter, self.tr("Alex Morgan"))
-        painter.setPen(QColor("#5B6573"))
-        painter.setFont(system_font(12))
-        painter.drawText(
-            name,
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-            self.tr("2 replies"),
-        )
+        painter.setFont(system_font(12, QFont.Weight.Medium))
+        metrics = painter.fontMetrics()
+        chip_x, chip_y = x, card.bottom() - pad - 26
+        for source in (
+            self.tr("Meeting"),
+            self.tr("#product"),
+            self.tr("Desktop"),
+            self.tr("iPhone"),
+        ):
+            chip = QRectF(chip_x, chip_y, metrics.horizontalAdvance(source) + 20, 26)
+            if chip.right() > right:
+                break
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#F1F3F6"))
+            painter.drawRoundedRect(chip, 8, 8)
+            painter.setPen(QColor("#414955"))
+            painter.drawText(chip, Qt.AlignmentFlag.AlignCenter, source)
+            chip_x = chip.right() + 8
         painter.restore()
 
     def _paint_bud(self, painter):
@@ -426,7 +425,7 @@ class LoginPreview(QWidget):
         for text in steps:
             tick = QRectF(x, row + 1, 16, 16)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#EDF3FF"))
+            painter.setBrush(QColor("#FFEDE5"))
             painter.drawEllipse(tick)
             mark = QPen(ACCENT, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             mark.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -457,8 +456,8 @@ class LoginPreview(QWidget):
             shadow = QRectF(0, 0, side * 0.6, side * 0.1)
             shadow.moveCenter(QPointF(target.center().x(), target.bottom() - side * 0.07))
             glow = QRadialGradient(shadow.center(), shadow.width() / 2)
-            glow.setColorAt(0, QColor(6, 26, 84, 70))
-            glow.setColorAt(1, QColor(6, 26, 84, 0))
+            glow.setColorAt(0, QColor(84, 22, 4, 70))
+            glow.setColorAt(1, QColor(84, 22, 4, 0))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(glow)
             painter.drawEllipse(shadow)

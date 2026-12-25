@@ -50,15 +50,25 @@ def apply(window, side, rail):
     for row in (new_chat, plugins):
         row.hide()  # the design has Search, Threads and Meetings only; both stay reachable by menu
 
-    from PySide6.QtGui import QIcon
-
     search_row = row_button("", "Search")
     search_row.clicked.connect(window.open_switcher)
     window.nav_search_row = search_row
     side.insertWidget(side.indexOf(window.nav_threads_button), search_row)
-    for row in (window.nav_threads_button, window.nav_meetings_button, search_row):
-        row.setFixedHeight(34)
-        row.setIcon(QIcon())  # the design's sidebar rows are plain words
+    from aedrova.desktop.icons import assign
+
+    assign(search_row, "search")  # every row carries an icon, or none would line up
+    search_row.setIconSize(QSize(16, 16))  # assign() sizes toolbar icons; rows are 16
+    bud = window.ai_team_section.personal_chat  # one Bud each, listed like any other row
+    side.insertWidget(side.indexOf(window.nav_meetings_button) + 1, bud)
+    from aedrova.desktop.personal_bud import CHARACTERS, COLORS, face
+
+    bud.setProperty("iconName", None)  # a face, which a theme change must not repaint
+    bud.setIcon(face(CHARACTERS[0], next(iter(COLORS))))  # until your own look loads
+    window.ai_team_section.personal_icon = bud.icon()  # what a refresh falls back to
+    bud.setIconSize(QSize(16, 16))  # the other rows' icon size, so names line up
+    bud.show()
+    window.nav_bud_button = bud
+    window.ai_team_section.hide()
     window.dm_list.setIconSize(QSize(0, 0))  # people are names here; the app has no presence
     window.create_channel_button.hide()  # Workspace > New channel… keeps it reachable
     window.start_dm_button.hide()

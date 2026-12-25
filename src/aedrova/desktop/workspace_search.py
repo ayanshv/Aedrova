@@ -3,6 +3,7 @@
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -117,8 +118,15 @@ class WorkspaceSearch(QLineEdit):
         x = max(8, min(anchor.x() - 20, self.host.width() - width - 8))
         y = max(0, anchor.y() - 12)
         desired = min(420, max(130, self.results.count() * 53 + 84))
-        height = min(desired, self.host.height() - y - 8)
-        self.menu.setGeometry(x, y, width, height)
+        room = self.host.height() - y - 8
+        self.menu.setGeometry(x, y, width, min(desired, room))
+        # Two-line results are taller than the estimate, so measure what the list really needs.
+        self.results.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.menu.layout().activate()
+        self.results.doItemsLayout()
+        over = self.results.verticalScrollBar().maximum()
+        if over:
+            self.menu.setGeometry(x, y, width, min(420, room, self.menu.height() + over))
 
     def remote(self):
         if not self.menu.isVisible() or self.scope != self.current_scope():

@@ -60,7 +60,7 @@ class SlackArchiveList(QWidget):
         rows = result.get("value") if isinstance(result, dict) else None
         self.list.clear()
         for row in rows or []:
-            item = QListWidgetItem(f"#    {row['channel_name']}")
+            item = QListWidgetItem(f"# {row['channel_name']}")
             item.setData(Qt.ItemDataRole.UserRole, row)
             item.setToolTip(f"{int(row['message_count']):,} messages from Slack · read-only")
             self.list.addItem(item)

@@ -294,3 +294,65 @@ def test_the_name_card_sits_under_the_drawn_bud_for_every_character(
     assert abs(chip.y() - (avatar.y() + bottom - 26)) <= 3
     if folder := os.getenv("BUD_SHELL_SHOTS"):
         window.grab().save(f"{folder}/header-{look}.png")
+
+
+def open_mine(qtbot, tmp_path, theme=None):
+    from aedrova.desktop.personal_bud import open_personal
+
+    window, service = setup(qtbot, tmp_path)
+    if theme is not None:
+        window.theme = theme
+    qtbot.waitUntil(lambda: bool(window.channel.messages) and not window.connected.current_action)
+    profile = dict(
+        id="mine",
+        revision=1,
+        settings=dict(
+            name="Pip", character="Nimbus", color="Jade", instructions="", capabilities={}
+        ),
+    )
+
+    def rpc(name, params):
+        if name == "personal_bud":
+            return profile
+        if params.get("p_action") == "history":
+            return [
+                dict(role="assistant", body="Ready", id="one", created_at="2026-01-01T00:00:00Z")
+            ]
+        return dict(members=[], missions=[], events=[])
+
+    service.rpc = rpc
+    open_personal(window)
+    qtbot.waitUntil(lambda: bool(getattr(window, "bud_chat", None)) and window.bud_chat.loaded)
+    return window
+
+
+def test_my_bud_opens_on_the_bud_page(qtbot, tmp_path):
+    window = open_mine(qtbot, tmp_path)
+    shell = window.bud_shell
+    assert window.pages.currentWidget() is shell
+    assert shell.chat is window.bud_chat and not window.bud_chat.isWindow()
+    assert window.bud_chat.chip_name.text() == "Pip"
+    # One Bud each: nothing to switch between and no list of other conversations.
+    assert shell.nav.switcher.isHidden() and shell.nav.recent_title.isHidden()
+
+
+def test_opening_my_bud_again_returns_to_the_same_page(qtbot, tmp_path):
+    from aedrova.desktop.personal_bud import open_personal
+
+    window = open_mine(qtbot, tmp_path)
+    chat = window.bud_chat
+    window.pages.setCurrentIndex(0)
+    open_personal(window)
+    qtbot.waitUntil(lambda: window.pages.currentWidget() is window.bud_shell)
+    assert window.bud_chat is chat
+
+
+def test_the_name_chip_never_covers_my_buds_controls_when_narrow(qtbot, tmp_path):
+    window = open_mine(qtbot, tmp_path)
+    window.resize(900, 680)
+    window.show()
+    chat = window.bud_chat
+    chat.toggle_rail()
+    qtbot.waitUntil(lambda: chat.top.width() < 520)
+    chat.top.place()
+    assert chat.name_button.isHidden() and not chat.selector.isHidden()

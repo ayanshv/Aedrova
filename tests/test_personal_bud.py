@@ -119,7 +119,7 @@ def test_onboarding_and_personal_prompt(qtbot):
     dialog = PersonalBud(None, settings, onboarding=True)
     qtbot.addWidget(dialog)
     dialog.show()
-    for index in range(6):
+    for index in range(2):  # the glass welcome, then look and name
         assert dialog.pages.currentIndex() == index
         assert not dialog.grab().isNull()
         next(b for b in dialog.findChildren(QPushButton) if b.isDefault()).click()

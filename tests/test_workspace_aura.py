@@ -17,6 +17,7 @@ def window(qtbot, tmp_path, monkeypatch):
     )
     window = AedrovaWindow(settings=QSettings(str(tmp_path / "a.ini"), QSettings.IniFormat))
     qtbot.addWidget(window)
+    window.backdrop.covered = False  # the colour itself, without the sheet over it
     window.set_reduced_motion(False)
     window.show()
     window.app_state = state

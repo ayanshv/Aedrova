@@ -24,7 +24,7 @@ from aedrova.desktop import motion
 from aedrova.desktop.icons import icon
 from aedrova.desktop.zen_theme import visual_theme
 
-WASH_LIGHT = ("#FFD3E8", "#DCD0FF", "#FFE3CF", "#D2E8FF")
+WASH_LIGHT = ("#FFD9C7", "#FFE0C2", "#FFE3CF", "#FFEBD6")
 # Dark mode uses the same two soft glows as the iPhone workspace list: blue from the top left,
 # teal from the top right. Each is (colour, opacity, reach as a share of the width, x, y).
 GLOW_DARK = (

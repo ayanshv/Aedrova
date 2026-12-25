@@ -59,7 +59,7 @@ def populate(window):
                 item.setToolTip("Private conversation with " + bud["name"])
                 item.setIcon(QIcon(sprite(appearance(bud), str(bud.get("color", "")))))
                 listing.addItem(item)
-        listing.setMaximumHeight(max(38, min(160, listing.count() * 41)))
+        listing.setMaximumHeight(min(200, listing.count() * 38 + 2))
         listing.setVisible(listing.count() > 0)
     finally:
         listing.blockSignals(blocked)

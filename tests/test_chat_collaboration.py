@@ -46,12 +46,10 @@ def test_local_edit_save_quote_and_forward_retains_threads(qtbot, tmp_path):
     assert message.saved
     window.collaboration.action("quote", message.id)
     assert "> You\n> Original" in window.composer.editor.toPlainText()
+    window.composer.editor.clear()
     window.collaboration.edit(message)
-    dialog = window.collaboration.dialogs[-1]
-    from PySide6.QtWidgets import QPlainTextEdit, QPushButton
-
-    dialog.findChild(QPlainTextEdit).setPlainText("Updated")
-    next(b for b in dialog.findChildren(QPushButton) if b.text() == "Save changes").click()
+    window.composer.editor.setPlainText("Updated")
+    window.composer._submit()
     assert message.body == "Updated" and message.edited
     assert len(message.replies) == 1
     window.collaboration.action("saved", message.id)
@@ -193,6 +191,9 @@ def test_dropped_files_preserve_thread_destination(qtbot, tmp_path):
     path.write_text("a")
     window.thread_id = "root"
     window.collaboration.drop_files([str(path)], window.thread_messages)
+    upload.assert_not_called()  # a dropped file waits on the composer until Send
+    assert [card.path.name for card, _ in window.thread_composer.attachment_drafts] == ["a.txt"]
+    window.thread_composer._submit()
     upload.assert_called_once_with(str(path), parent="root")
 
 

@@ -1,6 +1,8 @@
 """Workroom semantic palette: neutral surfaces, blue action and quiet state hierarchy."""
 
+import sys
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt
@@ -33,7 +35,7 @@ class Theme:
     preview: str
     accent_hover: str
     accent_pressed: str
-    link: str = "#1954D1"
+    link: str = "#AE3100"
 
 
 LIGHT = Theme(
@@ -46,20 +48,20 @@ LIGHT = Theme(
     "#F1F1F1",  # hover
     "#E0E0E0",  # border: one hairline
     "#000000",  # text
-    "#666666",  # secondary
+    "#3D3D3D",  # secondary
     "#6B6B6B",  # muted: the design's #8F8F8F is 3.2:1 on white, this is 4.6:1
-    "#1C1F26",  # accent: Aedrova graphite
-    "#F1F1F1",
-    "#000000",
+    "#E03202",  # accent: orange, deep enough for white text
+    "#FFEDE5",
+    "#AE3100",
     "#FFFFFF",
     ("#E2725B", "#10A37F", "#D6336C", "#6C5CE7"),
     "#FFFFFF",
     "#FFFFFF",
     "#FFFFFF",
     "#F1F1F1",
-    "#333333",
-    "#1A1A1A",
-    "#000000",
+    "#C72C02",
+    "#AD2602",
+    "#E03202",
 )
 DARK = Theme(
     "dark",
@@ -73,18 +75,18 @@ DARK = Theme(
     "#F4F3EE",  # text
     "#CFCEC8",  # secondary
     "#A09F97",  # muted
-    "#F4F3EE",  # accent: ink on dark, as graphite is on light
-    "#302F2B",
-    "#F4F3EE",
-    "#191815",
+    "#E03202",  # accent: the same orange as light
+    "#43220F",
+    "#FFC49C",
+    "#FFFFFF",
     ("#C45A45", "#0E8A6B", "#B82A5B", "#5B4BD1"),
     "#26251F",
     "#26251F",
     "#26251F",
     "#2A2926",
-    "#DAD9D3",
-    "#C9C8C2",
-    "#8FC2FF",
+    "#C72C02",
+    "#AD2602",
+    "#FFB585",  # link text on dark: the fill orange is too faint for small words
 )
 
 
@@ -132,6 +134,43 @@ def link_color(dark):
     return DARK.link if dark else LIGHT.link
 
 
+def selection(theme):
+    """(background, text) for selected text: the Mac's own highlight colour where there is one."""
+    native = mac_highlight(QColor(theme.bg).lightness() < 128)
+    return (native, theme.text) if native else (theme.accent_bg, theme.accent_text)
+
+
+def mac_highlight(dark):
+    """The highlight colour chosen in System Settings, or "" off a Mac.
+
+    It is read again for each theme change, so a new choice shows after a restart at latest.
+    """
+    if sys.platform != "darwin":
+        return ""
+    try:
+        return _mac_highlight(dark)
+    except Exception:  # the colour is a nicety: never let it stop the app drawing
+        return ""
+
+
+@lru_cache
+def _mac_highlight(dark):
+    from AppKit import NSAppearance, NSColor, NSColorSpace
+
+    found = []
+
+    def read():
+        colour = NSColor.selectedTextBackgroundColor().colorUsingColorSpace_(
+            NSColorSpace.sRGBColorSpace()
+        )
+        parts = colour.redComponent(), colour.greenComponent(), colour.blueComponent()
+        found.append(QColor.fromRgbF(*parts).name())
+
+    name = "NSAppearanceNameDarkAqua" if dark else "NSAppearanceNameAqua"
+    NSAppearance.appearanceNamed_(name).performAsCurrentDrawingAppearance_(read)
+    return found[0]
+
+
 def palette(theme: Theme):
     result = QPalette()
     for role, color in (
@@ -142,8 +181,8 @@ def palette(theme: Theme):
         (QPalette.ColorRole.Text, theme.text),
         (QPalette.ColorRole.Button, theme.surface),
         (QPalette.ColorRole.ButtonText, theme.text),
-        (QPalette.ColorRole.Highlight, theme.accent_bg),
-        (QPalette.ColorRole.HighlightedText, theme.accent_text),
+        (QPalette.ColorRole.Highlight, selection(theme)[0]),
+        (QPalette.ColorRole.HighlightedText, selection(theme)[1]),
         (QPalette.ColorRole.PlaceholderText, theme.muted),
         (QPalette.ColorRole.ToolTipBase, theme.elevated),
         (QPalette.ColorRole.ToolTipText, theme.text),
@@ -230,27 +269,20 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     from aedrova.desktop.login_preview import STAGE
 
     stage = STAGE[t.name]
-    # Sign-in: a near-black pill on the light card, a near-white one on the dark card.
+    # Sign-in: the brand orange, the same as every other main button.
     field = "#FFFFFF" if white else "#242424"
-    submit = (
-        "qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #3B404D,stop:1 #16181E)"
-        if white
-        else "qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #FFFFFF,stop:1 #DCDFE5)"
-    )
-    submit_hover = (
-        "qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #4A5060,stop:1 #22252D)"
-        if white
-        else "qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #FFFFFF,stop:1 #E9EBEF)"
-    )
-    submit_pressed = "#16181E" if white else "#D2D5DC"
-    submit_edge = "#16181E" if white else "#FFFFFF"
-    submit_ink = "#FFFFFF" if white else "#16181D"
+    submit = t.accent
+    submit_hover = t.accent_hover
+    submit_pressed = t.accent_pressed
+    submit_edge = t.accent
+    submit_ink = t.primary_text
     # Apple allows its button in white with an outline, or black; Google sits beside it to match.
     provider = "#FFFFFF" if white else "#000000"
     provider_ink = "#000000" if white else "#FFFFFF"
     provider_edge = "#DADDE3" if white else "#3A3A3A"
     provider_hover = "#F4F5F7" if white else "#161616"
-    return f"""
+    return (
+        f"""
     QFrame#DictationStrip, QFrame#UploadProgress {{ background: {t.canvas};
         border: none; border-radius: 12px; }}
     QFrame#DictationStrip QLabel {{ color: {t.text}; font-size: 12px; }}
@@ -281,7 +313,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QFrame#BudConnectRow:hover {{ background: {t.surface}; }}
     QLabel#BudConnectIcon {{ background: {t.surface}; border-radius: 8px; }}
     QLabel#BudConnectName {{ color: {t.text}; font-weight: 600; }}
-    QPushButton#BudConnectAction {{ border-radius: 16px; padding: 5px 12px; font-weight: 600; }}
+    QPushButton#BudConnectAction {{ border-radius: 12px; padding: 5px 12px; font-weight: 600; }}
     QPushButton#BudConnectAction[connected="true"] {{ color: #3FB27F; background: transparent;
         border-color: transparent; }}
     QLineEdit#BudIntroName {{ border-radius: 12px; padding: 0 12px; font-size: 15px; }}
@@ -341,7 +373,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         font-size: 14px; padding: 0 42px 0 18px; text-align: center; }}
     QPushButton#LoginSubmit:hover:enabled {{ background: {submit_hover}; }}
     QPushButton#LoginSubmit:pressed:enabled {{ background: {submit_pressed}; }}
-    QPushButton#LoginSubmit:focus:enabled {{ border-color: {t.accent}; }}
+    QPushButton#LoginSubmit:focus:enabled {{ border-color: {ring}; }}
     QPushButton#LoginSubmit:disabled {{ background: {t.hover}; color: {t.muted};
         border-color: {t.border}; }}
     QPushButton#LoginBack {{ border-radius: 16px; padding: 8px 16px; }}
@@ -418,7 +450,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QComboBox::down-arrow {{ image: none; border: none; width: 0px; height: 0px; }}
     QComboBox QAbstractItemView {{ background: {overlay}; color: {t.text};
         border: none; border-radius: 8px; padding: 6px;
-        selection-background-color: {t.accent_bg}; selection-color: {t.accent_text};
+        selection-background-color: {selection(t)[0]}; selection-color: {selection(t)[1]};
         outline: none; }}
     QFrame#ChoicePopup {{ background: transparent; border: none;
         border-radius: 16px; padding: 0; }}
@@ -442,6 +474,8 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QProgressBar {{ border: none; border-radius: 3px; background: {t.surface};
         max-height: 6px; min-height: 6px; }}
     QProgressBar::chunk {{ background: {t.accent}; border-radius: 3px; }}
+    QProgressBar#WorkspaceUsageRing {{ background: transparent; border: none;
+        min-width: 16px; max-width: 16px; min-height: 16px; max-height: 16px; }}
     QTabWidget::pane {{ border: none; }}
     QTabBar::tab {{ background: transparent; padding: 8px 14px; border-radius: 8px; }}
     QTabBar::tab:selected {{ background: {t.hover}; color: {t.text}; }}
@@ -480,11 +514,33 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QFrame#Composer QPushButton#AskAgent:hover {{ color: {t.text}; }}
     QFrame#Composer QComboBox#AgentPermissions[permissionMode="full"] {{
         color: {permission_ink}; }}
-    QLabel#AttachmentImagePreview {{ background: {t.preview}; border-radius: 8px;
-        padding: {0 if white else 3}px; }}
-    QFrame#AttachmentDraft {{ background: {"transparent" if white else t.surface};
-        border: {"none" if white else "1px solid " + t.border};
-        border-radius: 8px; }}
+    QScrollArea#AttachmentScroll, QWidget#AttachmentRow {{ background: transparent; }}
+    QFrame#AttachmentImageCard {{ background: {t.surface if white else "#161616"};
+        border: 1px solid {t.border}; border-radius: 16px; }}
+    QLabel#AttachmentImagePreview {{ background: transparent; border: none; }}
+    QFrame#AttachmentTextCard {{ background: {t.bg if white else t.hover};
+        border: 1px solid {t.border}; border-radius: 12px; }}
+    QLabel#AttachmentTile {{ background: {t.text if white else "#161616"};
+        border: none; border-radius: 12px; }}
+    QLabel#AttachmentTitle {{ color: {t.text}; background: transparent; font-size: 15px;
+        font-weight: 600; }}
+    QLabel#AttachmentKind {{ color: {t.muted}; background: transparent; font-size: 13px; }}
+    QPushButton#AttachmentReveal {{ color: {t.muted}; background: transparent; border: none;
+        padding: 0; min-height: 0; font-size: 13px; text-decoration: underline; }}
+    QPushButton#AttachmentReveal:hover {{ color: {t.text}; }}
+    QPushButton#AttachmentRemove {{ border: none; background: transparent; padding: 0;
+        min-width: 24px; max-width: 24px; min-height: 24px; max-height: 24px;
+        qproperty-rest: rgba(0, 0, 0, 140); qproperty-fill: rgba(0, 0, 0, 200);
+        qproperty-mark: #FFFFFF; }}
+    QFrame#AttachmentTextCard QPushButton#AttachmentRemove {{ qproperty-rest: transparent;
+        qproperty-fill: {t.hover if white else t.border}; qproperty-mark: {t.muted}; }}
+    QFrame#EditBanner {{ background: transparent; border: none; }}
+    QFrame#EditBanner QLabel#EditTitle {{ color: {t.text}; font-size: 12px; font-weight: 600; }}
+    QFrame#EditBanner QLabel#EditHint {{ color: {t.muted}; font-size: 12px; font-weight: 500; }}
+    QFrame#EditBanner QPushButton#EditCancel {{ color: {t.muted}; background: transparent;
+        border: none; border-radius: 8px; padding: 0 6px; min-height: 0; font-size: 12px;
+        font-weight: 500; }}
+    QFrame#EditBanner QPushButton#EditCancel:hover {{ color: {t.text}; background: {t.hover}; }}
     QLabel#ComposerCue {{ color: {t.muted}; font-size: 13px; font-weight: 500; padding-left: 8px; }}
     QWidget#WorkspaceTools QPushButton {{ padding: 5px 9px; font-size: 13px; min-height: 22px; }}
     QLabel#SpaceSymbol {{ color: {t.link}; font-size: 20px; }}
@@ -545,8 +601,6 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         border-radius: 12px; }}
     QFrame#UsagePopover QLabel {{ background: transparent; }}
     QLabel#UsageValue {{ font-weight: 600; }}
-    QProgressBar#WorkspaceUsageBar {{ background: {t.border}; border: none; border-radius: 2px; }}
-    QProgressBar#WorkspaceUsageBar::chunk {{ background: {t.accent}; border-radius: 2px; }}
     QWidget#Segments {{ background: transparent; border: none;
         border-radius: 8px; }}
     QPushButton {{ background: transparent; border: 1px solid transparent;
@@ -616,10 +670,10 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
     QListWidget#Switcher {{ background: transparent; border: none; }}
     QListWidget#Switcher::item {{ padding: 14px; border-radius: 8px; }}
     QListWidget#Switcher::item:selected {{ background: {t.accent_bg}; color: {t.accent_text}; }}
-    QPlainTextEdit, QTextEdit#BuildResponse {{ background: {t.surface};
+    QPlainTextEdit, QTextEdit#BuildResponse, QTextEdit#ComposerEditor {{ background: {t.surface};
         border: 1px solid {t.border}; border-radius: 8px;
-        padding: 8px; selection-background-color: {t.accent_bg}; {placeholder} }}
-    QPlainTextEdit#ComposerEditor, QPlainTextEdit#ComposerEditor:focus {{
+        padding: 8px; selection-background-color: {selection(t)[0]}; {placeholder} }}
+    QTextEdit#ComposerEditor, QTextEdit#ComposerEditor:focus {{
         background: transparent; border: 1px solid transparent; }}
     QPlainTextEdit#BuildRequest {{ border: 1px solid {t.border};
         background: {t.surface}; border-radius: 8px; padding: 12px; }}
@@ -628,7 +682,7 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         border-radius: 8px; padding: 12px; color: {t.text}; }}
     QPlainTextEdit#ProfileBio:focus {{ border-color: {ring}; }}
     QLineEdit {{ background: {t.surface}; border: 1px solid {t.border}; border-radius: 8px;
-        padding: 10px; selection-background-color: {t.accent_bg}; {placeholder} }}
+        padding: 10px; selection-background-color: {selection(t)[0]}; {placeholder} }}
     QScrollArea {{ border: none; background: transparent; }}
     QScrollBar:vertical {{ background: transparent; width: 7px; margin: 6px 1px; }}
     QScrollBar::handle:vertical {{ background: {t.border}; min-height: 32px; border-radius: 3px; }}
@@ -709,13 +763,16 @@ def stylesheet(t: Theme, *, reduced_transparency=False):
         border-radius: 8px; padding: 8px 10px; font-size: 12px;
         font-family: "SF Mono", Menlo, Consolas, Monaco, "Courier New", monospace; }}
     QAbstractButton {{ outline: none; }}
-    QToolTip {{ background: {t.text}; color: {t.bg}; border: none;
-        border-radius: 4px; padding: 5px 9px; font-size: 12px; font-weight: 500; }}
+    QToolTip {{ background: #0D0D0D; color: #FFFFFF; border: none;
+        border-radius: 12px; padding: 7px 12px; font-size: 12px; font-weight: 500; }}
     QListWidget#DotList {{ border: none; border-radius: 12px;
         background: {t.surface}; padding: 5px; }}
     QListWidget#DotList::item {{ padding: 8px 10px; border: none; border-radius: 8px; }}
     QListWidget#DotList::item:selected {{ background: {t.accent_bg}; color: {t.accent_text}; }}
-    """ + ("" if reduced_transparency else aura_styles(t)) + openai_look.styles(t)
+    """
+        + ("" if reduced_transparency else aura_styles(t))
+        + openai_look.styles(t)
+    )
 
 
 class RoundedTooltips(QObject):

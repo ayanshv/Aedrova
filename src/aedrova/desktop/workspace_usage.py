@@ -2,7 +2,8 @@
 
 from datetime import UTC, datetime
 
-from PySide6.QtCore import QPoint, Qt, QThreadPool, QTimer, Slot
+from PySide6.QtCore import QPoint, QRectF, Qt, QThreadPool, QTimer, Slot
+from PySide6.QtGui import QColor, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QProgressBar, QVBoxLayout, QWidget
 
 from aedrova.agents.managed import ManagedClient, application_origin
@@ -23,54 +24,59 @@ class UsagePopover(QFrame):
         panel.setObjectName("UsagePopover")
         shell.addWidget(panel)
         column = QVBoxLayout(panel)
-        column.setContentsMargins(18, 16, 18, 16)
-        column.setSpacing(14)
-        column.addWidget(label("AI usage", "title"))
+        column.setContentsMargins(14, 10, 14, 10)
+        column.setSpacing(6)
+        column.addWidget(label("Usage remaining", "muted"))
         self.rows = []
         self.note = notes
         for title, left, reset in (
-            ("Next 5 hours", five_hour[0], five_hour[1]),
+            ("5 hours", five_hour[0], five_hour[1]),
             ("This week", weekly[0], weekly[1]),
         ):
             if left is None:
                 continue
-            block = QVBoxLayout()
-            block.setSpacing(5)
-            head = QHBoxLayout()
-            head.addWidget(label(title))
-            head.addStretch()
+            line = QHBoxLayout()
+            line.setSpacing(12)
+            line.addWidget(label(title))
+            line.addStretch()
             value = label(f"{left}% left")
             value.setObjectName("UsageValue")
-            head.addWidget(value)
-            block.addLayout(head)
-            bar = QProgressBar()
-            bar.setObjectName("WorkspaceUsageBar")
-            bar.setFixedHeight(6)
-            bar.setRange(0, 100)
-            bar.setValue(100 - left)
-            bar.setTextVisible(False)
-            bar.setAccessibleName(f"{title}: {left}% left")
-            block.addWidget(bar)
-            block.addWidget(label(reset or "Full capacity", "muted"))
-            column.addLayout(block)
-            self.rows.append((title, left, reset))
+            line.addWidget(value)
+            column.addLayout(line)
+            if reset:
+                column.addWidget(label(reset.capitalize(), "muted"), 0, Qt.AlignmentFlag.AlignRight)
+            self.rows.append(("Next 5 hours" if title == "5 hours" else title, left, reset))
         if notes:
             column.addWidget(label(notes, "muted", wrap=True))
-        column.addWidget(
-            label(
-                "Chat, files and meetings never use your AI allowance.",
-                "muted",
-                wrap=True,
-            )
-        )
-        self.column=column
-        self.setFixedWidth(300)
+        self.column = column
+        self.setFixedWidth(248)
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
         from aedrova.desktop.motion import fade_in_window
 
         fade_in_window(self, 140)
+
+
+class Ring(QProgressBar):
+    """How much of the window is used, as a small circle."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("WorkspaceUsageRing")
+        self.setFixedSize(16, 16)
+        self.setTextVisible(False)
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        box = QRectF(2, 2, 12, 12)
+        for alpha, span in ((45, 360), (170, 360 * max(0, self.value()) / 100)):
+            colour = QColor(ink)
+            colour.setAlpha(alpha)
+            painter.setPen(QPen(colour, 2))
+            painter.drawArc(box, 90 * 16, -round(span * 16))
 
 
 class WorkspaceUsage(QWidget):
@@ -85,27 +91,35 @@ class WorkspaceUsage(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(15_000)
         self.timer.timeout.connect(self.refresh)
+        self.failures = 0
+        self.retry = QTimer(self)
+        self.retry.setSingleShot(True)
+        self.retry.setInterval(3_000)
+        self.retry.timeout.connect(self.refresh)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 8, 6, 4)
-        layout.setSpacing(6)
-        row = QHBoxLayout()
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(2)
+        # Named only when it is not the usual window: a spent week.
         self.caption = label("Next 5 hours", "muted")
-        row.addWidget(self.caption)
-        row.addStretch()
+        self.caption.hide()
+        layout.addWidget(self.caption)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.bar = Ring()
         self.remaining = label("", "muted")
+        row.addWidget(self.bar)
         row.addWidget(self.remaining)
+        row.addStretch()
         layout.addLayout(row)
-        self.bar = QProgressBar()
-        self.bar.setObjectName("WorkspaceUsageBar")
-        self.bar.setFixedHeight(5)
-        self.bar.setTextVisible(False)
         self.bar.setAccessibleName("AI allowance used in the next 5 hours")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("AI usage. Press to see weekly and five-hour details")
         self.data = None
         self.popover = None
-        layout.addWidget(self.bar)
+        self.note = label("", "muted", wrap=True)
+        self.note.hide()
+        layout.addWidget(self.note)
         self.hide()
 
     def sync_scope(self):
@@ -118,6 +132,8 @@ class WorkspaceUsage(QWidget):
         if scope == self.scope:
             return
         self.scope = scope
+        self.failures = 0
+        self.retry.stop()
         self.setVisible(scope is not None)
         self.refresh_pending = False
         self.set_state("Checking…")
@@ -158,7 +174,12 @@ class WorkspaceUsage(QWidget):
         self.job = None
         current = self.job_scope is self.scope
         if current:
-            self.show_balance(data if ok else None)
+            self.failures = 0 if ok else self.failures + 1
+            if self.failures == 1:
+                # One slow or dropped check is not news: keep what is shown and ask again.
+                self.retry.start()
+            else:
+                self.show_balance(data if ok else None)
         self.job_scope = None
         if (
             current
@@ -239,13 +260,19 @@ class WorkspaceUsage(QWidget):
             (five, self.reset_words(data.get("five_hour_reset_at"), short=True)),
             notes,
         )
-        if data.get("router") and self.scope and any(
-            m.get("workspace_id")==self.scope[2] and m.get("user_id")==self.scope[1]
-            and m.get("role") in ("owner","admin")
-            for m in self.window.account_dialog.snapshot.get("members",[])
+        if (
+            data.get("router")
+            and self.scope
+            and any(
+                m.get("workspace_id") == self.scope[2]
+                and m.get("user_id") == self.scope[1]
+                and m.get("role") in ("owner", "admin")
+                for m in self.window.account_dialog.snapshot.get("members", [])
+            )
         ):
             from PySide6.QtWidgets import QPushButton
-            button=QPushButton("Manage workspace models")
+
+            button = QPushButton("Manage workspace models")
             button.clicked.connect(self.manage_models)
             self.popover.column.addWidget(button)
         self.popover.adjustSize()
@@ -255,15 +282,33 @@ class WorkspaceUsage(QWidget):
 
     def manage_models(self):
         from aedrova.desktop.model_admin import ModelAdmin
+
         self.popover.close()
         if self.scope:
-            self.model_admin=ModelAdmin(self)
+            self.model_admin = ModelAdmin(self)
             self.model_admin.open()
 
+    def set_note(self, words):
+        """Why AI is unavailable and until when, here and under the Build composer."""
+        self.note.setText(words)
+        self.note.setVisible(bool(words))
+        page = getattr(self.window, "build_page", None)
+        if page is not None:
+            page.set_limit(words)
+
     def set_state(self, text, *, used=None, detail=""):
+        if text != "Limit reached":
+            self.set_note("")
         self.remaining.setText(text)
+        if used is None:
+            self.caption.hide()
         self.bar.setVisible(used is not None)
         self.bar.setValue(used or 0)
+        # A healthy balance needs no words; they return when it is low or something is wrong.
+        healthy = used is not None and used < 80 and text.endswith("% left")
+        self.remaining.setVisible(not healthy)
+        if text.endswith("% left"):
+            detail = f"{text} · click for details" if detail == "Click for details" else detail
         self.setToolTip(detail)
 
     @staticmethod
@@ -326,8 +371,21 @@ class WorkspaceUsage(QWidget):
                 self.caption.setText("This week")
             else:
                 self.caption.setText("Next 5 hours")
-            used = 100 if weekly == 0 else 100 - shown
+            self.caption.setVisible(weekly == 0)
+            used = 100 if weekly == 0 or text == "Limit reached" else 100 - shown
             self.set_state(text, used=used, detail="Click for details")
+            if text == "Limit reached":
+                window = "weekly" if weekly == 0 else "five_hour"
+                stamp = data.get(window + "_reset_at")
+                when = self.reset_words(stamp, short=window == "five_hour")
+                words = f"AI {when}" if when else "AI is paused until the limit resets."
+                if not full:  # neither window is spent, so it is the longer limit
+                    reset = data.get("reset_at")
+                    words = "This month’s AI limit is reached."
+                    if type(reset) is int and 0 < reset < 4_102_444_800:
+                        day = datetime.fromtimestamp(reset, UTC)
+                        words += f" Resets {day.strftime('%b')} {day.day}."
+                self.set_note(words)
             return
         budget = data.get("monthly_budget", data.get("allowance"))
         settled = data.get("monthly_settled")

@@ -4,34 +4,14 @@ Colours come from the Theme tokens, so light and dark follow the same rules. App
 the app stylesheet so it refines the earlier rules instead of replacing them.
 """
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainterPath, QRegion
+from PySide6.QtCore import QEvent, QObject, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainterPath, QRegion
 from PySide6.QtWidgets import (
     QFrame,
-    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QStyledItemDelegate,
     QWidget,
 )
-
-
-def paint_wallpaper(painter, rect, dark):
-    """The periwinkle wash behind the floating window."""
-    gradient = QLinearGradient(QPointF(rect.topLeft()), QPointF(rect.bottomRight()))
-    gradient.setColorAt(0, QColor("#2B2D5E" if dark else "#8E91F0"))
-    gradient.setColorAt(1, QColor("#4A3F86" if dark else "#B9A6F2"))
-    painter.fillRect(rect, gradient)
-    # A soft shadow under the sheet, drawn here because the sheet's rounded mask would clip one.
-    sheet = QRectF(rect).adjusted(14, 10, -14, -12)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setRenderHint(painter.RenderHint.Antialiasing)
-    for step in range(14, 0, -1):
-        grow = step * 2.2
-        painter.setBrush(QColor(20, 18, 70, 5 if not dark else 9))
-        painter.drawRoundedRect(
-            sheet.adjusted(-grow, -grow + 10, grow, grow + 10), 14 + grow, 14 + grow
-        )
-    return True
 
 
 class RoundedMask(QObject):
@@ -55,16 +35,10 @@ class RoundedMask(QObject):
 
 
 def floating_window(vertical):
-    """The app sits as one rounded, softly shadowed sheet on a periwinkle wash."""
-    vertical.setContentsMargins(14, 10, 14, 12)
+    """The workspace is one sheet that fills the window, edge to edge."""
+    vertical.setContentsMargins(0, 0, 0, 0)
     sheet = QFrame()
     sheet.setObjectName("FloatingSheet")
-    shadow = QGraphicsDropShadowEffect(sheet)
-    shadow.setBlurRadius(40)
-    shadow.setOffset(0, 10)
-    shadow.setColor(QColor(30, 30, 90, 70))
-    sheet.setGraphicsEffect(shadow)
-    sheet.rounded = RoundedMask(sheet, 14)
     body = QHBoxLayout(sheet)
     body.setContentsMargins(0, 0, 0, 0)
     body.setSpacing(0)
@@ -139,19 +113,24 @@ def install_top_tabs(header_layout, tab_buttons, index, select=None):
     return bar
 
 
+def fade(color):
+    """A quieter copy that can still be read, for controls that are not ready yet."""
+    value = QColor(color)
+    return f"rgba({value.red()},{value.green()},{value.blue()},150)"
+
+
 def styles(t):
     dark = t.name == "dark"
-    send_ink = t.bg
     return f"""
     QWidget#Root {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-        stop:0 {"#2B2D5E" if dark else "#8E91F0"}, stop:1 {"#4A3F86" if dark else "#B9A6F2"}); }}
-    QFrame#FloatingSheet {{ background: {t.bg}; border-radius: 12px; }}
+        stop:0 {"#4A2412" if dark else "#FFB27A"}, stop:1 {"#5E3418" if dark else "#FFD3A8"}); }}
+    QFrame#FloatingSheet {{ background: {t.bg}; }}
     QPushButton#HeaderGhost {{ background: transparent; border: none; padding: 4px 10px;
         font-size: 12.5px; font-weight: 500; border-radius: 8px; }}
     QPushButton#HeaderGhost:hover {{ background: {t.surface}; }}
     QFrame#SharePeople {{ border-top: 1px solid {t.border}; border-bottom: 1px solid {t.border};
         padding: 6px 0; }}
-    QPushButton#CopyLink {{ background: #006EFF; color: #FFFFFF; border: none; border-radius: 16px;
+    QPushButton#CopyLink {{ background: #E03202; color: #FFFFFF; border: none; border-radius: 12px;
         padding: 6px 18px; font-weight: 500; }}
     QPushButton#PeoplePill {{ border: 1px solid {t.border};
         border-radius: 12px; background: transparent;
@@ -160,16 +139,24 @@ def styles(t):
     QStackedWidget#SettingsCard {{ background: {t.elevated}; border-radius: 16px; }}
     QLabel#SettingsAccountName {{ font-size: 14px; font-weight: 500; }}
     QPushButton#SettingsNavButton:checked {{ background: {t.surface}; }}
+    QWidget#BuildPage QPushButton[role="outline"] {{ background: transparent; min-height: 30px;
+        max-height: 30px; padding: 0 16px; border-radius: 16px; font-weight: 500;
+        border: 1px solid {t.border}; }}
+    QWidget#BuildPage QPushButton[role="outline"]:hover {{ background: {t.surface}; }}
+    QWidget#BuildPage QLineEdit#HomeSearch, QWidget#BuildPage QComboBox {{ min-height: 30px;
+        max-height: 30px; border-radius: 12px; padding: 0 12px; }}
+    QWidget#BuildPage QLineEdit#HomeSearch {{ min-height: 32px; max-height: 32px; }}
+    QWidget#BuildPage QComboBox {{ background: transparent; border: 1px solid {t.border};
+        padding: 0 12px; }}
     QPushButton#SessionCard {{ background: {t.bg};
         border: 1px solid {t.border}; border-radius: 12px;
         text-align: left; }}
     QPushButton#SessionCard:hover {{ background: {t.surface}; }}
-    QLabel#SessionThumb {{ color: {t.muted}; font-size: 12px; }}
     QLabel#SessionCardTitle {{ font-size: 13.5px; font-weight: 500; }}
     QLineEdit#HomeSearch {{ background: {t.surface};
         border: none; border-radius: 16px; padding: 6px 14px; }}
     QPushButton#ViewToggle {{ border: none;
-        border-radius: 16px; padding: 0 12px; background: transparent;
+        border-radius: 12px; padding: 0 12px; background: transparent;
         color: {t.muted}; }}
     QPushButton#ViewToggle:checked {{ background: {t.surface}; color: {t.text}; }}
     QFrame#ChannelRail {{ background: {t.bg}; border-left: 1px solid {t.border}; }}
@@ -183,39 +170,48 @@ def styles(t):
     QLabel#RailAvatar[tone="1"] {{ background: #10A37F; }}
     QLabel#RailAvatar[tone="2"] {{ background: #D6336C; }}
     QLabel#RailAvatar[tone="3"] {{ background: #6C5CE7; }}
-    QFrame#SessionPane {{ background: {t.bg}; border-left: 1px solid {t.border}; }}
-    QLabel#SessionTitle {{ font-size: 14px; font-weight: 500; padding-right: 8px; }}
-    QPushButton#SessionTab {{ background: transparent; border: none; border-radius: 16px;
-        padding: 5px 12px; color: {t.muted}; font-size: 13px; font-weight: 500; }}
-    QPushButton#SessionTab:checked {{ background: {t.surface}; color: {t.text}; }}
-    QLabel#PostedIn {{ border: 1px solid {t.border}; border-radius: 16px; padding: 4px 12px;
-        font-size: 12.5px; }}
-    QFrame#ContextRow {{ background: {t.bg}; border: 1px solid {t.border}; border-radius: 8px; }}
-    QFrame#ContextRow[live="true"] {{ border: 1.5px solid #006EFF; }}
-    QLabel#ContextGlyph {{ background: {t.surface}; border-radius: 8px; font-size: 12px; }}
-    QLabel#ContextTitle {{ font-size: 13.5px; font-weight: 500; }}
-    QLabel#ContextPreview, QLabel#ContextCaption, QLabel#SessionFooter {{ color: {t.muted};
-        font-size: 12.5px; }}
-    QPushButton#ContextRemove {{ border: none; color: {t.muted}; background: transparent; }}
-    QPushButton#FollowSwitch {{ border: none; border-radius: 12px; padding: 3px 12px;
+    QPushButton#FollowSwitch {{ border: none; border-radius: 8px; padding: 3px 12px;
         background: {t.surface}; font-size: 12px; }}
-    QPushButton#FollowSwitch:checked {{ background: #006EFF; color: #FFFFFF; }}
-    QPushButton#HandOff {{ background: {t.accent}; color: {t.primary_text}; border: none;
+    QPushButton#FollowSwitch:checked {{ background: #E03202; color: #FFFFFF; }}
+    QPushButton#RecentBuilds {{ background: transparent; border: none; border-radius: 8px;
+        padding: 6px 8px; color: {t.secondary}; font-size: 12px; font-weight: 600;
+        min-width: 140px; text-align: left; }}
+    QPushButton#RecentBuilds:hover {{ background: {t.hover}; }}
+    QPushButton#BuildOnThis {{ background: {t.accent}; color: {t.primary_text}; border: none;
         border-radius: 16px; padding: 0 12px; font-size: 12.5px; font-weight: 500; }}
-    QPushButton#HandOffMenu {{ background: {t.surface}; border: none; border-radius: 12px; }}
-    QLabel#SessionCaption {{ color: {t.muted}; font-size: 12px; padding: 8px 10px 2px; }}
-    QPushButton#SessionRow {{ text-align: left; border: none; border-radius: 4px; padding: 5px 10px;
-        color: {t.secondary}; font-size: 13px; }}
-    QPushButton#SessionRow:hover {{ background: {t.hover}; }}
-    QFrame#ModeSwitch {{ background: {t.surface}; border-radius: 8px; }}
-    QPushButton#ModeTab {{ background: transparent; border: none; border-radius: 8px;
-        padding: 0 14px; font-size: 12.5px; color: {t.muted}; }}
-    QPushButton#ModeTab:hover {{ color: {t.text}; }}
-    QPushButton#ModeTab:checked {{ background: {t.hover if dark else t.bg}; color: {t.text};
-        font-weight: 600; }}
+    QScrollArea#BuildRun, QWidget#BuildRunPage {{ background: transparent; }}
+    QLabel#RunPrompt {{ background: {t.surface}; color: {t.text}; border-radius: 16px;
+        padding: 10px 14px; font-size: 14px; }}
+    QLabel#WhyTitle {{ color: {t.text}; font-size: 14px; font-weight: 600; }}
+    QLabel#WhyQuote {{ color: {t.secondary}; font-size: 13.5px; }}
+    QPushButton#WhySource {{ background: transparent; border: none; padding: 0; margin: 0;
+        min-height: 20px; color: {t.muted}; font-size: 12.5px; font-weight: 400;
+        text-align: left; }}
+    QPushButton#WhySource:enabled:hover, QPushButton#WhySource:enabled:focus {{
+        color: {t.text}; text-decoration: underline; }}
+    QLabel#WhyResult {{ font-size: 12.5px; color: {t.muted}; }}
+    QWidget#WhyMark {{ color: {t.muted}; }}
+    QLabel#WhyResult[state="checked"], QWidget#WhyMark[state="checked"] {{
+        color: {"#6FCE9F" if t.name == "dark" else "#0B7A4B"}; }}
+    QLabel#WhyResult[state="unchecked"], QWidget#WhyMark[state="unchecked"],
+    QLabel#WhyResult[state="missing"], QWidget#WhyMark[state="missing"] {{
+        color: {t.accent_text}; }}
+    QWidget#BuildRun QFrame#AgentTool[state="running"] {{ border-color: {t.border}; }}
+    QWidget#BuildRun QWidget#RunSteps, QWidget#BuildRun QFrame#AgentCardPanel {{
+        background: {t.surface if t.name == "dark" else t.bg}; border: none;
+        border-radius: 12px; }}
+    QWidget#BuildPage QFrame#BuildSide {{ background: {t.surface if t.name == "dark" else t.bg};
+        border: none; border-radius: 12px; }}
+    QFrame#SideRule {{ background: {t.border}; border: none; }}
+    QPushButton#SideTab {{ background: transparent; color: {t.muted}; border: none;
+        border-radius: 8px; padding: 4px 10px; min-height: 20px; }}
+    QPushButton#SideTab:checked {{ background: {t.surface}; color: {t.text}; }}
+    QPushButton#SideTab:disabled {{ color: {fade(t.muted)}; }}
+    QLabel#ReviewNote {{ padding: 22px 24px; }}
+    QLineEdit#SideAddress {{ background: {t.surface}; color: {t.muted}; border: none;
+        border-radius: 12px; min-height: 24px; max-height: 24px; padding: 0 8px; }}
     QLabel#BuildTitle {{ font-size: 38px; font-weight: 400; }}
     QLabel#BuildHint {{ font-size: 11.5px; color: {t.muted}; }}
-    QFrame#BudCard {{ background: {t.surface}; border-radius: 4px; }}
     QFrame#TopTabs {{ background: transparent; border-radius: 8px; }}
     QPushButton#TopTab {{ background: transparent; border: none; border-radius: 8px;
         padding: 0 7px; font-size: 12.5px; color: {t.muted}; text-align: center; }}
@@ -229,23 +225,28 @@ def styles(t):
         padding: 0 10px; font-weight: 400; font-size: 14px; background: transparent; }}
     QFrame#Sidebar QLabel[role='section'] {{ color: {t.muted}; font-size: 12.5px;
         font-weight: 500; letter-spacing: 0; }}
-    QListWidget#Navigation::item {{ height: 34px; border-radius: 8px; padding-left: 10px; }}
+    QListWidget#Navigation::item {{ height: 38px; border-radius: 8px; padding-left: 10px; }}
+    QListWidget#Navigation[people="true"]::item {{ height: 38px; }}
     QListWidget#Navigation::item:selected {{ background: {t.hover}; color: {t.text};
         font-weight: 400; }}
-    QFrame#Sidebar QPushButton#SidebarRow {{ padding: 0 10px; min-height: 34px; max-height: 34px;
+    QFrame#Sidebar QPushButton#SidebarRow {{ padding: 0 10px; min-height: 36px; max-height: 36px;
         font-weight: 400; font-size: 14px; }}
     QFrame#ModeSwitch {{ background: {t.surface}; border-radius: 16px; }}
-    QPushButton#ModeTab {{ border-radius: 16px; }}
-    QPushButton#ModeTab:checked {{ background: {t.bg}; border: 1px solid {t.border};
-        font-weight: 400; color: {t.text}; }}
+    QPushButton#ModeTab {{ background: transparent; border: 1px solid transparent;
+        border-radius: 16px; padding: 0; text-align: center; font-size: 13px; font-weight: 500;
+        color: {t.secondary}; }}
+    QPushButton#ModeTab:hover {{ color: {t.text}; }}
+    QPushButton#ModeTab:checked {{ background: {t.sidebar}; color: {t.text};
+        border: 1px solid {"rgba(255,255,255,0.12)" if dark else "rgba(0,0,0,0.12)"}; }}
     QFrame#ChannelHeader {{ background: {t.bg}; border: none; }}
     QPushButton[role='outline'] {{ background: {t.surface}; border: none; border-radius: 8px;
         padding: 5px 12px; font-weight: 550; }}
     QPushButton[role='outline']:hover {{ background: {t.hover}; border: none; }}
-    QPushButton[role='primary'] {{ background: {t.text}; color: {send_ink};
+    QPushButton[role='primary'] {{ background: {t.accent}; color: {t.primary_text};
         border-radius: 16px; padding: 7px 18px; min-height: 22px; font-weight: 600; }}
-    QPushButton[role='primary']:hover {{ background: {t.secondary}; }}
-    QPushButton[role='primary']:pressed {{ background: {t.muted}; }}
+    QPushButton#LoginSubmit {{ min-height: 44px; }}  /* the rule above squashed it to 24px */
+    QPushButton[role='primary']:hover {{ background: {t.accent_hover}; }}
+    QPushButton[role='primary']:pressed {{ background: {t.accent_pressed}; }}
     QPushButton[role='primary']:disabled {{ background: {t.hover}; color: {t.muted}; }}
     QLineEdit {{ background: {t.surface}; border: 1.5px solid transparent;
         border-radius: 12px; padding: 8px 14px; }}
@@ -262,7 +263,8 @@ def styles(t):
     QLabel#ContextPart {{ color: {t.muted}; font-size: 12px; background: transparent; }}
     QFrame#InsetGroup {{ background: {t.surface}; border: none; border-radius: 12px; }}
     QPushButton#InsetRow[primary="true"], QPushButton#InsetRow[primary="true"]:hover {{
-        background: {t.surface}; }}
+        background: {t.surface}; border-color: transparent; }}
+    QPushButton#InsetRow[primary="true"]:focus {{ border-color: {t.muted}; }}
     QPushButton#InsetRow[primary="true"] QLabel#InsetTitle {{ color: {t.text}; }}
     QPushButton#InsetRow:hover {{ background: {t.hover}; }}
     QPushButton#InsetRow QLabel#InsetTitle {{ font-size: 13.5px; font-weight: 600; }}

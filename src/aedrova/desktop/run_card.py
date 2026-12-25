@@ -36,26 +36,30 @@ def clock(seconds):
     return f"{hours}h {minutes:02d}m"
 
 
-def summary(timeline):
-    """The collapsed line, from the run's own record. Empty while nothing has happened."""
+def summary(timeline, named=True):
+    """The collapsed line, from the run's own record. Empty while nothing has happened.
+
+    Unnamed leaves out the state and clock, for a page whose live line already shows them."""
     if not timeline.steps:
         return ""
     word = "Needs you" if timeline.waiting() else STATE_WORDS.get(timeline.state, timeline.state)
     steps = len(timeline.steps)
-    parts = [word, f"{steps} step{'s' if steps != 1 else ''}"]
+    parts = [word] if named else []
+    parts += [f"{steps} step{'s' if steps != 1 else ''}"]
     failed = sum(1 for step in timeline.steps if step.state == "failed")
     if failed:
         parts.append(f"{failed} failed")
     files = len(timeline.changes)
     if files:
         parts.append(f"{files} file{'s' if files != 1 else ''}")
-    if timeline.started:
+    if timeline.started and named:
         parts.append(clock(timeline.elapsed()))
     return " \u00b7 ".join(parts)
 
 
 class RunCard(QFrame):
     changed = Signal()
+    quiet = False
 
     def __init__(self, timeline, parent=None):
         super().__init__(parent)
@@ -108,7 +112,8 @@ class RunCard(QFrame):
         self.changed.emit()
 
     def refresh(self):
-        text = summary(self.timeline)
+        live = self.timeline.state == "running" and not self.timeline.waiting()
+        text = summary(self.timeline, named=not (self.quiet and live))
         self.text.setText(text)
         self.head.setAccessibleName(text)
         self.setVisible(bool(text))

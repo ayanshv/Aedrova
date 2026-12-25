@@ -16,6 +16,7 @@ class LiveItems:
         self.hidden = set()
         self.finished = set()
         self.buffers = {}
+        self.kinds = {}  # items whose latest text has not been shown yet
         self.next_emit = {}
 
     def accept(self, method, params):
@@ -49,8 +50,10 @@ class LiveItems:
                 log.debug("Tool duration %.3fs", now - self.tools.pop(key))
             self.finished.add(key)
             if key in self.buffers:
+                text, kind = self.buffers.pop(key), self.kinds.pop(key, None)
+                if kind and not "AEDROVA_".startswith(text.strip()):
+                    self.publish((kind, key, text[-4000:]))  # the last words, held back until now
                 self.publish(("end", key, ""))
-                self.buffers.pop(key)
                 self.next_emit.pop(key, None)
             return True
         kind = {
@@ -75,4 +78,7 @@ class LiveItems:
         if now >= self.next_emit.get(key, 0) and not "AEDROVA_".startswith(text.strip()):
             self.publish((kind, key, text[-4000:]))
             self.next_emit[key] = now + 0.05
+            self.kinds.pop(key, None)
+        else:
+            self.kinds[key] = kind
         return True

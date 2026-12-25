@@ -64,7 +64,7 @@ def test_mention_plans_and_builds_without_dialog(qtbot, tmp_path, monkeypatch):
     assert (dialog.project / "hello.py").exists()
     assert not (root / "hello.py").exists()
     assert "Current checks passed" in window.build_activity.text()
-    assert not window.stop_agent.isVisible()
+    assert not window.composer.running
 
 
 @pytest.mark.usefixtures("agent_decides_to_build")
@@ -283,7 +283,7 @@ def test_second_mention_and_stop_while_scanning(qtbot, tmp_path, monkeypatch):
     assert waiting["state"] == "queued"
     queue.ledger.update(waiting["id"], "cancelled")
     assert window.build_dialog.request.toPlainText() == "First"
-    window.stop_agent.click()
+    window.composer.send.click()
     released.set()
     qtbot.waitUntil(lambda: not window.build_dialog.context_jobs, timeout=5000)
     assert not window.build_dialog.pending and not window.build_dialog.background_run
@@ -444,7 +444,7 @@ def test_a_build_that_writes_under_the_documents_path_is_repaired_before_review(
             return "Create calculator.py. Sources: none needed"
         seen.append(prompt)
         if (project / "calculator.py").exists():
-            self.observe_command("pytest","1 passed",0)
+            self.observe_command("pytest", "1 passed", 0)
             return "Checked the corrected path."
         nested = project / "Documents" / "Test Calc"
         nested.mkdir(parents=True)

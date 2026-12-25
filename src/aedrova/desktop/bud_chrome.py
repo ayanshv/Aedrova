@@ -102,7 +102,8 @@ class ConversationTop(QFrame):
             chip.move(
                 avatar.x() + round((left + right) / 2 - chip.width() / 2), avatar.y() + bottom - 26
             )
-        chip.show()
+        # Your own Bud's controls are wider: beside the face, the name would cover them.
+        chip.setVisible(not (compact and chat.bud.get("personal")))
         chip.raise_()
         chat.avatar.raise_()  # over the top of the name chip
 

@@ -32,7 +32,7 @@ from aedrova.desktop.dialogs import button, label
 from aedrova.desktop.icons import assign
 from aedrova.desktop.review import change_kind, summary_line
 from aedrova.desktop.review_diff import rows
-from aedrova.desktop.theme import LIGHT, diff_tints, syntax_colors
+from aedrova.desktop.theme import LIGHT, diff_tints, selection, syntax_colors
 
 NO_CHANGES = "This build made no changes to your project."
 SHADOW_WIDTH = 16
@@ -195,7 +195,7 @@ class ReviewPanel(QFrame):
         self.code.document().setDocumentMargin(22)
         self.code.installEventFilter(self)
         self.note = label("", "muted", wrap=True)
-        self.note.setContentsMargins(24, 22, 24, 22)
+        self.note.setObjectName("ReviewNote")  # padded by the stylesheet
         self.note.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.code, 1)
         layout.addWidget(self.note, 1)
@@ -430,7 +430,7 @@ class ReviewPanel(QFrame):
         self.setStyleSheet(
             f"#ReviewPanel {{ background: {theme.bg}; }}"
             f"QTextEdit {{ background: {theme.bg}; color: {theme.text};"
-            f" selection-background-color: {theme.accent_bg}; selection-color: {theme.text}; }}"
+            f" selection-background-color: {selection(theme)[0]}; selection-color: {theme.text}; }}"
         )
         for rule in (self.top_rule, self.bottom_rule):
             rule.setStyleSheet(f"background: {theme.border};")

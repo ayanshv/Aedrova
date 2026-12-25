@@ -28,7 +28,7 @@ from aedrova.desktop.materials import Backdrop, GlassFrame
 
 FRAME_MS = 200  # five a second: this slow, more frames cost power and show nothing extra
 SHRINK = 10  # the colour is soft, so it is drawn this much smaller and stretched
-PALETTE = ("#6366F1", "#8B5CF6", "#22D3EE")  # indigo, violet, cyan: neighbours on the wheel
+PALETTE = ("#F24E00", "#FF9A3D", "#FFC24D")  # indigo, violet, cyan: neighbours on the wheel
 PERIODS = (22.0, 26.0, 30.0)  # seconds for each colour to go once round its path
 PEAK_LIGHT, PEAK_DARK = 0.043, 0.032  # light a little stronger, so the tint is seen
 DRIFT_SECONDS = 10  # it moves for this long each time Aedrova comes forward, then holds still
@@ -107,6 +107,7 @@ class AuraBackdrop(Backdrop):
         # Every pixel is painted here, so a frame does not redraw the window behind.
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.phase = 0.0
+        self.covered = False  # an opaque sheet fills the window: nothing to animate
         self.remaining = float(DRIFT_SECONDS)
         self.cache, self.cache_key = None, None
         self.watching = False
@@ -134,6 +135,7 @@ class AuraBackdrop(Backdrop):
         window = self.window()
         return (
             self.isVisible()
+            and not self.covered
             and not self.dark()  # moving colour on a dark canvas jumps between shades
             and self.remaining > 0
             and not window.isMinimized()
@@ -203,9 +205,8 @@ class AuraBackdrop(Backdrop):
         if self.reduced_transparency:
             painter.fillRect(self.rect(), QColor(self.theme.canvas))
             return
-        from aedrova.desktop.openai_look import paint_wallpaper
-
-        if paint_wallpaper(painter, self.rect(), self.dark()):
+        if self.covered:
+            painter.fillRect(self.rect(), QColor(self.theme.bg))
             return
         if self.dark():
             key = (self.width(), self.height(), self.theme.bg)

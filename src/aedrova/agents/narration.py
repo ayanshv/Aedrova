@@ -24,6 +24,13 @@ CODE_HTML = (
 )
 
 
+def typed(text):
+    """Words still arriving, without source tags or the start of one."""
+    text = CITATION.sub("", text)
+    start = max(text.rfind("["), text.rfind("("))
+    return text[:start].rstrip() if start >= 0 and not re.search(r"[)\]]", text[start:]) else text
+
+
 def mark(text):
     return MARK + text
 

@@ -51,11 +51,11 @@ from PySide6.QtWidgets import (
     QListView,
     QListWidget,
     QListWidgetItem,
-    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QStyle,
     QStyledItemDelegate,
+    QTextEdit,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -89,8 +89,8 @@ from aedrova.desktop.response_actions import (
 from aedrova.desktop.theme import LIGHT, Theme, link_color
 
 MESSAGE_ROLE = Qt.ItemDataRole.UserRole + 1
+MESSAGE_AIR = 4  # under every message
 DECISION_HEIGHT = 30  # one quiet line under a decision's text
-SESSION_CARD_HEIGHT = 96  # the hand-off card: title, route, Open session
 DAY_HEIGHT = 40  # room above a day's first message for its date line
 UNREAD_HEIGHT = 38  # room above the first unread message for the "New messages" line
 
@@ -691,7 +691,6 @@ class MessageDelegate(QStyledItemDelegate):
         document = self.document(message, width - 94)
         extra = (
             (DECISION_HEIGHT if message.decision else 0)
-            + (SESSION_CARD_HEIGHT if message.session else 0)
             + (preview_height(message.attachment) if message.attachment else 0)
             + (26 if message.replies and self.view.allow_threads else 0)
         )
@@ -704,33 +703,12 @@ class MessageDelegate(QStyledItemDelegate):
             extra += choice_card_height(len(options))
         return QSize(
             width,
-            self.body_offset(index) + ceil(document.size().height()) + extra + 4 + reaction_height,
+            self.body_offset(index)
+            + ceil(document.size().height())
+            + extra
+            + MESSAGE_AIR
+            + reaction_height,
         )
-
-    def paint_session_card(self, painter, session, card):
-        t = self.theme
-        painter.save()
-        painter.setPen(QPen(QColor(t.border), 1))
-        painter.setBrush(QColor(t.bg))
-        painter.drawRoundedRect(card, 10, 10)
-        inner = card.adjusted(16, 12, -16, -10)
-        painter.setPen(QColor(t.text))
-        painter.setFont(font(13.5, True))
-        painter.drawText(QRectF(inner.x(), inner.y(), inner.width() - 90, 20), session["title"])
-        painter.setFont(font(12.5))
-        diff = session.get("diff") or "Working"
-        painter.setPen(QColor("#10A37F" if diff.startswith("+") else t.muted))
-        painter.drawText(
-            QRectF(inner.right() - 90, inner.y(), 90, 20), Qt.AlignmentFlag.AlignRight, diff
-        )
-        painter.setPen(QColor(t.muted))
-        painter.drawText(
-            QRectF(inner.x(), inner.y() + 24, inner.width(), 18), session.get("route", "")
-        )
-        painter.setPen(QColor(t.text))
-        painter.setFont(font(12.5, True))
-        painter.drawText(QRectF(inner.x(), inner.y() + 48, inner.width(), 18), "Open session ›")
-        painter.restore()
 
     def paint(self, painter: QPainter, option, index):
         message = index.data(MESSAGE_ROLE)
@@ -806,7 +784,7 @@ class MessageDelegate(QStyledItemDelegate):
                     if bud_avatar:
                         from aedrova.desktop.ai_teammates import paint_character
 
-                        paint_character(painter, QRectF(x, rect.y() + 10, 28, 26), bud_avatar)
+                        paint_character(painter, QRectF(x - 4, rect.y() + 8, 36, 34), bud_avatar)
                     else:
                         circle = QRectF(x, rect.y() + 14, 28, 28)
                         painter.setPen(Qt.PenStyle.NoPen)
@@ -930,13 +908,6 @@ class MessageDelegate(QStyledItemDelegate):
                 f"· confirmed by {message.author}",
             )
             bottom += DECISION_HEIGHT
-        if message.session:
-            self.paint_session_card(
-                painter,
-                message.session,
-                QRectF(x, bottom + 8, min(560, rect.width() - 96), SESSION_CARD_HEIGHT - 14),
-            )
-            bottom += SESSION_CARD_HEIGHT
         if outgoing:
             x = rect.x() + rect.width() - 28 - min(350, rect.width() - 96)
         if message.attachment:
@@ -1184,6 +1155,7 @@ class MessageView(QListView):
         self.verticalScrollBar().sliderPressed.connect(self._cancel_scroll)
         self.verticalScrollBar().actionTriggered.connect(lambda *_: self._cancel_scroll())
         self.agent_feed = None
+        self.agent_elsewhere = False  # the Build page is showing the run
         self.agent_message_id = None
         self.agent_visible = False
         self.agent_anchor = None
@@ -1258,19 +1230,30 @@ class MessageView(QListView):
         self.pin_button.setToolTip("Pin message")
         self.pin_button.clicked.connect(self.pin_hovered_message)
         bar.addWidget(self.pin_button)
-        self.hand_off_button = SpringButton("Hand to Agent")
-        self.hand_off_button.setObjectName("HandOff")
-        self.hand_off_button.setFixedHeight(32)
-        self.hand_off_button.setAccessibleName("Hand to Agent")
-        self.hand_off_button.setToolTip("The agent builds this, with this channel as context")
-        self.hand_off_button.clicked.connect(lambda: self.hand_off("agent"))
-        bar.addWidget(self.hand_off_button)
-        self.hand_off_menu = SpringButton("⌄")
-        self.hand_off_menu.setObjectName("HandOffMenu")
-        self.hand_off_menu.setFixedSize(26, 32)
-        self.hand_off_menu.setAccessibleName("More ways to hand off")
-        self.hand_off_menu.clicked.connect(self.hand_off_choices)
-        bar.addWidget(self.hand_off_menu)
+        self.build_on_button = SpringButton("Build on this")
+        self.build_on_button.setObjectName("BuildOnThis")
+        self.build_on_button.setFixedHeight(32)
+        self.build_on_button.setAccessibleName("Build on this")
+        self.build_on_button.setToolTip("Point the Build tab at this message")
+        self.build_on_button.clicked.connect(self.build_on_hovered)
+        bar.addWidget(self.build_on_button)
+        # Your own messages only: edit in the composer, or unsend after a small confirm.
+        self.edit_button = SpringButton("")
+        self.unsend_button = SpringButton("")
+        for control, name, title in (
+            (self.edit_button, "edit", "Edit message"),
+            (self.unsend_button, "trash", "Unsend message"),
+        ):
+            control.setFixedSize(32, 32)
+            assign(control, name)
+            control.setIconSize(QSize(17, 17))
+            control.setAccessibleName(title)
+            control.setToolTip(title)
+            control.hide()
+            bar.addWidget(control)
+        self.edit_button.clicked.connect(self.edit_hovered_message)
+        self.unsend_button.clicked.connect(lambda: self.confirm_unsend(self.hover_message))
+        self.unsend_popover = None
         self.reaction_bar.hide()
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._context_menu)
@@ -1425,25 +1408,10 @@ class MessageView(QListView):
             padding
             + document.size().height()
             + (DECISION_HEIGHT if message.decision else 0)
-            + (SESSION_CARD_HEIGHT if message.session else 0)
             + (preview_height(message.attachment) if message.attachment else 0)
         )
         top += 30 if message.replies and self.allow_threads else 8
         point = getattr(self, "_click_position", QPoint(-1, -1))
-        if message.session:
-            card_top = (
-                rect.top()
-                + self.delegate.body_offset(index)
-                + padding
-                + document.size().height()
-                + (DECISION_HEIGHT if message.decision else 0)
-            )
-            card = QRectF(
-                rect.x() + 70, card_top + 8, min(560, rect.width() - 96), SESSION_CARD_HEIGHT - 14
-            )
-            if card.contains(QPointF(point)):
-                self.action_requested.emit("open-session", message.session["id"])
-                return
         for box, reaction, _ in reaction_chips(message, rect.width(), top):
             if box.contains(point):
                 self.react(message.id, reaction["emoji"])
@@ -1605,27 +1573,18 @@ class MessageView(QListView):
         self.pin_button.setToolTip(title)
         self.pin_button.setAccessibleName(title)
 
-    def update_hand_off_action(self, message):
+    def update_build_on_action(self, message):
         direct = (
             getattr(self.window(), "channel", None) is not None and self.window().channel.direct
         )
         hidden = direct or message.unsent or message.delivery or message.id == self.agent_message_id
-        self.hand_off_button.setVisible(not hidden)
-        self.hand_off_menu.setVisible(not hidden)
+        self.build_on_button.setVisible(not hidden)
 
-    def hand_off(self, to):
+    def build_on_hovered(self):
         identifier = self.hover_message
         self.reaction_bar.hide()
         if identifier:
-            self.action_requested.emit("hand-" + to, identifier)
-
-    def hand_off_choices(self):
-        from aedrova.desktop.controls import AppMenu
-
-        menu = AppMenu(self)
-        menu.addAction("Hand to Agent", lambda: self.hand_off("agent"))
-        menu.addAction("Hand to my Bud", lambda: self.hand_off("bud"))
-        menu.exec(self.hand_off_menu.mapToGlobal(self.hand_off_menu.rect().bottomLeft()))
+            self.action_requested.emit("build-on", identifier)
 
     def pin_hovered_message(self):
         message = next((m for m in self.model().messages if m.id == self.hover_message), None)
@@ -1637,6 +1596,48 @@ class MessageView(QListView):
         self.update_pin_action(message)
         self.action_requested.emit("pinned", message.id)
         self.reaction_bar.hide()
+
+    def own_message(self, identifier):
+        """Your sent message with this id, when it can still be edited or unsent."""
+        message = next((m for m in self.model().messages if m.id == identifier), None)
+        if (
+            not message
+            or not message.mine
+            or message.unsent
+            or message.delivery
+            or message.id == self.agent_message_id
+        ):
+            return None
+        return message
+
+    def edit_hovered_message(self):
+        identifier = self.hover_message
+        self.reaction_bar.hide()
+        if self.own_message(identifier):
+            self.action_requested.emit("edit", identifier)
+
+    def confirm_unsend(self, identifier):
+        if not self.own_message(identifier):
+            return
+        from aedrova.desktop.message_actions import UnsendPopover
+
+        if self.unsend_popover is None:
+            self.unsend_popover = UnsendPopover(self)
+            self.unsend_popover.confirmed.connect(self.unsend_requested.emit)
+        if self.reaction_bar.isVisible():
+            anchor = self.reaction_bar.mapToGlobal(self.reaction_bar.rect().bottomRight())
+        else:
+            row = next(
+                (
+                    self.visualRect(self.model().index(i, 0))
+                    for i, m in enumerate(self.model().messages)
+                    if m.id == identifier
+                ),
+                self.viewport().rect(),
+            )
+            anchor = self.viewport().mapToGlobal(QPoint(self.viewport().width() - 16, row.top()))
+        self.reaction_bar.hide()
+        self.unsend_popover.ask(identifier, anchor)
 
     def pick_reaction(self):
         identifier = self.hover_message
@@ -1722,7 +1723,10 @@ class MessageView(QListView):
             return
         self.hover_message = message.id
         self.update_pin_action(message)
-        self.update_hand_off_action(message)
+        self.update_build_on_action(message)
+        own = self.own_message(message.id) is not None
+        self.edit_button.setVisible(own)
+        self.unsend_button.setVisible(own)
         self.reaction_bar.adjustSize()
         self.reaction_bar.move(
             16
@@ -1872,11 +1876,9 @@ class MessageView(QListView):
                 )
             if message.mine:
                 menu.addAction(
-                    "Edit message…", lambda: self.action_requested.emit("edit", message.id)
+                    "Edit message", lambda: self.action_requested.emit("edit", message.id)
                 )
-                menu.addAction(
-                    "Delete / unsend message", lambda: self.unsend_requested.emit(message.id)
-                )
+                menu.addAction("Unsend message…", lambda: self.confirm_unsend(message.id))
         cursor = self.selection_cursor()
         if cursor and cursor.hasSelection():
             menu.addAction("Copy selection", self.copy_current)
@@ -2115,7 +2117,9 @@ class MessageView(QListView):
         QTimer.singleShot(0, self, self.confirm_agent_height)
 
     def confirm_agent_height(self):
-        if not self.agent_visible or not self.agent_message_id or not self.agent_feed:
+        if self.agent_elsewhere or not self.agent_visible:
+            return
+        if not self.agent_message_id or not self.agent_feed:
             return
         width = self.viewport().width()
         measured = getattr(self.agent_feed, "measured", None)
@@ -2137,7 +2141,9 @@ class MessageView(QListView):
         return None
 
     def display_body(self, message):
-        body = agent_words(message.body) if message.agent else message.body
+        from aedrova.desktop.plain_errors import shown_body
+
+        body = agent_words(shown_body(message)) if message.agent else message.body
         localizer = self.reader_localizer()
         if not localizer or message.id in localizer.originals or message.unsent:
             return body
@@ -2221,7 +2227,8 @@ class MessageView(QListView):
         self.reaction_bar.hide()
         self.source_messages = list(messages)
         rows = list(messages)
-        if self.agent_visible and self.agent_message_id and self.agent_feed.toPlainText():
+        mounted = self.agent_visible and not self.agent_elsewhere
+        if mounted and self.agent_message_id and self.agent_feed.toPlainText():
             position = next(
                 (i + 1 for i, m in enumerate(rows) if m.id == self.agent_anchor),
                 len(rows) if self.agent_anchor else 0,
@@ -2244,10 +2251,10 @@ class MessageView(QListView):
         anchor = index.data(MESSAGE_ROLE).id if index.isValid() else None
         offset = self.visualRect(index).top() if index.isValid() else 0
         self._scroll_target = None
-        if self.agent_feed:
+        if self.agent_feed and not self.agent_elsewhere:
             self.agent_feed.hide()
             self.agent_feed.setParent(self)
-        if self.agent_feed and self.agent_visible:
+        if self.agent_feed and mounted:
             self.agent_feed.content_height(self.viewport().width())
         old = self.conversation_model.messages
         append_only = (
@@ -2267,7 +2274,7 @@ class MessageView(QListView):
                     self.animate_sent(message.id)
         else:
             self.conversation_model.replace(rows)
-        if self.agent_visible and self.agent_message_id:
+        if mounted and self.agent_message_id:
             for row, message in enumerate(rows):
                 if message.id == self.agent_message_id:
                     holder = QWidget()
@@ -2418,9 +2425,16 @@ class MessageView(QListView):
 
 
 LOADING_TEXT = "Loading conversation…"
+MESSAGE_LIMIT = 10_000  # longer text travels as an attached Markdown file
 
 
-class MessageEditor(QPlainTextEdit):
+class MessageEditor(QTextEdit):
+    """The plain-text message field.
+
+    A QTextEdit rather than a QPlainTextEdit: it scrolls by pixels, so trackpad scrolling through
+    a long draft glides instead of jumping a whole line at a time.
+    """
+
     send_requires_modifier = False
 
     files_dropped = Signal(list)
@@ -2445,9 +2459,24 @@ class MessageEditor(QPlainTextEdit):
     focus_changed = Signal(bool)
     completion = None
     completion_active = None
+    paste_handler = None
+    # Set by the composer: Escape cancels an edit, Up in an empty field edits your last message.
+    escape_handler = None
+    up_handler = None
+
+    def canInsertFromMimeData(self, source):  # noqa: N802
+        files = source.hasUrls() and all(u.isLocalFile() for u in source.urls())
+        return files or source.hasImage() or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source):  # noqa: N802
+        """Images, files and very long text become attachments instead of typed text."""
+        if self.paste_handler and self.paste_handler(source):
+            return
+        super().insertFromMimeData(source)
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setAcceptRichText(False)
         self.setTabChangesFocus(True)
 
     def focusInEvent(self, event):  # noqa: N802
@@ -2478,6 +2507,14 @@ class MessageEditor(QPlainTextEdit):
         ):
             event.accept()
             return True
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and event.key() == Qt.Key.Key_Escape
+            and self.escape_handler
+            and self.escape_handler(dry_run=True)
+        ):
+            event.accept()  # a window shortcut on Escape must not take it from an open edit
+            return True
 
         if (
             event.type() == QEvent.Type.KeyPress
@@ -2492,6 +2529,18 @@ class MessageEditor(QPlainTextEdit):
         if self.completion and self.completion(event):
             return
         modifiers = event.modifiers()
+        plain = not modifiers & ~Qt.KeyboardModifier.KeypadModifier
+        if (
+            event.key() == Qt.Key.Key_Escape
+            and plain
+            and self.escape_handler
+            and self.escape_handler()
+        ):
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Up and plain and self.up_handler and self.up_handler():
+            event.accept()
+            return
         sends = (
             bool(
                 modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
@@ -2509,20 +2558,39 @@ class MessageEditor(QPlainTextEdit):
 
 class Composer(QFrame):
     submitted = Signal(str)
+    # (message id, new text) when an edit of a sent message is saved.
+    edit_submitted = Signal(str, str)
+    # Up in an empty field: the window loads your latest message with begin_edit.
+    edit_last_requested = Signal()
+
+    def _lift_for_theme(self):
+        """Black on near-black needs far more ink than on white to read as the same lift."""
+        lift = self.graphicsEffect()
+        if lift is None:
+            return
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QApplication
+
+        dark = QApplication.palette().window().color().lightness() < 128
+        lift.setBlurRadius(36 if dark else 28)
+        lift.setOffset(0, 6 if dark else 4)
+        lift.setColor(QColor(0, 0, 0, 170 if dark else 34))
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self._lift_for_theme()
 
     def __init__(self, parent=None, *, thread=False, inline=False):
         super().__init__(parent)
         self.setObjectName("Composer")
         if not inline:
-            from PySide6.QtGui import QColor
             from PySide6.QtWidgets import QGraphicsDropShadowEffect
 
             lift = QGraphicsDropShadowEffect(self)  # depth instead of an outline
-            lift.setBlurRadius(28)
-            lift.setOffset(0, 4)
-            lift.setColor(QColor(0, 0, 0, 34))
             self.setGraphicsEffect(lift)
         self.inline = inline
+        self._lift_for_theme()
         self.thread = thread
         self.agent_name = "Aedrova"
         self.ai_teammates = []
@@ -2538,6 +2606,12 @@ class Composer(QFrame):
             ("Thread reply" if thread else "Team chat") + "  ·  @Aedrova to build"
         )
         self.command_cue.setObjectName("ComposerCue")
+        layout.addWidget(self.command_cue)
+        self.editing = None
+        self.edit_original = ""
+        self.edit_draft = ""
+        self.edit_banner = self._edit_banner()
+        layout.addWidget(self.edit_banner)
         self.command_cue.hide()
         self.editor = MessageEditor()
         self.editor.setObjectName("ComposerEditor")
@@ -2625,6 +2699,9 @@ class Composer(QFrame):
         else:
             bottom.addStretch()
         bottom.addWidget(self.models)
+        # Effort for the chosen model, one click away; shown only when the model has levels.
+        bottom.addWidget(self.models.chip)
+        self.models.chip.sync()
         bottom.addSpacing(2)
         self.send = SpringButton("Reply" if thread else "Send")
         self.send.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
@@ -2636,6 +2713,10 @@ class Composer(QFrame):
         self.send.clicked.connect(self._send_or_dictate)
         self.editor.submitted.connect(self._submit)
         self.editor.textChanged.connect(self._changed)
+        self.editor.paste_handler = self.paste
+        self.editor.escape_handler = self._escape
+        self.editor.up_handler = self._up
+        self.editor.files_dropped.connect(self.stage_files)
         bottom.addWidget(self.send)
         layout.addLayout(bottom)
         layout.insertWidget(0 if inline else layout.indexOf(self.editor) + 1, self.command_cue)
@@ -2652,6 +2733,99 @@ class Composer(QFrame):
             cursor.movePosition(cursor.MoveOperation.Left, n=2)
             self.editor.setTextCursor(cursor)
         self.editor.setFocus()
+
+    def _edit_banner(self):
+        from aedrova.desktop.icons import icon
+
+        banner = QFrame(self)
+        banner.setObjectName("EditBanner")
+        row = QHBoxLayout(banner)
+        row.setContentsMargins(8, 0, 0, 0)
+        row.setSpacing(6)
+        mark = QLabel(banner)
+        mark.setObjectName("EditMark")
+        mark.setFixedSize(16, 16)
+        banner.mark = mark
+        title = QLabel("Editing message", banner)
+        title.setObjectName("EditTitle")
+        hint = QLabel("·  Esc to cancel", banner)
+        hint.setObjectName("EditHint")
+        cancel = QPushButton("Cancel", banner)
+        cancel.setObjectName("EditCancel")
+        cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        cancel.setAccessibleName("Cancel editing")
+        cancel.clicked.connect(self.cancel_edit)
+        cancel.setFixedHeight(20)
+        banner.cancel = cancel
+        mark.setPixmap(icon("edit", self.palette().placeholderText().color()).pixmap(16, 16))
+        row.addWidget(mark)
+        row.addWidget(title)
+        row.addWidget(hint)
+        row.addStretch()
+        row.addWidget(cancel)
+        # As tall as the "To your team" line it replaces, so the composer does not jump.
+        banner.setFixedHeight(max(20, self.command_cue.sizeHint().height()))
+        banner.hide()
+        return banner
+
+    def begin_edit(self, message_id, body):
+        """Load a sent message into the field; Send becomes Save until it is saved or cancelled."""
+        from aedrova.desktop.icons import assign, icon
+
+        if self.editing is None:
+            self.edit_draft = self.editor.toPlainText()
+        self.editing = message_id
+        self.edit_original = body.strip()
+        self.editor.setPlainText(body)
+        cursor = self.editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.editor.setTextCursor(cursor)
+        self.command_cue.hide()
+        self.edit_banner.show()
+        self.edit_banner.mark.setPixmap(
+            icon("edit", self.palette().placeholderText().color()).pixmap(16, 16)
+        )
+        self.send.setAccessibleName("Save edited message")
+        self.send.setToolTip("Save changes · Return")
+        assign(self.send, "check")
+        self.editor.setFocus()
+        self._changed()
+
+    def end_edit(self):
+        """Leave edit mode and put back whatever was being written before it."""
+        from aedrova.desktop.icons import assign
+
+        if self.editing is None:
+            return
+        self.editing = None
+        self.edit_original = ""
+        self.edit_banner.hide()
+        self.send_mode = None  # redraw it as send or dictate
+        self.send.setAccessibleName("Send thread reply" if self.thread else "Send message")
+        self.send.setToolTip("Send reply · Return" if self.thread else "Send message · Return")
+        assign(self.send, "send")
+        draft, self.edit_draft = self.edit_draft, ""
+        self.editor.setPlainText(draft)
+        cursor = self.editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.editor.setTextCursor(cursor)
+        self._changed()
+
+    cancel_edit = end_edit
+
+    def _escape(self, dry_run=False):
+        if self.editing is None or not self.suggestion.isHidden():
+            return False
+        if not dry_run:
+            self.cancel_edit()
+        return True
+
+    def _up(self):
+        if self.editing is not None or self.locked or self.editor.toPlainText():
+            return False
+        self.edit_last_requested.emit()
+        return self.editing is not None
 
     def insert_emoji(self):
         emoji = pick_emoji(self)
@@ -2712,13 +2886,13 @@ class Composer(QFrame):
     def _resize_editor(self, size):
         """Fit whole lines: text, document margin and the frame and padding around the viewport."""
         editor = self.editor
-        lines = min(self.MAX_VISIBLE_LINES, max(1, ceil(size.height())))
+        margins = 2 * editor.document().documentMargin()
+        spacing = editor.fontMetrics().lineSpacing()
+        # A QTextEdit reports its document in pixels, margins included.
+        lines = min(self.MAX_VISIBLE_LINES, max(1, round((size.height() - margins) / spacing)))
         chrome = editor.height() - editor.viewport().height()
         # Two pixels more than the arithmetic: Qt scrolls a line sooner than it needs to otherwise.
-        text = (
-            lines * editor.fontMetrics().lineSpacing() + 2 * editor.document().documentMargin() + 2
-        )
-        height = max(36 if self.inline else 44, ceil(text) + chrome)
+        height = max(36 if self.inline else 44, ceil(lines * spacing + margins + 2) + chrome)
         if editor.height() != height:
             editor.setFixedHeight(height)
 
@@ -2960,21 +3134,104 @@ class Composer(QFrame):
                 control.setEnabled(True)
         self._changed()
 
+    publisher = None  # path -> the function that sends it on Send, or None to refuse it
+    revealing = False  # the person chose to see long text in the field; leave it there
+    moving = False
+
+    def paste(self, mime):
+        """Stage pasted files, images and over-long text. True when the paste was taken."""
+        if self.locked:
+            return False
+        if self.editing is not None:
+            # An edit changes only the words; files cannot be added to a sent message.
+            files = mime.hasUrls() and all(u.isLocalFile() for u in mime.urls())
+            return bool(files or mime.hasImage())
+        if mime.hasUrls() and mime.urls() and all(u.isLocalFile() for u in mime.urls()):
+            self.stage_files([u.toLocalFile() for u in mime.urls()])
+            return True
+        if mime.hasImage():
+            from PySide6.QtGui import QImage
+
+            from aedrova.desktop.attachment_draft import image_file
+
+            image = QImage(mime.imageData())
+            if not image.isNull():
+                self.stage_files([image_file(image)])
+                return True
+        if mime.hasText() and len(mime.text().strip()) > MESSAGE_LIMIT:
+            self.stage_text(mime.text())
+            return True
+        return False
+
+    def stage_files(self, paths):
+        from aedrova.desktop.attachment_draft import stage
+
+        if self.editing is not None:
+            return
+
+        for path in paths:
+            if not Path(path).is_file():
+                continue
+            publish = self.publisher(path) if self.publisher else (lambda: None)
+            if publish is not None:
+                stage(self, path, publish)
+
+    def stage_text(self, text):
+        from aedrova.desktop.attachment_draft import markdown_file, stage
+
+        path = markdown_file(text)
+        publish = self.publisher(path) if self.publisher else (lambda: None)
+        if publish is None:
+            return None
+        card = stage(self, path, publish, text=text)
+        if card is not None:
+            card.revealed.connect(lambda words, c=card: self.reveal_text(c, words))
+        return card
+
+    def reveal_text(self, card, text):
+        """Put a long-text card back in the field, where it stays as text."""
+        card.discard()
+        self.revealing = True
+        cursor = self.editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if self.editor.toPlainText().strip():
+            cursor.insertText("\n")
+        cursor.insertText(text)
+        self.editor.setTextCursor(cursor)
+        self.editor.setFocus()
+
     def _changed(self):
-        self.update_suggestion()
         text = self.editor.toPlainText().strip()
-        has_content = bool(text) or bool(getattr(self, "attachment_drafts", []))
+        if len(text) <= MESSAGE_LIMIT:
+            self.revealing = False
+        elif not self.revealing and not self.locked and not self.moving and self.editing is None:
+            self.moving = True  # staging the card calls back here before the field is cleared
+            try:
+                staged = self.stage_text(self.editor.toPlainText()) is not None
+            finally:
+                self.moving = False
+            if staged:
+                self.editor.clear()  # calls back here with an empty field
+                return
+        self.update_suggestion()
+        has_content = bool(text) or (
+            self.editing is None and bool(getattr(self, "attachment_drafts", []))
+        )
         dictation = getattr(self, "dictation", None)
-        self.dictates = dictation is not None and not has_content
+        self.stops = self.running and not has_content and self.editing is None
+        self.dictates = (
+            dictation is not None and not has_content and self.editing is None and not self.stops
+        )
         self.send.setEnabled(
-            not self.locked
+            self.stops
+            or not self.locked
             and (
-                (has_content and len(text) <= 10_000)
+                (has_content and len(text) <= MESSAGE_LIMIT)
                 or (self.dictates and dictation.state in {"idle", "error", "done"})
             )
         )
         self._show_send_mode()
-        self.message_limit.setVisible(len(text) > 10_000)
+        self.message_limit.setVisible(len(text) > MESSAGE_LIMIT)
         addressed = re.search(
             r"(?<!\S)@" + re.escape(self.agent_name) + r"(?=$|[\s.,!?])", text, re.I
         )
@@ -2992,8 +3249,19 @@ class Composer(QFrame):
         else:
             self.context_hint.hide()
 
+    running = False  # the agent is working in this workspace
+    stops = False
+
+    def set_running(self, running):
+        if running != self.running:
+            self.running = running
+            self._changed()
+
     def _send_or_dictate(self):
         """The button's click. Return in the editor only ever sends."""
+        if self.stops:
+            self.window().cancel_agent()
+            return
         if getattr(self, "dictates", False):
             if self.dictation.state in {"idle", "error", "done"}:
                 self.dictation.start()
@@ -3002,12 +3270,22 @@ class Composer(QFrame):
 
     def _show_send_mode(self):
         """One control: dictate while the composer is empty, send once there is something."""
+        if self.editing is not None:
+            return  # the button is Save until the edit ends
         mode = "dictate" if getattr(self, "dictates", False) else "send"
+        if self.stops:
+            mode = "stop"
         if getattr(self, "send_mode", None) == mode:
             return
         self.send_mode = mode
         from aedrova.desktop.icons import assign
 
+        if mode == "stop":
+            self.send.setProperty("iconName", None)
+            self.send.setToolTip("Stop the agent")
+            self.send.setAccessibleName("Stop the agent")
+            assign(self.send, "stop")
+            return
         dictate = mode == "dictate"
         self.send.setProperty("iconName", None)
         self.send.setToolTip(
@@ -3027,13 +3305,24 @@ class Composer(QFrame):
     def _submit(self):
         if self.locked:
             return
-        for card, publish in list(getattr(self, "attachment_drafts", [])):
-            publish()
-            card.deleteLater()
-        self.attachment_drafts = []
-        self._changed()
         text = self.submission_text()
-        if text and len(text) <= 10_000:
+        if len(text) > MESSAGE_LIMIT:
+            return
+        if self.editing is not None:
+            if not text:
+                return
+            identifier, changed = self.editing, text != self.edit_original
+            self.end_edit()
+            if changed:
+                self.edit_submitted.emit(identifier, text)
+            return
+        from aedrova.desktop.attachment_draft import clear
+
+        for _card, publish in list(getattr(self, "attachment_drafts", [])):
+            publish()
+        clear(self)
+        self._changed()
+        if text:
             if hasattr(self, "dictation"):
                 self.dictation.cancel()
             self.submission = (text, self.editor.document().revision())
@@ -3044,6 +3333,8 @@ class Composer(QFrame):
 
     def label_area(self):
         """Screen area of the composer above its text, which sent words pass under."""
+        if not isValid(self) or not isValid(self.editor):
+            return None  # the composer closed while its words were still on their way out
         cursor = self.editor.textCursor()
         cursor.setPosition(0)
         top = self.mapToGlobal(QPoint(0, 0))
@@ -3060,6 +3351,9 @@ class Composer(QFrame):
 
     def clear_submission(self, text):
         """Clear only the accepted revision, comparing the actual wire mentions."""
+        wire, typed = getattr(self, "sent_as", None) or ("", "")
+        if text.strip() == wire.strip():
+            text = typed  # Build addresses the agent for the person, so the two differ
         sent = getattr(self, "submission", None)
         if self.submission_text() != text.strip():
             return False

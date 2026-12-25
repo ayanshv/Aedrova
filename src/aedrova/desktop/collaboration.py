@@ -407,10 +407,12 @@ class Collaboration(QObject):
         self.typing_expiry.setInterval(8000)
         self.typing_expiry.timeout.connect(lambda: self.typing_label.setText(""))
         for view in (window.messages, window.thread_messages):
-            view.action_requested.connect(self.action)
+            view.action_requested.connect(lambda a, i, v=view: self.action(a, i, view=v))
             view.link_requested.connect(self.preview_link)
             view.files_dropped.connect(lambda paths, v=view: self.drop_files(paths, v))
         for composer in window.all_composers():
+            composer.edit_submitted.connect(self.save_edit)
+            composer.edit_last_requested.connect(lambda c=composer: self.edit_latest(c))
             from aedrova.desktop.voice_messages import VoiceMessage
 
             composer.dictation = VoiceMessage(
@@ -438,11 +440,8 @@ class Collaboration(QObject):
                 lambda _index, c=composer: change(window, c.permissions.currentData())
             )
             composer.editor.textChanged.connect(lambda c=composer: self.typing(c))
-            composer.editor.files_dropped.connect(
-                lambda paths, c=composer: self.drop_files(
-                    paths, window.thread_messages if c.thread else window.messages
-                )
-            )
+            # Dropped, pasted and chosen files wait on the composer until Send.
+            composer.publisher = lambda path, c=composer: self.draft_publisher(path, c)
             more = button("", "More message tools", "icon")
             more.setFixedSize(30, 29)
             more.setToolTip("More message tools")
@@ -916,7 +915,7 @@ class Collaboration(QObject):
             menu.addAction(title, callback)
         menu.exec(self.more_button.mapToGlobal(self.more_button.rect().bottomLeft()))
 
-    def action(self, action, identifier):
+    def action(self, action, identifier, view=None):
         if action == "cancel-local":
             connected = self.connected()
             if connected:
@@ -961,7 +960,7 @@ class Collaboration(QObject):
                     action, {"message": identifier, "present": not getattr(message, action)}
                 )
         elif action == "edit":
-            self.edit(message)
+            self.edit(message, view)
         elif action == "forward":
             self.forward(message)
         elif action == "unread":
@@ -983,36 +982,59 @@ class Collaboration(QObject):
         elif action == "attachment":
             self.open_attachment(message.attachment_id, message.attachment)
 
-    def edit(self, message):
-        dialog = AppDialog(self.window)
-        dialog.setWindowTitle("Edit message")
-        dialog.resize(560, 340)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(28, 28, 28, 28)
-        layout.setSpacing(16)
-        layout.addWidget(label("Edit message", "title"))
-        editor = QPlainTextEdit(message.body)
-        layout.addWidget(editor)
-        submit = button("Save changes", role="primary")
-        layout.addWidget(submit)
+    def composer_for(self, message, view=None):
+        """The thread composer for a reply in the open thread, else the channel composer."""
+        w = self.window
+        if view is w.thread_messages:
+            return w.thread_composer
+        if view is None and w.thread_id and message.id != w.thread_id:
+            parent = w._local_message(w.thread_id)
+            if parent and any(reply.id == message.id for reply in parent.replies):
+                return w.thread_composer
+        return w.composer
 
-        def save():
-            body = editor.toPlainText().strip()
-            if not 1 <= len(body) <= 10000:
-                return
-            if self.connected():
-                self.request(
-                    "edit", {"message": message.id, "body": body}, lambda _: dialog.accept()
-                )
-            elif message.mine:
-                message.body = body
-                message.edited = True
+    def edit(self, message, view=None):
+        """Edit a sent message in the composer; Save there calls save_edit."""
+        if not message.mine or message.unsent or message.delivery:
+            return
+        composer = self.composer_for(message, view)
+        composer.begin_edit(message.id, message.body)
+
+    def edit_latest(self, composer):
+        """Up in an empty composer: edit your most recent message in that conversation."""
+        w = self.window
+        if composer is w.thread_composer:
+            parent = w._local_message(w.thread_id) if w.thread_id else None
+            messages = [parent, *parent.replies] if parent else []
+        else:
+            messages = list(w.channel.messages) if w.channel else []
+        agent = getattr(w.messages, "agent_message_id", None)
+        latest = next(
+            (
+                m
+                for m in reversed(messages)
+                if m.mine and not m.unsent and not m.delivery and m.id != agent
+            ),
+            None,
+        )
+        if latest:
+            composer.begin_edit(latest.id, latest.body)
+
+    def save_edit(self, identifier, body):
+        """Save new words for a sent message: shown at once, then confirmed by the server."""
+        body = body.strip()
+        message = self.window._local_message(identifier)
+        if not 1 <= len(body) <= 10000:
+            return
+        if self.connected():
+            if message:
+                message.body, message.edited = body, True
                 self.window._refresh_interactions()
-                dialog.accept()
-
-        submit.clicked.connect(save)
-        self.keep(dialog)
-        dialog.show()
+            self.request("edit", {"message": identifier, "body": body})
+        elif message and message.mine:
+            message.body = body
+            message.edited = True
+            self.window._refresh_interactions()
 
     def forward(self, message):
         dialog = AppDialog(self.window)
@@ -1152,20 +1174,21 @@ class Collaboration(QObject):
         else:
             self.window.notify("Sign in to upload files securely.")
 
-    def drop_files(self, paths, view):
+    def draft_publisher(self, path, composer):
         connected = self.connected()
         if not connected:
             self.window.notify("Sign in to upload files securely.")
-            return
+            return None
+        return connected.draft_publisher(path, self.window.thread_id if composer.thread else None)
+
+    def drop_files(self, paths, view):
+        """Files dropped on a conversation wait on its composer, like pasted ones."""
         if len(paths) > 10:
             self.window.notify("Drop up to 10 files at a time. Each file can be up to 10 MB.")
             return
-        for path in paths:
-            if Path(path).is_file():
-                connected.upload(
-                    path,
-                    parent=self.window.thread_id if view is self.window.thread_messages else None,
-                )
+        thread = view is self.window.thread_messages
+        composer = self.window.thread_composer if thread else self.window.composer
+        composer.stage_files(paths)
 
     def dictation_scope(self, composer):
         connected = self.connected()

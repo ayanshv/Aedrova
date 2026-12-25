@@ -3,16 +3,14 @@
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
-    QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -23,6 +21,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from aedrova.desktop.bud_welcome import GlassWelcome
 
 COLORS = {"Jade": "#128675", "Iris": "#7050c5", "Mango": "#d96c21"}
 CHARACTERS = ("Kip", "Nimbus", "Lux", "Pico", "Dash", "Milo")
@@ -35,6 +35,16 @@ def personal_atlas():
 
 
 @lru_cache(maxsize=80)
+def face(character, color):
+    """The portrait cropped to its drawing, so a small icon is as big as the rows' others."""
+    art = portrait(character, color).pixmap(560, 560)
+    bounds = QRegion(art.mask()).boundingRect()
+    side = max(bounds.width(), bounds.height())
+    square = QRect(0, 0, side, side)
+    square.moveCenter(bounds.center())
+    return QIcon(art.copy(square))
+
+
 def portrait(character, color, state="idle"):
     # Gutters follow the widest hats, including Dash's overhanging brim.
     index = CHARACTERS.index(character)
@@ -45,10 +55,6 @@ def portrait(character, color, state="idle"):
     with QPainter(tile) as painter:
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        accent = QColor(COLORS[color])
-        accent.setAlpha(44)
-        painter.setBrush(accent)
-        painter.drawEllipse(35, 35, 490, 490)
         painter.drawPixmap((560 - sprite.width()) // 2, 17, sprite)
         if state != "idle":
             painter.setBrush(QColor("#ffffff"))
@@ -78,69 +84,67 @@ class PersonalBud(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 20)
         self.setStyleSheet("""
-            QToolButton { border: 2px solid transparent; border-radius: 16px;
-                background: transparent; padding: 6px; color: palette(text); }
-            QToolButton:hover, QToolButton:focus { border-color: palette(highlight); }
+            PersonalBud { background: palette(base); }
+            QLabel#PersonalTitle { font-size: 24px; font-weight: 500; }
+            QLabel#PersonalCaption { font-size: 13px; color: palette(dark); }
+            QToolButton { border: 1px solid transparent; border-radius: 16px;
+                background: transparent; padding: 4px; }
+            QToolButton:hover { background: palette(alternate-base); }
+            QToolButton:focus { border-color: palette(highlight); }
             QToolButton:checked { border-color: palette(text); }
-            QPushButton { padding: 7px 12px; border-radius: 8px; color: palette(text);
-                background: palette(alternate-base); }
+            QPushButton { padding: 8px 20px; border-radius: 16px; min-height: 22px;
+                color: palette(text); background: transparent; border: none; }
+            QPushButton:hover { background: palette(alternate-base); }
             QPushButton:default { background: palette(text); color: palette(base);
-                font-weight: 600; border-radius: 16px; min-height: 22px; min-width: 144px; }
+                font-weight: 500; min-width: 150px; }
             QPushButton:disabled { background: transparent; color: palette(mid); }
             QPushButton:focus { border: 1px solid palette(highlight); }
-            QFrame#PersonalPreview {background:palette(alternate-base);border-radius:16px;}
-            QLineEdit#PersonalName {font-size:30px;font-weight:600;border:none;
-                padding:6px;background:transparent;}
-            QLineEdit#PersonalName:focus {background:palette(base);border-radius:8px;}
+            QLineEdit#PersonalName { font-size: 30px; font-weight: 500; border: none;
+                padding: 4px; background: transparent; }
+            QLineEdit#PersonalName:focus { background: palette(alternate-base);
+                border-radius: 12px; }
             QLineEdit, QComboBox { min-height: 26px; }
         """)
-        self.progress = QLabel()
-        layout.addWidget(self.progress)
         self.pages = QStackedWidget()
         layout.addWidget(self.pages)
-        self.resize(760, 560)
+        self.resize(760, 600)
 
         def page(title, description):
             widget = QWidget()
             self.pages.addWidget(widget)
             column = QVBoxLayout(widget)
-            column.setSpacing(12)
+            column.setSpacing(16)
             heading = QLabel(title)
-            font = heading.font()
-            font.setPointSize(18)
-            font.setBold(True)
-            heading.setFont(font)
+            heading.setObjectName("PersonalTitle")
             column.addWidget(heading)
             caption = QLabel(description)
+            caption.setObjectName("PersonalCaption")
             caption.setWordWrap(True)
             column.addWidget(caption)
             column.setAlignment(Qt.AlignTop)
             return column
 
-        welcome = page(
-            "Meet your Bud",
-            "Your personal teammate remembers priorities and tracks ongoing work. "
-            "The main agent handles builds you approve.",
-        )
-        hero = QLabel()
-        hero.setAlignment(Qt.AlignCenter)
-        hero.setPixmap(portrait(settings["character"], settings["color"]).pixmap(190, 190))
-        welcome.insertWidget(0, hero)
-        for i in (1, 2):
-            welcome.itemAt(i).widget().setAlignment(Qt.AlignCenter)
+        self.welcome = GlassWelcome(settings["color"])
+        self.pages.addWidget(self.welcome)
         identity = QWidget()
         self.pages.addWidget(identity)
-        gallery = QHBoxLayout(identity)
-        gallery.setSpacing(22)
-        options = QVBoxLayout()
-        gallery.addLayout(options, 3)
-        title = QLabel("Customize your Bud")
-        title.setStyleSheet("font-size:23px;font-weight:600")
-        options.addWidget(title)
-        options.addSpacing(14)
-        options.addWidget(QLabel("Characters"))
-        row = QGridLayout()
-        options.addLayout(row, 1)
+        column = QVBoxLayout(identity)
+        column.setSpacing(18)
+        column.addStretch()
+        self.hero = QLabel()
+        self.hero.setAlignment(Qt.AlignCenter)
+        column.addWidget(self.hero)
+        self.name = QLineEdit(settings["name"])
+        self.name.setObjectName("PersonalName")
+        self.name.setAccessibleName("Bud name")
+        self.name.setAlignment(Qt.AlignCenter)
+        self.name.setMaxLength(40)
+        column.addWidget(self.name, 0, Qt.AlignHCenter)
+        self.name.setFixedWidth(320)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addStretch()
+        column.addLayout(row)
         self.group = QButtonGroup(self)
         for i, character in enumerate(CHARACTERS):
             card = QToolButton()
@@ -148,15 +152,17 @@ class PersonalBud(QDialog):
             card.setAccessibleName(character)
             card.setToolTip(character)
             card.setToolButtonStyle(Qt.ToolButtonIconOnly)
-            card.setIconSize(QSize(80, 80))
+            card.setIconSize(QSize(56, 56))
             card.setCursor(Qt.PointingHandCursor)
             card.setCheckable(True)
             self.group.addButton(card, i)
             card.setChecked(character == settings["character"])
-            row.addWidget(card, i // 3, i % 3, Qt.AlignCenter)
-        options.addWidget(QLabel("Color"))
+            row.addWidget(card)
+        row.addStretch()
         swatches = QHBoxLayout()
-        options.addLayout(swatches)
+        swatches.setSpacing(10)
+        swatches.addStretch()
+        column.addLayout(swatches)
         self.color = QComboBox(identity)
         self.color.hide()
         self.color.addItems(list(COLORS))
@@ -164,13 +170,14 @@ class PersonalBud(QDialog):
         self.swatches = {}
         for name, value in COLORS.items():
             chip = QToolButton()
-            chip.setFixedSize(38, 38)
+            chip.setFixedSize(28, 28)
             chip.setToolTip(name)
             chip.setAccessibleName(name)
             chip.setCheckable(True)
             chip.setCursor(Qt.PointingHandCursor)
             chip.setStyleSheet(f"""
-                QToolButton {{background:{value};border-radius:16px;border:3px solid transparent;}}
+                QToolButton {{background:{value};border-radius:12px;border:3px solid transparent;
+                    padding:0;}}
                 QToolButton:checked {{border-color:palette(text);}}
                 QToolButton:focus {{border-color:palette(highlight);}}
             """)
@@ -178,20 +185,11 @@ class PersonalBud(QDialog):
             swatches.addWidget(chip)
             self.swatches[name] = chip
         swatches.addStretch()
-        panel = QFrame()
-        panel.setObjectName("PersonalPreview")
-        gallery.addWidget(panel, 2)
-        preview = QVBoxLayout(panel)
-        preview.setContentsMargins(14, 30, 14, 30)
-        self.name = QLineEdit(settings["name"])
-        self.name.setObjectName("PersonalName")
-        self.name.setAccessibleName("Bud name")
-        self.name.setAlignment(Qt.AlignCenter)
-        self.name.setMaxLength(40)
-        preview.addWidget(self.name)
-        self.hero = QLabel()
-        self.hero.setAlignment(Qt.AlignCenter)
-        preview.addWidget(self.hero, 1)
+        private = QLabel("Private to you. It reads no apps until you choose one for a reply.")
+        private.setObjectName("PersonalCaption")
+        private.setAlignment(Qt.AlignCenter)
+        column.addWidget(private)
+        column.addStretch()
         self.color.currentTextChanged.connect(self.preview)
         self.group.buttonToggled.connect(
             lambda _, checked: self.preview(self.color.currentText()) if checked else None
@@ -199,15 +197,15 @@ class PersonalBud(QDialog):
         self.preview(self.color.currentText())
         self.notes = QPlainTextEdit()
         self.notes.setPlainText(settings["instructions"])
-        self.notes.setMaximumHeight(70)
         self.notes.setPlaceholderText("How should your Bud work with you?")
-        skills = page(
-            "What should your Bud specialize in?",
-            "Combine specialties and add instructions for each one. "
-            "Leave any blank to decide later.",
+        self.notes.setAccessibleName("Priorities and preferences")
+        details = page(
+            "How your Bud works",
+            "Optional. Private to this workspace. Do not include passwords or API keys.",
         )
         form = QFormLayout()
-        skills.addLayout(form)
+        form.setVerticalSpacing(12)
+        details.addLayout(form)
         self.skills = {}
         for key in SKILLS:
             toggle = QCheckBox(key.title())
@@ -220,38 +218,10 @@ class PersonalBud(QDialog):
             toggle.toggled.connect(field.setEnabled)
             form.addRow(toggle, field)
             self.skills[key] = toggle, field
-        apps = page(
-            "Choose what Bud can read",
-            "Private chat starts without app access. Choose a source for one reply. "
-            "Workspace context is also off by default.",
-        )
-        if parent and hasattr(parent, "account_dialog"):
-            sources = [
-                row
-                for row in parent.account_dialog.snapshot.get("dots", [])
-                if row.get("workspace_id") == parent.workspace_id
-            ]
-            for provider in sorted({r["provider"] for r in sources}):
-                apps.addWidget(QLabel(provider.title()))
-            if not sources:
-                apps.addWidget(QLabel("No workspace sources configured."))
-        context = page(
-            "Set your priorities",
-            "Keep goals, preferences and working style private to this workspace. "
-            "Do not include passwords or API keys.",
-        )
-        self.notes.setMaximumHeight(180)
-        self.notes.setAccessibleName("Priorities and preferences")
-        context.addWidget(self.notes)
-        finish = page(
-            "Ready to work together",
-            "Try tracking an industry topic or planning a launch. "
-            "You can change these choices from Configure in your conversation.",
-        )
-        self.summary = QLabel()
-        self.summary.setTextFormat(Qt.PlainText)
-        self.summary.setWordWrap(True)
-        finish.addWidget(self.summary)
+        self.notes.setMaximumHeight(110)
+        details.addWidget(self.notes)
+        # First run: welcome, then look and name. Editing: look and name, then the details.
+        first, last = (0, 1) if onboarding else (1, 2)
         self.validation = QLabel()
         layout.addWidget(self.validation)
         nav = QHBoxLayout()
@@ -277,16 +247,9 @@ class PersonalBud(QDialog):
 
         def update():
             index = self.pages.currentIndex()
-            self.progress.setText(f"MY BUD    /    {index + 1} OF 6" if onboarding else "MY BUD")
-            self.progress.setVisible(onboarding)
-            back.setEnabled(index > (0 if onboarding else 1))
-            next_step.setText("Save and chat" if index == 5 else "Continue")
-            self.summary.setText(
-                self.name.text()
-                + " · "
-                + self.group.checkedButton().text()
-                + "\n"
-                + ", ".join(k.title() for k, (t, _) in self.skills.items() if t.isChecked())
+            back.setVisible(index > first)
+            next_step.setText(
+                "Continue" if index < last else ("Save and chat" if onboarding else "Save")
             )
             from aedrova.security.credentials import credential_rules
 
@@ -294,15 +257,16 @@ class PersonalBud(QDialog):
             error = ""
             if index == 1 and not self.name.text().strip():
                 error = "Enter a name."
-            elif index == 4 and len(self.notes.toPlainText()) > 1500:
+            elif index == 2 and len(self.notes.toPlainText()) > 1500:
                 error = "Keep preferences under 1,500 characters."
-            elif index == 5 and credential_rules(str(data).encode()):
-                error = "Go back and remove credentials before saving."
+            elif index == last and credential_rules(str(data).encode()):
+                error = "Remove credentials before saving."
             self.validation.setText(error)
+            self.validation.setVisible(bool(error))
             next_step.setEnabled(not error)
 
         def advance():
-            if self.pages.currentIndex() == 5:
+            if self.pages.currentIndex() == last:
                 self.accept()
             else:
                 self.pages.setCurrentIndex(self.pages.currentIndex() + 1)
@@ -312,7 +276,7 @@ class PersonalBud(QDialog):
         self.name.textChanged.connect(update)
         self.notes.textChanged.connect(update)
         self.pages.currentChanged.connect(update)
-        self.pages.setCurrentIndex(0 if onboarding else 1)
+        self.pages.setCurrentIndex(first)
         update()
 
     def select_color(self, color):
@@ -323,7 +287,8 @@ class PersonalBud(QDialog):
         for key, chip in self.swatches.items():
             chip.setChecked(key == color)
         name = self.group.checkedButton().text()
-        self.hero.setPixmap(portrait(name, color).pixmap(172, 172))
+        self.hero.setPixmap(portrait(name, color).pixmap(168, 168))
+        self.welcome.color = color
         self.hero.setAccessibleName(name + " preview")
         for card in self.group.buttons():
             card.setIcon(portrait(card.text(), color))
@@ -411,6 +376,7 @@ def open_personal(window, *, edit=False):
     from uuid import uuid4
 
     from aedrova.desktop.bud_chat import BudChat
+    from aedrova.desktop.bud_shell import show_shell
 
     if not window.current_user() or not window.connected or not window.connected.active:
         window.notify("Sign in to meet your Bud.")
@@ -453,12 +419,14 @@ def open_personal(window, *, edit=False):
         previous = getattr(window, "bud_chat", None)
         if previous and not previous.closed:
             if previous.current() and previous.bud == as_bud(profile):
+                if previous.embedded:
+                    show_shell(window, previous)
                 previous.raise_()
                 previous.activateWindow()
                 return
             previous.reject()
-        window.bud_chat = BudChat(window, as_bud(profile))
-        window.bud_chat.open()
+        window.bud_chat = BudChat(window, as_bud(profile), embedded=True)
+        show_shell(window, window.bud_chat)
 
     def loaded(profile):
         if profile["revision"] and not edit:

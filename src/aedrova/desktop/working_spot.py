@@ -6,7 +6,7 @@ It floats over the task list so it can spill past the small space the step icon 
 
 import math
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
@@ -100,3 +100,27 @@ class WorkingSpot(QWidget):
                 painter, self.outline(radius * scale, 0.5 * scale), radius * scale, alpha
             )
         self.colour_in(painter, self.outline(radius), radius, 245)
+
+
+class LivingSpot(WorkingSpot):
+    """The spot on its own at the foot of a run, moving for as long as the agent works."""
+
+    TICK_MS = 40
+
+    def __init__(self, parent=None):
+        super().__init__(parent, size=30, core=8.0, hidden=False)
+        self.setAccessibleName("Agent is working")
+        self.timer = QTimer(self)
+        self.timer.setInterval(self.TICK_MS)
+        self.timer.timeout.connect(lambda: self.advance(self.TICK_MS / 1000))
+
+    def showEvent(self, event):  # noqa: N802
+        from aedrova.desktop.agent_components import reduced_motion
+
+        super().showEvent(event)
+        if not reduced_motion():
+            self.timer.start()
+
+    def hideEvent(self, event):  # noqa: N802
+        self.timer.stop()
+        super().hideEvent(event)

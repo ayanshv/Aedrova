@@ -1,6 +1,6 @@
 """One compact native outline icon family. No emoji or font-dependent UI symbols."""
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QComboBox
 
@@ -62,11 +62,42 @@ def icon(name, color):
         p.drawLine(5, 8, 8, 10)
         p.drawLine(8, 10, 5, 12)
         p.drawLine(10, 12, 14, 12)
+    elif name == "scan":
+        # Four corner brackets around two lines of text: an attached document.
+        for x, y, dx, dy in ((3, 3, 1, 1), (17, 3, -1, 1), (3, 17, 1, -1), (17, 17, -1, -1)):
+            p.drawLine(x, y, x + 3.5 * dx, y)
+            p.drawLine(x, y, x, y + 3.5 * dy)
+        p.drawLine(7, 8.5, 13, 8.5)
+        p.drawLine(7, 11.5, 11, 11.5)
     elif name == "file_changes":
         p.drawRoundedRect(QRectF(4, 2.5, 12, 15), 2, 2)
         p.drawLine(7, 7, 13, 7)
         p.drawLine(10, 5, 10, 9)
         p.drawLine(7, 13, 13, 13)
+    elif name == "edit":
+        path = QPainterPath()
+        path.moveTo(4, 16)
+        path.lineTo(4.6, 12.8)
+        path.lineTo(12.6, 4.8)
+        path.quadTo(14, 3.4, 15.4, 4.8)
+        path.quadTo(16.6, 6, 15.2, 7.4)
+        path.lineTo(7.2, 15.4)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(11.4, 6, 14, 8.6)
+    elif name == "trash":
+        p.drawLine(4, 6, 16, 6)
+        p.drawLine(8, 6, 8.6, 3.6)
+        p.drawLine(8.6, 3.6, 11.4, 3.6)
+        p.drawLine(11.4, 3.6, 12, 6)
+        path = QPainterPath()
+        path.moveTo(5.6, 6)
+        path.lineTo(6.6, 16)
+        path.lineTo(13.4, 16)
+        path.lineTo(14.4, 6)
+        p.drawPath(path)
+        p.drawLine(8.6, 9, 8.8, 13)
+        p.drawLine(11.4, 9, 11.2, 13)
     elif name == "copy":
         p.drawRoundedRect(QRectF(7, 7, 10, 10), 2, 2)
         path = QPainterPath()
@@ -187,9 +218,12 @@ def icon(name, color):
         p.drawLine(4, 10, 10, 4)
         p.drawLine(16, 10, 10, 4)
     elif name == "waveform":
-        # Vertical bars of different heights: the voice mark, drawn like the other glyphs.
-        for x, top in ((3.5, 8), (7, 5), (10.5, 3), (14, 5.5), (17.5, 8)):
-            p.drawLine(x, top, x, 20 - top)
+        # The voice mark: four heavy rounded bars, short, tall, middling, short.
+        pen = p.pen()
+        pen.setWidthF(2.3)
+        p.setPen(pen)
+        for x, half in ((3.7, 2.2), (7.9, 6.6), (12.1, 4.4), (16.3, 1.8)):
+            p.drawLine(QPointF(x, 10 - half), QPointF(x, 10 + half))
     elif name == "arrow":
         path = QPainterPath()
         path.moveTo(5, 14)

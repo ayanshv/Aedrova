@@ -29,7 +29,7 @@ OPEN_ONLY = re.compile(
 OPEN_ANSWER = re.compile(
     r'^In answer to your question "What should I open, the current project, '
     r'a specific file, or a link\?":\s*(?:the\s+)?'
-    r'(?P<name>[\w-]+(?:[ ]+[\w-]+){0,5})[.!?]*$',
+    r"(?P<name>[\w-]+(?:[ ]+[\w-]+){0,5})[.!?]*$",
     re.IGNORECASE,
 )
 

@@ -300,10 +300,15 @@ class BudNav(QFrame):
         if chat is None or not isValid(chat):
             return
         bud = chat.bud
-        from aedrova.desktop.bud_art import appearance, sprite
+        if bud.get("portrait"):
+            from aedrova.desktop.personal_bud import portrait
 
-        face = sprite(appearance(bud), str(bud.get("color", "")))
-        self.avatar.setPixmap(round_avatar(face, 36))
+            self.avatar.setPixmap(portrait(*bud["portrait"]).pixmap(36, 36))
+        else:
+            from aedrova.desktop.bud_art import appearance, sprite
+
+            face = sprite(appearance(bud), str(bud.get("color", "")))
+            self.avatar.setPixmap(round_avatar(face, 36))
         self.name.setText(bud["name"])
         self.name.setToolTip(bud["name"])
         self.refresh_status()
@@ -311,6 +316,12 @@ class BudNav(QFrame):
         self.items["activity"].style().unpolish(self.items["activity"])
         self.items["activity"].style().polish(self.items["activity"])
         self.fill_recent()
+        self.set_collapsed_text()
+
+    def alone(self):
+        """A personal Bud is the only one: no switcher and no list of other conversations."""
+        chat = self.shell.chat
+        return chat is not None and isValid(chat) and bool(chat.bud.get("personal"))
 
     def refresh_status(self):
         found = status_for(self.shell.chat)
@@ -361,6 +372,8 @@ class BudNav(QFrame):
             part = self.recent.takeAt(0).widget()
             if part is not None:
                 part.deleteLater()
+        if self.alone():
+            return
         rows = self.shell.recent_buds()
         if not rows:
             empty = QLabel("No recent conversations")
@@ -433,9 +446,11 @@ class BudNav(QFrame):
             direction.TopToBottom if self.collapsed else direction.LeftToRight
         )
         self.name.setVisible(not self.collapsed)
-        self.recent_title.setVisible(not self.collapsed)
+        alone = self.alone()
+        self.switcher.setVisible(not alone)
+        self.recent_title.setVisible(not self.collapsed and not alone)
         for label in self.findChildren(QLabel, "BudEmpty"):
-            label.setVisible(not self.collapsed)
+            label.setVisible(not self.collapsed and not alone)
         self.refresh_status()
 
 

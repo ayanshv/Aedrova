@@ -510,6 +510,7 @@ class ZenOnboarding(AppDialog):
             part.setDuration(360 if snapshot is not None else 160)
             part.setEasingCurve(motion.EASE)
             group.addAnimation(part)
+
         def finish():
             if self.ghost is ghost:
                 self.ghost = None

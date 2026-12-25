@@ -1,6 +1,7 @@
 """Compact agent transcript: public messages and expandable tool activity."""
 
 import json
+import re
 import webbrowser
 from datetime import datetime
 from math import ceil
@@ -24,14 +25,16 @@ from PySide6.QtWidgets import (
 )
 
 from aedrova.agents import tool_calls
-from aedrova.desktop.agent_activity import activity_icon
+from aedrova.desktop.agent_activity import AgentClock, activity_icon
 from aedrova.desktop.agent_components import (
     ApprovalCard,
     ApprovalLog,
+    Card,
     ChoiceCard,
     FourDots,
     PromptCard,
     StepChecklist,
+    StepIcon,
     StepSummary,
     UpdateRow,
 )
@@ -42,6 +45,7 @@ from aedrova.desktop.materials import system_font
 from aedrova.desktop.response_view import ResponseView
 from aedrova.desktop.run_timeline import RunTimeline
 from aedrova.desktop.working_line import WorkingLine
+from aedrova.desktop.working_spot import LivingSpot
 
 
 class ActivityRow(QFrame):
@@ -90,6 +94,7 @@ class ActivityRow(QFrame):
         layout.setSpacing(6)
         self.toggle = None
         self.details = None
+        self.avatar = self.identity = self.timestamp = self.body_layout = None
         if tool:
             self.toggle = QPushButton()
             self.toggle.setObjectName("AgentDisclosure")
@@ -125,6 +130,7 @@ class ActivityRow(QFrame):
                 avatar.setFixedSize(34, 32)
             else:
                 avatar = BrandMark(34)
+            self.avatar, self.body_layout = avatar, body
             body.addWidget(avatar, 0, Qt.AlignmentFlag.AlignTop)
             column = QVBoxLayout()
             self.column = column
@@ -146,6 +152,7 @@ class ActivityRow(QFrame):
             identity = QLabel("Agent")
             identity.setObjectName("AgentIdentity")
             identity.setAccessibleName("Agent")
+            self.identity = identity
             header.addWidget(identity)
             header.addWidget(self.timestamp)
             header.addStretch()
@@ -330,6 +337,7 @@ class AgentStream(QScrollArea):
         self.inline = False
         self.rows = []
         self.running = {}
+        self.typed = {}  # the agent's messages being typed out, by item
         self.timeline = RunTimeline(self)  # the run card reads these events
         from aedrova.desktop.run_card import RunCard
 
@@ -354,10 +362,61 @@ class AgentStream(QScrollArea):
         if checklist is not None:
             checklist.personalize(*self.personal_steps)
 
+    quiet = False
+
+    def set_quiet(self, on):
+        """A plain log for the Build page: no mascot, badges, clock or moving ornaments."""
+        self.quiet = on
+        self.measured = None
+        if self.run_card.quiet != on:
+            self.run_card.quiet = on
+            inset = 0 if on else 10  # Build keeps one left edge for everything
+            self.run_card.head.layout().setContentsMargins(inset, 0, 10, 0)
+            self.run_card.lines.setContentsMargins(inset, 4, 10, 8)
+            self.run_card.refresh()
+        self.run_card.layout().setContentsMargins(*((0, 2, 0, 8) if on else (74, 2, 20, 8)))
+        for row in [*self.rows, self.status_row]:
+            if row is None:
+                continue
+            if getattr(row, "is_update", False):
+                margins = row.layout().contentsMargins()
+                margins.setLeft(0 if on else 74)
+                row.layout().setContentsMargins(margins)
+                continue
+            if not isinstance(row, ActivityRow):  # approval and question cards
+                if isinstance(row, Card):
+                    row.layout().setContentsMargins(*((0, 4, 0, 8) if on else (74, 4, 20, 8)))
+                continue
+            for part in (row.avatar, row.identity, row.timestamp):
+                if part is not None:
+                    part.setVisible(not on)
+            if row.body_layout is not None:
+                row.layout().setContentsMargins(*((0, 6, 0, 8) if on else (28, 10, 20, 12)))
+            elif row.toggle is not None:
+                row.layout().setContentsMargins(*((0, 2, 0, 8) if on else (74, 2, 20, 10)))
+        if self.status_row is not None:
+            self.status_row.setVisible(not on)  # Build says it once, in the line at the foot
+        if self.tail is not None:
+            self.settle_tail()
+        checklist = getattr(self.status_row, "checklist", None)
+        if checklist is not None:
+            checklist.quiet = on
+            # A to-do list reads as one object: a hairline box, as in the reference tools.
+            checklist.setObjectName("RunSteps" if on else "")
+            checklist.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, on)
+            checklist.column.setContentsMargins(*((12, 10, 12, 10) if on else (0, 0, 0, 0)))
+            checklist.style().unpolish(checklist)
+            checklist.style().polish(checklist)
+            for icon in checklist.findChildren(StepIcon):
+                icon.quiet = on
+                icon.update()
+            checklist.sync_timer()
+
     def clear(self):
         self.timeline.reset()
         self.retired_updates = []
         self.personal_steps = None
+        self.typed, self.doing = {}, ""
         self.resolve_cards()
         self.scroll_timer.stop()
         if self.status_controls:
@@ -428,11 +487,14 @@ class AgentStream(QScrollArea):
         line = getattr(self.status_row, "working", None)
         if line is None:
             return
+        self.doing = ""
         parsed = tool_calls.parse(text)
         if parsed:
-            line.set_state(tool_calls.sentence(parsed), parsed[0])
+            self.doing = tool_calls.sentence(parsed)
+            line.set_state(self.doing, parsed[0])
         elif text.startswith("Running:"):
-            line.set_state("Running a command")
+            self.doing = "Running a command"
+            line.set_state(self.doing)
         elif text.startswith("$ "):
             line.set_state("Working")
 
@@ -444,22 +506,36 @@ class AgentStream(QScrollArea):
         if kind == "terminal":
             row.checklist.inspect_output(key, "Terminal", text)
         elif kind == "message":
-            if not hasattr(row, "partial"):
-                row.partial = QLabel()
-                row.partial.setTextFormat(Qt.TextFormat.PlainText)
-                row.partial.setWordWrap(True)
-                row.column.addWidget(row.partial)
-            row.partial_key = key
-            row.partial.setText(text)
-            row.partial.show()
+            typed = self.typed.get(key)
+            if typed not in self.rows:
+                last = next((r for r in reversed(self.rows) if isinstance(r, UpdateRow)), None)
+                typed = self.typed[key] = UpdateRow("", first=last is None)
+                self.fit_update(typed)
+                typed.type_out(text)
+                self.add_row(typed)
+                if last is not None:
+                    last.live = False
+                    last.set_older()
+            else:
+                typed.type_out(text)
             self.changed.emit()
-        elif kind == "end" and getattr(row, "partial_key", None) == key:
-            row.partial.hide()
-            self.changed.emit()
+
+    def fit_update(self, row):
+        """Build has no avatar column, so its words start at the edge."""
+        if self.quiet:
+            margins = row.layout().contentsMargins()
+            margins.setLeft(0)
+            row.layout().setContentsMargins(margins)
 
     def add_event(self, text):
         self.timeline.event(text)
         self.show_working(text)
+        try:
+            self.record_event(text)
+        finally:
+            self.sync_now()
+
+    def record_event(self, text):
         if tool_calls.parse(text):
             return  # the line beside the name says it; the task list stays about steps
         checklist = getattr(self.status_row, "checklist", None)
@@ -591,6 +667,7 @@ class AgentStream(QScrollArea):
         """A short update from the agent, kept in order. A repeat of the last one is skipped."""
         last = next((row for row in reversed(self.rows) if isinstance(row, UpdateRow)), None)
         if last is not None and last.text() == text:
+            last.live = False
             return
         self.fold_decided_approvals()  # approvals decided before this update become one line
         checklist = getattr(self.status_row, "checklist", None)
@@ -598,6 +675,13 @@ class AgentStream(QScrollArea):
             # During the building itself, an update reports finished work: move to the next
             # written step. Before the work starts, or on its last step, nothing moves.
             checklist.advance_work()
+            self.sync_now()
+        opening = " ".join(re.sub(r"[*`]", "", text).split())[:24]
+        if last is not None and last.live:
+            typed = " ".join(re.sub(r"[*`]", "", last.text()).split())
+            if typed.startswith(opening):
+                last.live = False  # it was typed out here already, so it stays as it is
+                return
         follows_an_update = bool(self.rows) and isinstance(self.rows[-1], UpdateRow)
         self.add_row(UpdateRow(text, first=not follows_an_update))
         if last is not None:
@@ -692,9 +776,12 @@ class AgentStream(QScrollArea):
             if self.personal_steps:
                 self.status_row.checklist.personalize(*self.personal_steps)
             self.add_row(self.status_row)
+            self.status_row.setVisible(not self.quiet)
+            self.sync_now()
         else:
             self.status_row.summary = text
             self.status_row.checklist.observe(text)
+            self.sync_now()
 
     def show_tail(self):
         """Four dots under the latest thing the agent said, in line with its text."""
@@ -704,10 +791,45 @@ class AgentStream(QScrollArea):
             line.setContentsMargins(76, 0, 0, 2)  # the text column: padding, avatar, gap
             self.tail.dots = FourDots()
             line.addWidget(self.tail.dots)
+            self.tail.spot = LivingSpot()
+            line.addWidget(self.tail.spot)
+            self.tail.now = WorkingLine("Working")
+            line.addWidget(self.tail.now)
+            self.tail.clock = AgentClock()
+            line.addWidget(self.tail.clock)
             line.addStretch()
             self.layout.addWidget(self.tail)
         self.tail.show()
+        self.settle_tail()
         return self.tail.dots
+
+    def settle_tail(self):
+        """Build ends with the living spot. A chat reply keeps its four dots."""
+        self.tail.dots.setVisible(not self.quiet)
+        self.tail.spot.setVisible(self.quiet)
+        self.tail.now.setVisible(self.quiet)
+        source = self.status_controls and self.status_controls.findChild(AgentClock)
+        if source and source.started is not None:
+            self.tail.clock.started = source.started  # one clock, from when it was sent
+        self.tail.clock.set_active(self.quiet)
+        self.sync_now()
+        margins = (0, 6, 0, 6) if self.quiet else (76, 0, 0, 2)
+        self.tail.layout().setContentsMargins(*margins)
+
+    doing = ""
+
+    def sync_now(self):
+        """The live line at the foot of a build: the command or tool in use, else the step."""
+        if self.tail is None:
+            return
+        checklist = getattr(self.status_row, "checklist", None)
+        step = checklist.current() if checklist is not None else None
+        words = "Working"
+        if step is not None:
+            words = "Making changes" if step["key"] == "build" else step["label"]
+        words = self.doing or words
+        if self.tail.now.text != words:
+            self.tail.now.set_state(words)
 
     def hide_tail(self):
         if self.tail is not None:
@@ -722,7 +844,7 @@ class AgentStream(QScrollArea):
 
     def collect_updates(self):
         """Keep what the agent said so far, so the finished answer can fold it away."""
-        said = [row.text() for row in self.rows if isinstance(row, UpdateRow)]
+        said = [row.text() for row in self.rows if isinstance(row, UpdateRow) and not row.live]
         if said:
             self.retired_updates = said
 
@@ -760,8 +882,8 @@ class AgentStream(QScrollArea):
         reply.step_summary = summary
         reply.column.insertWidget(1, summary)
 
-    def finish_with_result(self, text, *, file_summary=None):
-        self.timeline.finish("done")
+    def finish_with_result(self, text, *, file_summary=None, outcome="done"):
+        self.timeline.finish(outcome)
         self.resolve_cards()
         self.collect_updates()  # before the live rows are cleared away
         content = self.widget()

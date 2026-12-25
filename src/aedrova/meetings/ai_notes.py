@@ -57,7 +57,9 @@ def write_notes(service, workspace, transcript, cancelled=None, title=""):
         raise RuntimeError("Aedrova AI is not available in this build.")
     _, _, token, _ = service.realtime_credentials()
     managed = ManagedClient(origin, token)
-    access = managed.begin(workspace, "codex", str(uuid4()))
+    # Notes summarize the team's own meeting: a "context" run, which the service answers at
+    # Medium effort on its Balanced models (a plain reply run would stay at Low).
+    access = managed.begin(workspace, "codex", str(uuid4()), task_kind="context")
     try:
         result = reply(
             access,

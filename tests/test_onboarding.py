@@ -33,7 +33,7 @@ def test_the_tour_covers_the_parts_people_use_first():
     assert {
         "footer",
         "invite_teammates_button",
-        "ai_team_section",
+        "nav_bud_button",
         "channel_list",
         "composer",
         "composer.permissions",

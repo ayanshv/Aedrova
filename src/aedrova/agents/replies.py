@@ -3,11 +3,13 @@
 import asyncio
 import json
 import re
+import threading
+from contextlib import nullcontext
 
 import httpx
 
 from aedrova.agents import edge_safe, turns
-from aedrova.agents.runtime import HOSTED_TOOLS_REFUSED, BuildCancelled
+from aedrova.agents.runtime import SEARCH_REFUSALS, BuildCancelled
 
 
 def greeting_reply(question):
@@ -55,7 +57,10 @@ def wants_web(question):
     return bool(ADDRESS.search(text)) or bool(
         re.search(
             r"\b(?:search (?:the )?(?:web|internet|online)|look (?:it |this |that )?up online|"
-            r"on the (?:web|internet)|browse|google|latest news|news about|"
+            r"on the (?:web|internet)|browse|latest news|news about|"
+            # "google this", but not the products a Bud works in, such as a Google Doc.
+            r"google(?! (?:docs?|documents?|sheets?|spreadsheets?|slides?|presentations?|"
+            r"drive|files?|folders?|forms?|calendar|meet|workspace|accounts?)\b)|"
             r"current (?:price|news))\b",
             text,
             re.IGNORECASE,
@@ -121,6 +126,31 @@ def needs_sources(question):
     )
 
 
+RESEARCH = re.compile(
+    r"\b(?:research|investigat\w*|analy[sz]\w*|compar\w*|fact.check\w*|sources?|"
+    r"deep dive|in depth|audit\w*|evaluat\w*|github|supabase|figma|notion|linear|stripe|"
+    r"instagram|tiktok|vercel|slack|web|internet|online)\b",
+    re.IGNORECASE,
+)
+
+
+def reply_kind(question, *, sources, bud=False):
+    """How much a reply needs, decided without a model call.
+
+    general   conversation, explanations and drafting: no workspace reads, lowest effort.
+    context   questions about this team's chats, files or decisions: read the workspace.
+    research  explicit research, a connected app or a Bud: the strongest models.
+
+    This only picks the model tier and effort for the reply. It never decides whether
+    something is built, and an unclear question keeps its workspace evidence.
+    """
+    if not sources:
+        return "general"
+    if bud or RESEARCH.search(str(question)):
+        return "research"
+    return "context"
+
+
 RETRY_DELAYS = (1.0, 3.0)  # a passing server hiccup is retried quietly before anyone sees it
 
 
@@ -132,6 +162,49 @@ class _TurnTaken(Exception):
     """The run's one model request is in use (by the step checklist); try again shortly."""
 
 
+class _Loop:
+    """One event loop for every reply, so replies reuse one connection to the service.
+
+    A fresh connection costs a TCP and TLS handshake (about 165 ms to aedrova.com from a
+    home connection, measured 2026-12-14) before the first byte of every reply.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.loop = None
+        self.clients = {}
+
+    def run(self, coroutine):
+        with self.lock:
+            if self.loop is None or not self.thread.is_alive():
+                self.loop = asyncio.new_event_loop()
+                self.clients = {}
+                self.thread = threading.Thread(
+                    target=self.loop.run_forever, name="aedrova-replies", daemon=True
+                )
+                self.thread.start()
+            loop = self.loop
+        return asyncio.run_coroutine_threadsafe(coroutine, loop).result()
+
+    def client(self, timeout):
+        """A pooled client for the real transport. Tests that swap the client class get theirs."""
+        if httpx.AsyncClient is not _REAL_ASYNC_CLIENT:
+            return None
+        key = float(timeout)
+        if key not in self.clients:
+            self.clients[key] = httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout, connect=timeout),
+                trust_env=False,
+                follow_redirects=False,
+                limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=60),
+            )
+        return self.clients[key]
+
+
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_LOOP = _Loop()
+
+
 def reply(
     access,
     prompt,
@@ -140,30 +213,37 @@ def reply(
     *,
     timeout=90,
     web=False,
-    effort="low",
+    effort=None,
     wait_for_turn=True,
+    max_output_tokens=None,
 ):
     """No local process, tools, implicit retries or shared provider key.
 
     The gateway retains membership checks, reservations and conservative settlement.
     Poll cancellation even when the upstream connection is waiting for its first byte.
     The one retry is waiting for the run's turn (see turns); nothing was sent upstream then.
+
+    `effort` is only for helper calls that need less thought than the run's own setting (the
+    step checklist, choosing Bud tools). A reply leaves it out, so the service applies the
+    effort the person chose or the one Auto picked for this kind of request.
     """
-    turn = {"wait_for_turn": wait_for_turn}
+    options = {"wait_for_turn": wait_for_turn, "max_output_tokens": max_output_tokens}
     try:
-        return asyncio.run(_reply(access, prompt, cancelled, emit, timeout, web, effort, **turn))
+        return _LOOP.run(_reply(access, prompt, cancelled, emit, timeout, web, effort, **options))
     except RuntimeError as exc:
-        if not (web and str(exc).startswith(HOSTED_TOOLS_REFUSED)):
+        if not (web and str(exc).startswith(SEARCH_REFUSALS)):
             raise
         # The service has no web search: answer without it rather than not at all.
-        return asyncio.run(_reply(access, prompt, cancelled, emit, timeout, False, effort, **turn))
+        return _LOOP.run(_reply(access, prompt, cancelled, emit, timeout, False, effort, **options))
 
 
-def reply_request(access, prompt, web=False, effort="low"):
+def reply_request(access, prompt, web=False, effort=None, max_output_tokens=None):
     """The path and body for one reply. Search is added only when asked for."""
     capabilities = getattr(access, "capabilities", {})
     output_limit = access.limits.get("output_tokens", 4096)
     limit = output_limit if capabilities.get("quality_reply") else min(4096, output_limit)
+    if max_output_tokens:
+        limit = min(limit, max_output_tokens)
     language_instruction = (
         "Respond in the language of the current user question, including mixed-language "
         "questions. Preserve code, citations and proper names."
@@ -180,8 +260,9 @@ def reply_request(access, prompt, web=False, effort="low"):
             "tools": [{"type": "web_search"}] if web else [],
         }
         efforts = capabilities.get("reasoning_efforts")
-        if (efforts and effort in efforts) or (
-            efforts is None and access.model.startswith("gpt-5")
+        if effort and (
+            (efforts and effort in efforts)
+            or (efforts is None and access.model.startswith("gpt-5"))
         ):
             body["reasoning"] = {"effort": effort}
     elif access.provider == "claude_code":
@@ -229,13 +310,21 @@ def refusal_without_reason(status, raw, ray=""):
 
 
 async def _reply(
-    access, prompt, cancelled, emit, timeout, web=False, effort="low", wait_for_turn=True
+    access,
+    prompt,
+    cancelled,
+    emit,
+    timeout,
+    web=False,
+    effort=None,
+    wait_for_turn=True,
+    max_output_tokens=None,
 ):
     if cancelled.is_set():
         raise BuildCancelled()
     if len(prompt.encode()) > 240000:
         raise ValueError("This question has too much context. Try a narrower request.")
-    path, body = reply_request(access, prompt, web, effort)
+    path, body = reply_request(access, prompt, web, effort, max_output_tokens)
     give_up = asyncio.get_running_loop().time() + turns.WAIT_SECONDS
 
     emitted = []  # once words are on screen, a retry would repeat them
@@ -245,8 +334,11 @@ async def _reply(
         next_update = 0.0
         last_update_length = 0
         clock = asyncio.get_running_loop().time
+        shared = _LOOP.client(timeout) if asyncio.get_running_loop() is _LOOP.loop else None
         async with (
-            httpx.AsyncClient(
+            nullcontext(shared)
+            if shared is not None
+            else httpx.AsyncClient(
                 timeout=httpx.Timeout(timeout, connect=timeout),
                 trust_env=False,
                 follow_redirects=False,

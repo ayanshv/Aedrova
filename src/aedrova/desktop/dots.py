@@ -78,13 +78,13 @@ class DotSection(TeamSection):
         self.add_menu.popup(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     def show_personal(self, profile, user, workspace):
-        from aedrova.desktop.personal_bud import portrait
+        from aedrova.desktop.personal_bud import face
 
         self.personal_scope = (user, workspace)
         settings = profile["settings"]
         self.personal_chat.setText(settings["name"])
         self.personal_chat.setAccessibleName("My Bud · " + settings["name"])
-        self.personal_chat.setIcon(portrait(settings["character"], settings["color"]))
+        self.personal_chat.setIcon(face(settings["character"], settings["color"]))
         self.title.setText("Buds")
         self.personal_chat.show()
         self.legacy.setChecked(False)
@@ -111,7 +111,6 @@ class DotSection(TeamSection):
             self.personal_chat.setIcon(self.personal_icon)
             self.legacy.setChecked(False)
             self.legacy.hide()
-            self.personal_chat.hide()
             self.habitat.setVisible(bool(rows))
         else:
             self.title.setText("Buds")

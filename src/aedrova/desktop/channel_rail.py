@@ -1,12 +1,14 @@
 """The quiet right rail of a channel: what is running, what is pinned, files, who is here."""
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout
 from shiboken6 import isValid
+
+from aedrova.desktop.agent_runs import ACTIVE, STATUS, WAITING, short_task
 
 MIN_WINDOW_FOR_RAIL = 1180  # below this the conversation keeps the width instead
 
-PANELS = ("thread_panel", "review_panel", "session_pane", "browser_panel")
+PANELS = ("thread_panel", "review_panel", "browser_panel")
 
 
 def _open(panel):
@@ -52,6 +54,8 @@ class ChannelRail(QFrame):
         outer.addLayout(self.body)
         outer.addStretch(1)
         self._signature = None
+        self.has_content = False
+        self.changed = lambda: None  # set by install: show or hide the panel
         self.refresh()
         self.timer = QTimer(self)
         self.timer.setInterval(800)
@@ -71,7 +75,7 @@ class ChannelRail(QFrame):
 
     def heading(self, text):
         if self.body.count():
-            self.body.addSpacing(24)
+            self.body.addSpacing(32)
         self.body.addWidget(_line(text, "RailHeading", wrap=False))
         self.body.addSpacing(14)
 
@@ -86,47 +90,42 @@ class ChannelRail(QFrame):
         except (StopIteration, AttributeError, KeyError):
             return  # no open channel yet, or the workspace is being swapped
         messages = channel.messages
-        titles = dict(getattr(window, "session_titles", {}))
         pinned = [m for m in messages if m.pinned]
         files = [m for m in messages if m.attachment]
-        people = []
-        for message in messages:
-            if message.initials and message.author not in [p[1] for p in people]:
-                people.append((message.initials, message.author, message.tone))
+        authors = {m.author for m in messages if m.initials}
         pill = getattr(getattr(window, "top_tabs", None), "people", None)
         if pill is not None:
-            count = max(len(people), 1)
+            count = max(len(authors), 1)
             pill.setText(f"{count} {'person' if count == 1 else 'people'}")
+        agent_runs = getattr(window, "agent_runs", None)
+        runs = sorted(
+            agent_runs.rows() if agent_runs else [],
+            key=lambda r: r.get("updated", 0),
+            reverse=True,
+        )
+        live = [r for r in runs if r["state"] in ACTIVE + WAITING][:3]
+        done = [r for r in runs if r["state"] == "completed"][:3]
         signature = (
             channel.id,
-            tuple(titles.items()),
             tuple((m.id, m.body) for m in pinned),
             tuple((m.id, m.attachment) for m in files),
-            tuple(people),
+            tuple((r["id"], r["state"]) for r in live + done),
         )
         if signature == self._signature:
             return
         self._signature = signature
         self.clear()
-        self.heading("Working now")
-        if titles:
-            session, (title, source) = list(titles.items())[-1]
-            self.body.addWidget(_line(title, "RailTitle"))
-            self.muted(f"Agent · from # {source}")
-            open_button = QPushButton("Open session ›")
-            open_button.setObjectName("RailLink")
-            open_button.setFlat(True)
-            open_button.setCursor(Qt.CursorShape.PointingHandCursor)
-            open_button.clicked.connect(
-                lambda _=False, s=session, t=title, c=source: window.session_pane.open(
-                    s, t, window.session_contexts[s], c
-                )
-            )
-            self.body.addWidget(open_button, 0, Qt.AlignmentFlag.AlignLeft)
-        else:
-            self.muted("Nothing running. Hand a message to the agent.")
-        self.heading("Pinned")
+        self.has_content = bool(live or done or pinned or files)
+        if live:
+            self.heading("Working now")
+            for run in live:
+                self.run_link(run)
+        if done:
+            self.heading("Recent results")
+            for run in done:
+                self.run_link(run)
         if pinned:
+            self.heading("Pinned")
             latest = pinned[-1]
             self.body.addWidget(_line(latest.body, "RailTitle"))
             kind = "Decision" if latest.decision else "Pinned"
@@ -136,34 +135,28 @@ class ChannelRail(QFrame):
             if when == human_time(latest.time, clock_only=True):
                 when = "today"  # a time of day alone means it was today
             self.muted(f"{kind} · {latest.author}, {when}")
-        else:
-            self.muted("Pin a message to keep it here.")
-        self.heading("Files")
         if files:
+            self.heading("Files")
             for message in files[-4:]:
                 self.body.addWidget(_line(message.attachment, "RailTitle"))
-        else:
-            self.muted("Nothing shared yet.")
-        self.heading("In this channel")  # who has posted: the app has no presence to report
-        if people:
-            row = QHBoxLayout()
-            row.setSpacing(-6)
-            row.setContentsMargins(0, 0, 0, 6)
-            for initials, name, tone in people[:5]:
-                dot = QLabel(initials[:2])
-                dot.setObjectName("RailAvatar")
-                dot.setProperty("tone", tone % 4)
-                dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                dot.setFixedSize(24, 24)
-                dot.setToolTip(name)
-                row.addWidget(dot)
-            row.addStretch(1)
-            self.body.addLayout(row)
-            names = ", ".join(n for _, n, _ in people[:3])
-            extra = len(people) - 3
-            self.muted(names + (f" and {extra} more" if extra > 0 else ""))
-        else:
-            self.muted("Just you so far.")
+        self.changed()
+
+    def link(self, text):
+        item = QPushButton(text)
+        item.setObjectName("RailLink")
+        item.setFlat(True)
+        item.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.body.addWidget(item, 0, Qt.AlignmentFlag.AlignLeft)
+        return item
+
+    def run_link(self, run):
+        self.body.addWidget(_line(short_task(run["task"], 36), "RailTitle"))
+        self.muted(STATUS.get(run["state"], run["state"]))
+        action = "Review ›" if run["state"] in WAITING else "Open ›"
+        self.link(action).clicked.connect(
+            lambda _=False, r=run["id"]: self.window_ref.agent_runs.open_run(r)
+        )
+        self.body.addSpacing(10)
 
 
 def install(window, row):
@@ -181,7 +174,13 @@ def install(window, row):
             browser is not None and isValid(browser) and browser.isChecked()
         )
         roomy = window.width() >= MIN_WINDOW_FOR_RAIL
-        want = window.isVisible() and roomy and not busy and window.pages.currentIndex() == 0
+        want = (
+            window.isVisible()
+            and roomy
+            and not busy
+            and rail.has_content  # an empty panel gives its room back to the chat
+            and window.pages.currentIndex() == 0
+        )
         if want != rail.isVisibleTo(window):
             rail.setVisible(want)  # only on a change: a redundant call re-lays the chat out
             window.sync_pinned_banner()
@@ -197,6 +196,7 @@ def install(window, row):
             return False
 
     watcher = Watcher(window)
+    rail.changed = lambda: QTimer.singleShot(0, place)
     window.channel_rail_watcher = watcher
     window.installEventFilter(watcher)
     for name in PANELS:

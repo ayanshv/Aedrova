@@ -184,3 +184,29 @@ def test_session_end_forgets_same_task_document(pair, qtbot):
     f.navigation = lambda: setattr(f, "bud_document", None)
     w.stop()
     assert f.bud_document is None
+
+
+def test_call_signals_outlive_the_worker_until_delivered(qtbot):
+    """The worker thread must never hold the last reference to a main-thread signal object.
+
+    Otherwise Qt deletes it on the worker while its result still waits on the main thread,
+    and the app crashes as soon as anything looks at that event.
+    """
+    import gc
+
+    from PySide6.QtCore import QThreadPool
+    from shiboken6 import isValid
+
+    from aedrova.desktop.bud_task_view import Call
+    from aedrova.desktop.jobs import HOLDER
+
+    results = []
+    job = Call(lambda: 42)
+    job.signals.result.connect(results.append)
+    signals = job.signals
+    assert signals.parent() is HOLDER  # owned on the main thread, not by the worker
+    QThreadPool.globalInstance().start(job)
+    del job
+    gc.collect()
+    qtbot.waitUntil(lambda: results == [{"value": 42}], timeout=3000)
+    qtbot.waitUntil(lambda: not isValid(signals), timeout=1000)  # then cleaned up there

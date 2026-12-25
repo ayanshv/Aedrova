@@ -316,7 +316,7 @@ def test_other_turn_request_never_prompts_or_executes(tmp_path, monkeypatch):
     assert runner.run("codex", tmp_path, "test", plan=False) == "Finished"
 
 
-def test_auto_requests_human_for_unreviewed_command(qtbot, tmp_path, monkeypatch):
+def test_auto_requests_human_for_a_destructive_command(qtbot, tmp_path, monkeypatch):
     window, _ = setup(qtbot, tmp_path)
     window.settings.setValue("agent-permissions/u/w", "auto")
     dialog = BuildDialog(window)
@@ -326,7 +326,7 @@ def test_auto_requests_human_for_unreviewed_command(qtbot, tmp_path, monkeypatch
     dialog.job = SimpleNamespace(runner=LocalRunner(lambda _: None), permission_mode="auto")
     request = {
         "tool": "Bash",
-        "data": {"command": "python custom_script.py"},
+        "data": {"command": "rm custom_script.py"},
         "event": threading.Event(),
         "allow": False,
     }
@@ -372,7 +372,7 @@ def test_managed_approval_runtime_cannot_use_personal_auth(tmp_path, monkeypatch
         "import sys,json,os\nfrom pathlib import Path\n"
         "assert not (Path(os.environ['CODEX_HOME'])/'auth.json').exists()\n"
         "assert os.environ['AEDROVA_BUILD_TOKEN']=='synthetic-scoped-token'\n"
-        "assert any('https://staging.example/gateway/codex' in a for a in sys.argv)",
+        "assert any('http://127.0.0.1:' in a and '/gateway/codex' in a for a in sys.argv)",
     )
     binary.write_text(source)
     runner = LocalRunner(lambda _: None, timeout=5)

@@ -69,6 +69,8 @@ class RunLedger:
                 db.execute("ALTER TABLE runs ADD COLUMN planning TEXT NOT NULL DEFAULT ''")
             if "question" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN question TEXT NOT NULL DEFAULT ''")
+            if "requests" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN requests TEXT NOT NULL DEFAULT ''")
             if "resume" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN resume TEXT NOT NULL DEFAULT ''")
 
@@ -292,6 +294,20 @@ class RunLedger:
         value = [count, added, removed, [path for path, *_ in map(_row, files)]]
         with self.connect() as db:
             db.execute("UPDATE runs SET summary=? WHERE id=?", (json.dumps(value), run_id))
+
+    def set_requests(self, run_id, rows):
+        """What this build was asked for and by whom, on this computer only."""
+        from aedrova.agents.requests import keepable
+
+        with self.connect() as db:
+            db.execute(
+                "UPDATE runs SET requests=? WHERE id=?", (json.dumps(keepable(rows)), run_id)
+            )
+
+    def requests(self, run_id):
+        with self.connect() as db:
+            row = db.execute("SELECT requests FROM runs WHERE id=?", (run_id,)).fetchone()
+        return json.loads(row[0]) if row and row[0] else []
 
     def pause_user(self, user):
         with self.connect() as db:

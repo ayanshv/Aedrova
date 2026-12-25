@@ -50,6 +50,7 @@ from aedrova.desktop.dialogs import (
     inset_group,
     label,
 )
+from aedrova.desktop.jobs import owns_signals
 from aedrova.desktop.login_preview import (
     LoginPreview,
     LoginStage,
@@ -82,6 +83,7 @@ class ResultSignals(QObject):
     finished = Signal(object, bool)
 
 
+@owns_signals()
 class AccountJob(QRunnable):
     def __init__(self, operation):
         super().__init__()
@@ -449,7 +451,7 @@ class AccountDialog(AppDialog):
 
     def style_login_icons(self):
         dark = self.palette().color(QPalette.ColorRole.Window).lightness() < 128
-        ink = "#16181D" if dark else "#FFFFFF"
+        ink = "#FFFFFF"
         self.submit_arrow.color = QColor(ink)
         self.submit_arrow.update()
         self.email_toggle.setIcon(
@@ -1016,17 +1018,17 @@ class AccountDialog(AppDialog):
         account.addLayout(actions)
         account.addStretch(1)
         from aedrova.desktop.bud_connectors import open_connectors
-        from aedrova.desktop.dots import open_dots
+        from aedrova.desktop.personal_bud import open_personal
         from aedrova.desktop.product_memory import open_memory
 
         self.tool_rows = {}
         for key, title, detail, symbol, callback in (
             (
                 "buds",
-                "Buds",
-                "Configure specialized teammates, personality and authorized tools.",
+                "Your Bud",
+                "Change your Bud's look, name and how it works with you.",
                 "smile",
-                lambda: open_dots(self.workspace_window),
+                lambda: open_personal(self.workspace_window, edit=True),
             ),
             (
                 "integrations",

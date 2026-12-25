@@ -451,7 +451,7 @@ def test_the_build_reply_lists_the_checks_aedrova_saw(qtbot, tmp_path, monkeypat
     assert start_background_build(window, "Add hello")
     dialog = window.build_dialog
     qtbot.waitUntil(lambda: dialog.review_available, timeout=10000)
-    assert not dialog.successful_build and dialog.verification=="failed"
+    assert not dialog.successful_build and dialog.verification == "failed"
     text = dialog.response.toPlainText()
     assert "Built hello.py." in text
     # The reply is rendered Markdown, so the code marks are gone from its plain text.

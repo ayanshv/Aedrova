@@ -525,12 +525,12 @@ def navigate(window, destination: Destination):
         open_bud_chat(window, d.bud_id)
         return
     if d.build_id or d.view == "builds":
+        if d.build_id:
+            window.agent_runs.open_run(d.build_id)
+            return
         from aedrova.desktop.execution import execution_queue
 
-        try:
-            execution_queue(window).show_history(selected_run=d.build_id)
-        except TypeError:
-            execution_queue(window).show_history()
+        execution_queue(window).show_history()
         return
     if d.view == "invites":
         window.show_account()

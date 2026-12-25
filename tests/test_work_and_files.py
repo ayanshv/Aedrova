@@ -105,7 +105,7 @@ def test_another_persons_builds_are_never_listed(qtbot, tmp_path):
 def test_a_build_row_opens_that_build(qtbot, tmp_path, monkeypatch):
     window, queue = work(qtbot, tmp_path, ("Add hints", "completed", None))
     opened = []
-    monkeypatch.setattr(queue, "show_history", lambda **kw: opened.append(kw["selected_run"]))
+    monkeypatch.setattr(window.agent_runs, "open_run", opened.append)
 
     builds_shown(window)[0].click()
 

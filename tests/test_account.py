@@ -373,7 +373,6 @@ def test_join_invitation_ends_at_workspace_home(qtbot, tmp_path):
     assert widget.workspace_id() == "new"
 
 
-
 def test_reset_email_provider_failure_is_reported_as_delivery_error(qtbot, tmp_path, monkeypatch):
     from aedrova.identity.service import Connection
 

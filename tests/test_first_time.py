@@ -29,26 +29,6 @@ def shown(qtbot, tmp_path):
 
 
 # -- sidebar ------------------------------------------------------------------------
-def test_one_bud_control_offers_personal_and_workspace_setup(qtbot, tmp_path, monkeypatch):
-    opened = []
-    monkeypatch.setattr(
-        "aedrova.desktop.dots.open_dots", lambda window, *, new=False: opened.append(new)
-    )
-    window, _ = shown(qtbot, tmp_path)
-    section = window.ai_team_section
-    section.sync([], "w")
-
-    assert section.add_button.isVisible() and not section.habitat.isVisible()
-    assert section.personal_chat.isHidden() and section.legacy.isHidden()
-    section.add_button.click()
-    assert section.add_menu.isVisible()
-    personal, shared = section.add_menu.actions()
-    assert (personal.text(), shared.text()) == ("Personal Bud", "Workspace Bud")
-    shared.trigger()
-    section.add_menu.close()
-    assert opened == [True]
-
-
 def test_workspace_tools_follow_conversations(qtbot, tmp_path):
     window, _ = shown(qtbot, tmp_path)
     toggle = window.workspace_tools_toggle
@@ -61,7 +41,7 @@ def test_workspace_tools_follow_conversations(qtbot, tmp_path):
 
     # The design's sidebar has no build-queue or tools rows: they live in the account menu.
     assert not window.build_history.isVisible() and not toggle.isVisible()
-    assert top(window.ai_team_section) > top(window.dm_list)  # the mock: channels, people, Buds
+    assert window.ai_team_section.isHidden()  # one personal Bud, listed with the nav rows
     assert window.invite_teammates_button.isHidden()  # now in the workspace menu
     assert window.workspace_settings_button.isHidden()
     window.open_profile_menu()

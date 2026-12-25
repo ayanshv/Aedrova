@@ -60,9 +60,7 @@ class BrandWordmark(QWidget):
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
-        color = getattr(self, "ink", None) or self.palette().color(
-            QPalette.ColorRole.WindowText
-        )
+        color = getattr(self, "ink", None) or self.palette().color(QPalette.ColorRole.WindowText)
         top = (self.height() - self.canvas_height) / 2
         paint_brand_wordmark(painter, QRectF(0, top, self.width(), self.canvas_height), color)
 

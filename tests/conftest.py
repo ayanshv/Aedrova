@@ -47,3 +47,11 @@ def notifications_stay_in_the_test(monkeypatch, tmp_path_factory):
 
     folder = tmp_path_factory.mktemp("notifications")
     monkeypatch.setattr(notifications, "data_folder", lambda: folder)
+
+
+@pytest.fixture(autouse=True)
+def private_run_ledger(tmp_path, monkeypatch):
+    """Tests never touch the real list of open AI runs."""
+    from aedrova.agents import open_runs
+
+    monkeypatch.setattr(open_runs, "ledger_path", lambda: tmp_path / "open-runs.json")

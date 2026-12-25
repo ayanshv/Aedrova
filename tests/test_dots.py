@@ -371,12 +371,12 @@ def test_dot_working_state_uses_existing_chat_cancel_control(qtbot, tmp_path):
         workspace="w", runner=SimpleNamespace(cancel=lambda: cancelled.append(True))
     )
     window.agent_activity("w", "Analyzing: GitHub")
-    assert not window.stop_agent.isHidden()
+    assert window.composer.running
     window.cancel_agent()
     assert cancelled == [True]
     window.dot_query = None
     window.finish_agent_response("w", "Source analysis complete.")
-    assert window.stop_agent.isHidden()
+    assert not window.composer.running
     assert "Source analysis complete." in window.agent_feed.toPlainText()
 
 

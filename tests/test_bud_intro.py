@@ -673,6 +673,7 @@ def test_a_failed_reload_after_the_save_does_not_send_the_bud_back_to_naming(int
 
 def test_continuing_again_from_naming_updates_the_bud_it_just_saved(intro, monkeypatch):
     dialog, rows, saved, window, status, opened = intro
+
     def reload_finishes_without_listing(self, *args, **kwargs):
         callback, self.after_save = self.after_save, None
         if callback:

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -313,11 +314,44 @@ class IdentityService:
         finally:
             self._read_state.batch = previous
 
+    def gather(self, *reads):
+        """Run independent reads side by side and return their results in order.
+
+        Each still carries the user's JWT and runs under server RLS. The batch's one
+        sign-in check and its interrupt signal follow into the worker threads.
+        """
+        batch = getattr(self._read_state, "batch", None)
+
+        def run(read):
+            previous = getattr(self._read_state, "batch", None)
+            self._read_state.batch = batch
+            try:
+                return read()
+            finally:
+                self._read_state.batch = previous
+
+        if len(reads) < 2:
+            return [read() for read in reads]
+        getattr(self.client, "postgrest", None)  # build the shared client once, before threads
+        with ThreadPoolExecutor(max_workers=min(8, len(reads))) as pool:
+            futures = [pool.submit(run, read) for read in reads]
+            return [future.result() for future in futures]
+
     def _read(self, query):
         self._read_checkpoint()
         value = query.execute().data
         self._read_checkpoint()
         return value
+
+    def _signed_in_locally(self):
+        """This device holds a session for the same person. No network."""
+        self._read_checkpoint()
+        session = self.client.auth.get_session() if self.client and self.user else None
+        if session is None:
+            raise PermissionError("Session expired. Sign in again.")
+        owner = getattr(session, "user", None)
+        if owner is not None and str(owner.id) != str(self.user.id):
+            raise PermissionError("The signed-in account changed.")
 
     def _authenticated(self):
         self._read_checkpoint()
@@ -449,45 +483,80 @@ class IdentityService:
 
     def _snapshot(self):
         self._authenticated()
-        workspaces = self._read(self.client.rpc("list_my_workspaces", {"p_archived": False}))
-        hierarchy_available = True
-        for workspace in workspaces:
-            try:
-                context = self._read(
-                    self.client.rpc("space_billing_context", {"p_workspace": workspace["id"]})
+
+        def read(build):
+            return lambda: self._read(build())
+
+        def members_of(archived):
+            return read(lambda: self.client.rpc("list_my_workspaces", {"p_archived": archived}))
+
+        (
+            workspaces,
+            archived,
+            memberships,
+            channels,
+            invitations,
+            dots,
+            profile,
+            directory,
+            unread,
+            preferences,
+        ) = self.gather(
+            members_of(False),
+            members_of(True),
+            read(lambda: self.client.rpc("list_members", {})),
+            read(
+                lambda: (
+                    self.client.table("channels")
+                    .select("id,workspace_id,name,private,kind,dm_low,dm_high")
+                    .order("name")
                 )
-                workspace.update(context)
-            except Exception as error:
-                if getattr(error, "code", None) == "PGRST202":
-                    hierarchy_available = False
-                    break
-                if getattr(error, "code", None) == "42501":
-                    workspace["billing_unavailable"] = True
-                else:
-                    raise
-        archived = self._read(self.client.rpc("list_my_workspaces", {"p_archived": True}))
-        memberships = self._read(self.client.rpc("list_members", {}))
-        channels = self._read(
-            self.client.table("channels")
-            .select("id,workspace_id,name,private,kind,dm_low,dm_high")
-            .order("name")
-        )
-        invitations = self._read(
-            self.client.table("workspace_invitations").select(
-                "id,workspace_id,email,role,expires_at,accepted_at,revoked_at"
-            )
-        )
-        return {
-            "ai_teammates": [],
-            "dots": self.dots()["items"],
-            "user_profile": self.my_profile(),
-            "directory": self._read(self.client.rpc("team_directory", {})),
-            "unread": self._read(self.client.rpc("unread_counts", {})),
-            "agent_preferences": self._read(
-                self.client.table("workspace_agent_preferences").select(
+            ),
+            read(
+                lambda: self.client.table("workspace_invitations").select(
+                    "id,workspace_id,email,role,expires_at,accepted_at,revoked_at"
+                )
+            ),
+            lambda: self.dots()["items"],
+            self.my_profile,
+            read(lambda: self.client.rpc("team_directory", {})),
+            read(lambda: self.client.rpc("unread_counts", {})),
+            read(
+                lambda: self.client.table("workspace_agent_preferences").select(
                     "workspace_id,nickname,provider"
                 )
             ),
+        )
+
+        def billing(workspace):
+            def run():
+                try:
+                    return self._read(
+                        self.client.rpc("space_billing_context", {"p_workspace": workspace["id"]})
+                    )
+                except Exception as error:
+                    if getattr(error, "code", None) in {"PGRST202", "42501"}:
+                        return error
+                    raise
+
+            return run
+
+        hierarchy_available = True
+        contexts = self.gather(*(billing(workspace) for workspace in workspaces))
+        for workspace, context in zip(workspaces, contexts, strict=True):
+            if not isinstance(context, Exception):
+                workspace.update(context)
+            elif context.code == "PGRST202":
+                hierarchy_available = False
+            else:
+                workspace["billing_unavailable"] = True
+        return {
+            "ai_teammates": [],
+            "dots": dots,
+            "user_profile": profile,
+            "directory": directory,
+            "unread": unread,
+            "agent_preferences": preferences,
             "space_hierarchy_available": hierarchy_available,
             "workspaces": workspaces,
             "archived_workspaces": archived,
@@ -545,7 +614,12 @@ class IdentityService:
         }
         if name not in allowed:
             raise ValueError("Unsupported account operation")
-        self._authenticated()
+        if name == "send_message":
+            # The server checks the token and membership on this very request, so a
+            # separate sign-in round trip would only make sending twice as slow.
+            self._signed_in_locally()
+        else:
+            self._authenticated()
         return self.client.rpc(name, parameters).execute().data
 
     def slack_history(self, workspace, query, limit=20):
