@@ -154,6 +154,7 @@ class ChatPanel(AppDialog):
         super().__init__(owner.window)
         self.owner, self.section, self.channel = owner, section, channel
         self.empty_spot = None  # the Files tab adds one
+        self.asked_key = None  # the request this list is waiting for
         self.generation = 0
         self.setWindowTitle(
             {
@@ -216,8 +217,16 @@ class ChatPanel(AppDialog):
         self.finished.connect(lambda _: self.refresh_timer.stop())
         account = getattr(owner.window, "account_dialog", None)
         if account is not None:
-            account.operation_failed.connect(self.load_failed)
+            account.operation_failed.connect(self.request_failed)
         QTimer.singleShot(0, self.load)
+
+    def request_failed(self):
+        """Clear the list only when its own request failed, not a background sync or a send."""
+        if not isValid(self):
+            return
+        connected = self.owner.connected()
+        if connected and connected.failed_key == self.asked_key:
+            self.load_failed()
 
     def load_failed(self):
         if not isValid(self):
@@ -239,6 +248,7 @@ class ChatPanel(AppDialog):
         generation = self.generation
         self.notice.clear()
 
+        self.asked_key = self.owner.inventory_key(self.search.text(), self.section, self.channel)
         known = self.owner.known_inventory(self.search.text(), self.section, self.channel)
         cached = known or self.owner.local_inventory(self.search.text(), self.section, self.channel)
         if known is not None or any(cached.get(key) for key in ("messages", "channels", "people")):

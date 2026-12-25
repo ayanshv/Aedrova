@@ -186,6 +186,7 @@ class ConnectedDashboard(QObject):
         self.catchup = False
         self.unread_visit = None
         self.unread_message = ""
+        self.failed_key = None  # which queued request failed last; None for a sync
         self.realtime = None
         self.timer = QTimer(self)
         self.timer.setInterval(3000)
@@ -440,6 +441,7 @@ class ConnectedDashboard(QObject):
     def failed(self):
         from aedrova.desktop.loading import set_loading
 
+        self.failed_key = self.current_action[0] if self.current_action else None
         set_loading(self, self.window.message_stack, False)
         if not self.active:
             return

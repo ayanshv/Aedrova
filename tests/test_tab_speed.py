@@ -64,6 +64,39 @@ def test_a_second_visit_shows_at_once_then_refreshes(qtbot, tmp_path, monkeypatc
     assert any(key[2] == "files" or "files" in key for key, *_ in queued)  # and refreshing
 
 
+def files_shown(qtbot, window, queued):
+    window.collaboration.inventory("", "files", None, lambda data: None)
+    run(queued)
+    window._render_pages()
+    window.select_tab(3)
+    panel = window.pages.widget(3)
+    qtbot.waitUntil(lambda: panel.results.count() == 1)
+    return panel
+
+
+def test_another_request_failing_leaves_the_files_on_screen(qtbot, tmp_path, monkeypatch):
+    window, queued, _ = ready(qtbot, tmp_path, monkeypatch)
+    panel = files_shown(qtbot, window, queued)
+
+    window.connected.current_action = (("typing", "c"), None, None)
+    window.account_dialog.operation_failed.emit()
+
+    assert panel.results.count() == 1
+    assert "Could not refresh" not in panel.notice.text()
+
+
+def test_the_files_request_itself_failing_clears_the_list(qtbot, tmp_path, monkeypatch):
+    window, queued, _ = ready(qtbot, tmp_path, monkeypatch)
+    panel = files_shown(qtbot, window, queued)
+
+    key = next(key for key, *_ in queued if "files" in key)
+    window.connected.current_action = (key, None, None)
+    window.account_dialog.operation_failed.emit()
+
+    assert panel.results.count() == 0
+    assert "Could not refresh" in panel.notice.text()
+
+
 def test_opening_a_tab_goes_ahead_of_background_work(qtbot, tmp_path, monkeypatch):
     window, queued, _ = ready(qtbot, tmp_path, monkeypatch)
 

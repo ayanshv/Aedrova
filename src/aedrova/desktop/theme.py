@@ -61,7 +61,7 @@ LIGHT = Theme(
     "#F1F1F1",
     "#C72C02",
     "#AD2602",
-    "#E03202",
+    "#CC2D02",  # link text: the fill orange is 4.0:1 on grey rows, this is 4.7:1
 )
 DARK = Theme(
     "dark",
