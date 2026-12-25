@@ -514,6 +514,9 @@ def instructions(
     )
 
 
+EMPTY_TURN = "Incomplete run"  # Codex gave no error, only no answer
+
+
 class Incomplete(RuntimeError):
     """Codex stopped without finishing and gave no reason we recognise. Often a one-off."""
 
@@ -547,13 +550,17 @@ CONTINUE = (
 )
 
 
+FAILURE_FOLDER = Path.home() / ".aedrova"
+
+
 def remember_failure(message):
     """Keep the provider's last raw error on this computer only, so an unrecognised failure
     can be diagnosed. It never leaves the machine and is overwritten by the next failure."""
     try:
-        folder = Path.home() / ".aedrova"
-        folder.mkdir(mode=0o700, exist_ok=True)
-        (folder / "last-agent-failure.txt").write_text(str(message)[-8000:], encoding="utf-8")
+        FAILURE_FOLDER.mkdir(mode=0o700, exist_ok=True)
+        (FAILURE_FOLDER / "last-agent-failure.txt").write_text(
+            str(message)[-8000:], encoding="utf-8"
+        )
     except OSError:
         pass
 
@@ -784,11 +791,27 @@ def service_reason(message, token=""):
     inner = re.search(r'"(?:error|message)"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
     if inner:
         text = inner[1]
+    return (without_secrets(text, token) or "request refused") + f" (code {found[1]})."
+
+
+def without_secrets(text, token=""):
     if token:
         text = text.replace(token, "")
     text = re.sub(r"https?://\S+", "", text)
-    text = re.sub(r"[A-Za-z0-9_\-]{32,}", "", text).strip(" .{}")
-    return (text[:240] or "request refused") + f" (code {found[1]})."
+    return re.sub(r"[A-Za-z0-9_\-]{32,}", "", text).strip(" .{}")[:240]
+
+
+def relay_reason(relay, token=""):
+    """What the relay saw go wrong. Codex drops or rewrites some of the service's answers."""
+    from aedrova.security.credentials import credential_rules
+
+    seen = getattr(relay, "reason", None)
+    if not seen:
+        return ""
+    if credential_rules(seen.encode()):
+        return "its message was hidden because it contains a credential."
+    text = without_secrets(" ".join(seen.split()), token)
+    return text + "." if text else ""
 
 
 class LocalRunner:
@@ -809,6 +832,7 @@ class LocalRunner:
         self.browser = None  # how to reach the in-app browser's tool server, when it is on
         self.run_tools = None  # the same for running the app and looking at it, when it is on
         self.relay_url = None  # the local relay that lets included AI carry tool servers
+        self.relay = None  # that relay, which also knows why a request failed
         self.workspace_tools = None  # the project, workspace and checkpoint tool server
         self.egress = None  # Windows only: Aedrova's allowlist proxy for the agent's shell
         self.idle_timeout = IDLE_TIMEOUT
@@ -983,9 +1007,10 @@ class LocalRunner:
                 )
                 try:
                     self.relay_url = relay.start()
+                    self.relay = relay
                     return self._codex(project, prompt, plan=plan, managed_home=managed_home)
                 finally:
-                    self.relay_url = None
+                    self.relay_url = self.relay = None
                     relay.stop()
         return self._codex(project, prompt, plan=plan)
 
@@ -1289,17 +1314,21 @@ class LocalRunner:
                     "The agent’s reply was longer than the AI service allows, so it was cut "
                     "off. Partial work is retained for review. Ask it to carry on in smaller steps."
                 )
-            if not reason and "stream disconnected" in str(message):
+            dropped = not reason and "stream disconnected" in str(message)
+            reason = reason or relay_reason(self.relay, getattr(self.managed, "token", ""))
+            if dropped:
                 return Dropped(
                     "The connection to the AI service ended before the agent finished. "
-                    "Partial work is retained for review. Send it again to carry on."
+                    + (f"The service said: {reason} " if reason else "")
+                    + "Partial work is retained for review. Send it again to carry on."
                 )
             return RuntimeError(
                 "The included AI run did not complete. "
                 + (
                     "The service said: " + reason + " "
                     if reason
-                    else "Check your workspace plan, remaining allowance and connection in "
+                    else ("The model’s turn ended without a reply. " * (message == EMPTY_TURN))
+                    + "Check your workspace plan, remaining allowance and connection in "
                     "Settings. "
                 )
                 + "Partial work is retained for review."
