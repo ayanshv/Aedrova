@@ -802,6 +802,7 @@ class LocalRunner:
         # A durable session: Codex keeps the conversation in this home so a run can be resumed
         # after a quit, a crash or a time limit. None keeps the old throwaway, ephemeral session.
         self.session_home = None
+        self.retry_early_stop = False  # one more try even when the first attempt did nothing
         self.step_effort = None  # think less than the model's build setting on every step
         self.thread_id = None
         self.resume_thread = None
@@ -901,13 +902,14 @@ class LocalRunner:
                 if not isinstance(exc, (Incomplete, Dropped)):
                     raise
                 cut = isinstance(exc, CutOff)
+                once = cut or (self.retry_early_stop and isinstance(exc, Incomplete))
                 if (
                     self.cancelled.is_set()
                     or self.session_home is None  # only a kept session can be carried on
                     or not self.thread_id
                     or continues >= MAX_CONTINUES
                     # A cut-off reply leaves nothing behind, so it gets one more try regardless.
-                    or not (self.made_progress(marker) or (cut and not continues))
+                    or not (self.made_progress(marker) or (once and not continues))
                 ):
                     raise exc
                 continues += 1
@@ -923,7 +925,7 @@ class LocalRunner:
             if (
                 isinstance(exc, Incomplete)
                 and not self.cancelled.is_set()
-                and self.session_home is None
+                and (self.session_home is None or (self.retry_early_stop and not self.thread_id))
             ):
                 # Once, never a loop. The folder keeps any edits the first attempt made.
                 self.emit("Codex stopped early. Continuing where it left off…")
@@ -1028,7 +1030,15 @@ class LocalRunner:
         # Ask and Auto still prompt before every edit and untrusted command. The build copy
         # has to be writable, or an approved command fails anyway.
         command[2:2] = codex_permissions(project, plan=plan, run_dir=self.run_dir)
-        for feature in ("hooks", "plugins", "multi_agent", "multi_agent_v2", "apps", "browser_use"):
+        for feature in (
+            "hooks",
+            "plugins",
+            "multi_agent",
+            "multi_agent_v2",
+            "apps",
+            "browser_use",
+            "goals",  # a kept conversation would otherwise carry its tools on every step
+        ):
             command[2:2] = ["-c", "features." + feature + "=false"]
         # The router's models take only Aedrova's own tools and refuse a request offering search.
         routed = bool(self.managed and getattr(self.managed, "capabilities", {}).get("router"))
