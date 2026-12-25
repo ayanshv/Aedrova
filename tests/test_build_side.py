@@ -6,6 +6,8 @@ from PySide6.QtCore import QObject, Signal
 from test_build_on_this import ready
 from test_build_run_view import send
 
+from aedrova.desktop.appfilters import registry
+
 
 class Flow(QObject):
     state = Signal(str, object)
@@ -28,6 +30,12 @@ def running(qtbot, tmp_path, monkeypatch):
     page = send(window, qtbot, monkeypatch)
     qtbot.wait(50)
     return window, page
+
+
+def close_preview(window, qtbot):
+    """An open page keeps key tracking off for the whole app, so later tests would lose it."""
+    window.review_panel.clear_app()
+    qtbot.waitUntil(lambda: not registry.suspended)
 
 
 def test_the_panel_is_beside_the_run_before_anything_is_built(qtbot, tmp_path, monkeypatch):
@@ -54,6 +62,7 @@ def test_a_finished_build_previews_in_the_panel(qtbot, tmp_path, monkeypatch):
     assert panel.preview.maximumWidth() == 390
     side.phone.click()
     assert panel.preview.maximumWidth() > 1000
+    close_preview(window, qtbot)
 
 
 def test_the_chat_gets_its_review_panel_back(qtbot, tmp_path, monkeypatch):
@@ -80,6 +89,7 @@ def test_the_preview_loads_the_built_page(qtbot, tmp_path, monkeypatch):
     window.open_review_panel(studio(tmp_path), app_entry=tmp_path / "index.html")
     qtbot.waitUntil(lambda: window.review_panel.preview_view.loaded is not None, timeout=15000)
     assert window.review_panel.preview_view.loaded is True
+    close_preview(window, qtbot)
 
 
 def test_build_cards_are_lifted_by_shadow_not_outlined(qtbot, tmp_path, monkeypatch):
