@@ -705,6 +705,7 @@ class BuildJob(QRunnable):
                 plan=self.plan,
                 approved_plan=self.approved,
                 standalone=self.standalone or self.new_project,
+                evidence_included=self.plan,
             )
             if self.new_project:
                 from aedrova.agents import craft
@@ -869,6 +870,8 @@ class BuildJob(QRunnable):
                 prompt += WORKSPACE_TOOLS_BRIEF + (CHECKPOINT_BRIEF if not self.plan else "")
                 if self.workspace_buds and not (self.plan or self.bud or self.teammate):
                     prompt += BUD_TOOLS_BRIEF
+            if self.plan and not quick and not self.standalone:
+                prompt += new_project.planning_evidence(self.context, self.task, context_file)
             from aedrova.agents import requests
 
             claims = None
