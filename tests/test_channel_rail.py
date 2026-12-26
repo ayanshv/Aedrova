@@ -43,6 +43,9 @@ def test_rail_survives_a_window_with_no_valid_channel(qtbot, tmp_path):
 def test_rail_gives_the_width_back_in_a_narrow_window(qtbot, tmp_path):
     window, _ = setup(qtbot, tmp_path)
     window.show()
+    qtbot.waitUntil(lambda: bool(window.channel.messages), timeout=8000)
+    window.channel.messages[0].pinned = True  # an empty rail stays hidden at any width
+    window.channel_rail.refresh()
     window.resize(1000, 800)
     qtbot.waitUntil(lambda: not window.channel_rail.isVisible(), timeout=3000)
     window.resize(1400, 800)
