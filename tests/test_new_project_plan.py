@@ -208,9 +208,10 @@ def test_the_plan_says_the_project_is_new(folder, monkeypatch, qtbot):
 
 
 def settings(monkeypatch, tmp_path, capabilities):
-    from aedrova.agents import codex_approvals
+    from aedrova.agents import codex_approvals, runtime
     from aedrova.agents.runtime import LocalRunner
 
+    monkeypatch.setattr(runtime, "executable", lambda name: name)  # nothing is started here
     seen = []
     monkeypatch.setattr(
         codex_approvals, "run", lambda runner, *a, command, **k: seen.extend(command) or "done"
