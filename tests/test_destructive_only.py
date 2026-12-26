@@ -77,6 +77,9 @@ def test_ask_mode_lets_reading_through_but_not_unfamiliar_programs(tmp_path):
     (tmp_path / "run" / "snapshot-info.json").write_text("{}")
     evidence = tmp_path / "run" / "workspace-context.jsonl"
     assert goes_ahead("ask", "Bash", zsh(f"ls -la && cat '{evidence}'"), project)
+    other = tmp_path / "other" / evidence.name
+    assert not goes_ahead("ask", "Bash", zsh(f"cat '{other}'"), project)
+    assert not goes_ahead("ask", "Bash", zsh(f"cat '{evidence}' '{other}'"), project)
     for command in ("cat /etc/hosts", "node server.js", "sort -o app.py b", "rg --pre ./x a"):
         assert not goes_ahead("ask", "Bash", zsh(command), project)
 
