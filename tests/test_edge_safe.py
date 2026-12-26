@@ -72,3 +72,40 @@ def test_a_reply_sends_no_firewall_triggers_and_the_service_reads_it_unchanged(m
     raw = request.content.decode()
     assert "; DROP" not in raw and "../" not in raw
     assert prompt in json.loads(raw)["input"]
+
+
+# A real build ended here: Ctrl+D in a terminal draws two backspaces, and the service refuses
+# text that holds one.
+TERMINAL = "calc > ^D\b\b\r\nCalculator closed.\r\n"
+
+
+def test_control_characters_are_spelled_out_in_the_copy_that_is_sent():
+    step = {"type": "function_call_output", "call_id": "c1", "output": TERMINAL}
+    body = {"input": [step], "tools": []}
+    sent = json.loads(edge_safe.encode(body))
+    assert sent["input"][0]["output"] == "calc > ^D^H^H\r\nCalculator closed.\r\n"
+    assert step["output"] == TERMINAL  # the app's own record keeps what the terminal said
+
+
+@pytest.mark.parametrize("code", [c for c in range(32) if chr(c) not in "\t\n\r"])
+def test_no_control_character_is_sent_and_none_is_lost(code):
+    sent = json.loads(edge_safe.encode({"output": f"a{chr(code)}b"}))
+    assert sent["output"] == f"a^{chr(code + 64)}b"
+
+
+def test_a_backspace_never_erases_or_joins_text():
+    assert json.loads(edge_safe.encode("key-ab\bcd")) == "key-ab^Hcd"
+
+
+def test_half_a_character_is_replaced_and_a_whole_one_is_kept():
+    assert json.loads(edge_safe.encode(["\ud83d", "\ud83d\ude00", "😀 é\t✓"])) == [
+        "\ufffd",
+        "😀",
+        "😀 é\t✓",
+    ]
+
+
+def test_tool_arguments_stay_valid_json():
+    arguments = json.dumps({"session_id": 1, "chars": "\u0004"})
+    sent = json.loads(edge_safe.encode({"arguments": arguments}))["arguments"]
+    assert json.loads(sent) == {"session_id": 1, "chars": "\u0004"}
