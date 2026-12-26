@@ -34,7 +34,8 @@ def browser(qtbot, request):
     modes = {"mode": "full"}
     controller = BrowserController(panel, mode=lambda: modes["mode"])
     panel.page.allow_html = True
-    panel.page.setHtml(PAGE, QUrl("https://example.com/"))
+    with qtbot.waitSignal(panel.page.loadFinished, timeout=20000, check_params_cb=bool):
+        panel.page.setHtml(PAGE, QUrl("https://example.com/"))
     qtbot.waitUntil(lambda: panel.page.title() == "Docs", timeout=20000)
     return panel, controller, modes
 
