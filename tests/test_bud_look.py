@@ -2,7 +2,7 @@
 
 import sys
 
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 from test_bud_shell import open_mine
 
@@ -44,7 +44,7 @@ def test_selected_text_uses_the_mac_highlight():
     QApplication.instance() or QApplication([])
     for tokens in (theme.LIGHT, theme.DARK):
         colour, _ = theme.selection(tokens)
-        assert theme.palette(tokens).color(QPalette.ColorRole.Highlight).name() == colour
+        assert theme.palette(tokens).color(QPalette.ColorRole.Highlight) == QColor(colour)
         assert f"selection-background-color: {colour}" in theme.stylesheet(tokens)
         if sys.platform == "darwin":
             assert colour != tokens.accent_bg

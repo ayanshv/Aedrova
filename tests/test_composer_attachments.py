@@ -46,7 +46,7 @@ def test_pasted_long_text_becomes_a_markdown_card(qtbot):
     [(card, _)] = composer.attachment_drafts
     assert card.objectName() == "AttachmentTextCard"
     assert card.path.suffix == ".md"
-    assert card.path.read_text() == LONG
+    assert card.path.read_text(encoding="utf-8") == LONG
     assert card.title.text().startswith("# Aedrova")
     assert card.title.text().endswith("…")
     assert card.reveal.text() == "Show in text field ›"
@@ -65,7 +65,7 @@ def test_typing_past_the_limit_moves_the_text_into_a_card(qtbot):
     composer.editor.setPlainText(LONG)
     assert composer.editor.toPlainText() == ""
     [(card, _)] = composer.attachment_drafts
-    assert card.path.read_text() == LONG
+    assert card.path.read_text(encoding="utf-8") == LONG
 
 
 def test_long_text_card_can_return_to_the_field_or_be_removed(qtbot):

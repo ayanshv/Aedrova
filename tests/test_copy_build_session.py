@@ -2,11 +2,12 @@
 
 import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from aedrova.agents import repair
+from aedrova.agents import repair, windows_sandbox
 from aedrova.agents.checkout import prepare
 from aedrova.agents.context import WorkspaceContext
 from aedrova.agents.ledger import RunLedger
@@ -15,11 +16,13 @@ from aedrova.desktop.builds import BuildJob
 
 RECORD = json.dumps({"channel": "c", "name": "general", "private": False})
 THREAD = "thread-12345678"
+ROLLOUT = Path("sessions") / "2026" / "12" / "03" / f"rollout-{THREAD}.jsonl"
 
 
 @pytest.fixture
 def copy_build(tmp_path, monkeypatch, qtbot):
     """A build phase in a copy, with only the agent process replaced."""
+    monkeypatch.setattr(windows_sandbox, "state_folder", lambda: tmp_path / "codex-runtime")
     source = tmp_path / "project"
     source.mkdir()
     (source / "a.txt").write_text("one\n")
@@ -44,8 +47,8 @@ def copy_build(tmp_path, monkeypatch, qtbot):
             home = self.session_home
             seen.append(SimpleNamespace(prompt=prompt, home=home, resume=self.resume_thread))
             if home is not None:
-                home.mkdir(parents=True, exist_ok=True)
-                (home / "conversation.jsonl").write_text("private")
+                (home / ROLLOUT).parent.mkdir(parents=True, exist_ok=True)
+                (home / ROLLOUT).write_text("private")
                 self.started_thread(THREAD)
             return turns[len(seen) - 1](self, project)
 
@@ -102,7 +105,7 @@ def test_a_copys_conversation_is_deleted_however_the_build_ends(copy_build, endi
     turns = {"passed": fixed, "unverified": unverified, "failed": broken, "cancelled": cancelled}
     seen, result = copy_build.start([turns[ending]])
     assert result["ok"] is (ending in {"passed", "unverified"})
-    assert seen[0].home is not None and not (seen[0].home / "conversation.jsonl").exists()
+    assert seen[0].home is not None and not (seen[0].home / ROLLOUT).exists()
 
 
 def test_retry_after_a_copy_build_still_starts_afresh(copy_build):

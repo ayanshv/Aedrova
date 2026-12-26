@@ -127,6 +127,7 @@ STATUS = {
     "unknown": "Checks incomplete",
     "stale": "Files changed since checks ran",
     "passed": "Current checks passed",
+    "stopped": "Stopped early, after its checks passed",
 }
 
 
