@@ -597,6 +597,42 @@ class BuildJob(QRunnable):
                 return False
         return request["allow"]
 
+    def checked_work(self):
+        """What a stopped build leaves to review, when its checks passed on these exact files.
+
+        Anything less certain offers nothing, and nothing here changes the person's project.
+        """
+        if self.plan or not self.project or self.runner.cancelled.is_set():
+            return {}
+        if getattr(self.runner, "check_history_overflow", False) or any(
+            not item["resolved"] for item in self.assignments.values()
+        ):
+            return {}
+        from aedrova.agents import checks, context
+        from aedrova.delivery.files import make_review
+
+        try:
+            changed = changes(self.project)
+            if (
+                checks.assess(self.project, self.runner.command_results, bool(changed.strip()))
+                != "passed"
+            ):
+                return {}
+            if self.context_service:
+                context.revalidate(self.context_service, self.context, self.runner.cancelled.is_set)
+            summary = make_review(self.project).file_summary()
+            if not summary:
+                return {}
+            return {
+                "stopped_early": True,
+                "verification": "stopped",
+                "changes": changed,
+                "file_summary": summary,
+                "baseline": git(self.project, "rev-parse", "HEAD").strip(),
+            }
+        except Exception:  # noqa: BLE001 - the reason the build stopped must still be shown
+            return {}
+
     def run(self):
         context_file = None
         retention_lease = None
@@ -1069,6 +1105,8 @@ class BuildJob(QRunnable):
         except (ValueError, TimeoutError, RuntimeError, PermissionError) as exc:
             text = readable_error(exc, str(exc))
             outcome = {"ok": False, "text": text, "project": self.project}
+            if not direct and not isinstance(exc, PermissionError):
+                outcome.update(self.checked_work())
         except Exception:
             outcome = {
                 "ok": False,
@@ -1163,7 +1201,7 @@ class BuildJob(QRunnable):
                 else "completed"
                 if outcome.get("ok") and outcome.get("verification") in (None, "passed")
                 else "needs_review"
-                if outcome.get("ok")
+                if outcome.get("ok") or outcome.get("stopped_early")
                 else "failed",
             )
         outcome["provider"] = self.provider
@@ -2198,7 +2236,15 @@ class BuildDialog(AppDialog):
             self.provider.blockSignals(False)
         cancelled = bool(self.job and self.job.runner.cancelled.is_set())
         if cancelled:
-            result = {**result, "ok": False, "text": "Cancelled. Review any partial local changes."}
+            result = {
+                "ok": False,
+                "text": "Cancelled. Review any partial local changes.",
+                **{
+                    key: value
+                    for key, value in result.items()
+                    if key not in ("ok", "text", "stopped_early", "verification")
+                },
+            }
         self.job = None
         if not plan:
             self.command_results = result.get("commands", [])
@@ -2222,6 +2268,7 @@ class BuildDialog(AppDialog):
             and not result["changes"].strip()
             and CHOICE_MARKER not in result["text"]
         )
+        stopped_early = bool(not plan and not result["ok"] and result.get("stopped_early"))
         from aedrova.agents.checks import STATUS
 
         self.verification = result.get("verification")
@@ -2290,6 +2337,10 @@ class BuildDialog(AppDialog):
             self.approved_plan = ""
             self.status.setText("Run stopped. See the details below.")
             self.window.agent_activity(self.workspace, "Needs attention · open to continue")
+            if stopped_early:
+                self.review_available = True
+                self.repository.setText(str(self.project))
+                self.status.setText(STATUS["stopped"] + ". Review the changes before using them.")
         self.set_busy(False)
         self.start_button.setText("Approve plan and build" if self.approved_plan else "Start build")
         analysis = bool(
@@ -2310,12 +2361,16 @@ class BuildDialog(AppDialog):
             QTimer.singleShot(0, lambda: self.continue_background(generation))
         else:
             self.background_run = False
-            summary = result.get("file_summary") if result["ok"] and not plan and not idle else None
+            summary = (
+                result.get("file_summary")
+                if (result["ok"] and not plan and not idle) or stopped_early
+                else None
+            )
             generation = self.generation
             queue, run_id = self.execution_queue, self.run_id
             if not result["ok"] and queue and run_id:
                 queue.ledger.set_problem(run_id, result["text"])
-            if self.verification and self.verification != "passed" and queue and run_id:
+            if self.verification not in (None, "", "passed", "stopped") and queue and run_id:
                 queue.ledger.set_problem(run_id, STATUS[self.verification])
             if idle and self.verification != "blocked" and queue and run_id:
                 queue.ledger.set_problem(
@@ -2337,6 +2392,12 @@ class BuildDialog(AppDialog):
             text = result["text"]
             if idle and self.verification != "blocked":
                 text += "\n\n**Nothing was built.** The agent replied without changing a file."
+            elif stopped_early:
+                text += (
+                    "\n\n**Stopped early.** The files were written and their checks passed before "
+                    "this happened, so you can review them. The work may be incomplete. "
+                    "Nothing has been applied to your project."
+                )
             elif result["ok"] and not plan:
                 if result.get("git_note"):
                     text += "\n\n" + result["git_note"]

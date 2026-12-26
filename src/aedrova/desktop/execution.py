@@ -134,7 +134,8 @@ class ExecutionQueue(QObject):
                 state = "needs_review"
             self.ledger.update(run_id, state, project=dialog.project, baseline=dialog.baseline)
             self.active = None
-            if state not in ("completed", "needs_review"):
+            stopped = getattr(dialog, "verification", None) == "stopped"
+            if stopped or state not in ("completed", "needs_review"):
                 self.ledger.pause_user(dialog.user)
                 if user == dialog.user:
                     self.window.notify("Build stopped. Waiting requests are paused in Builds.")
