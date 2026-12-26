@@ -148,7 +148,7 @@ def only_reads(command, project):
     from aedrova.agents.allow_rules import READERS, safe_paths, segments_of
     from aedrova.agents.runtime import context_path
 
-    evidence = str(context_path(Path(project).resolve()))
+    evidence = context_path(Path(project).resolve())
     steps = segments_of(command)
     if not steps:
         return False
@@ -159,7 +159,11 @@ def only_reads(command, project):
             return False
         if any(re.match(r"-o|--output|--pre\b|--hostname-bin", word) for word in words[1:]):
             return False  # the few reader options that write a file or start a program
-        rest = [w for w in words if not (w.startswith("/") and str(Path(w).resolve()) == evidence)]
+        # Match the run's own file on both drive-letter and POSIX paths.
+        rest = [
+            w for w in words
+            if not (Path(w) == evidence and Path(w).resolve() == evidence)
+        ]
         if not safe_paths(rest, project):
             return False
     return True

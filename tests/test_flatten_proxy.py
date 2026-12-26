@@ -229,3 +229,11 @@ def test_portable_patch_round_trip():
     assert restore_patch({"item": body["input"][0]})["item"] == call
     with pytest.raises(ValueError):
         restore_patch({"item": {"type": "function_call", "name": "apply_patch", "arguments": "{}"}})
+
+
+def test_terminal_output_with_backspaces_reaches_the_service_as_plain_text(proxy):
+    output = "calc > ^D\b\b\r\nCalculator closed.\r\n"
+    step = {"type": "function_call_output", "call_id": "c1", "output": output}
+    post(proxy, {"input": [step], "tools": []}).read()
+    assert Upstream.seen[0][2]["input"][0]["output"] == ("calc > ^D^H^H\r\nCalculator closed.\r\n")
+    assert b"\\b" not in Upstream.raw[0] and b"\\u0008" not in Upstream.raw[0]
