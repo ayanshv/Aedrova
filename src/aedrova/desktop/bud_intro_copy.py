@@ -55,8 +55,6 @@ _REASONS = {
     "google_sheets": "Reads the sheets you share with it",
     "search": "Looks things up and cites sources",
     "llm": "Uses your workspace AI access",
-    "instagram": "Reads your account's posts and insights",
-    "tiktok": "Reads your account's videos and insights",
 }
 
 
