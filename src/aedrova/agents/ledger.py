@@ -100,6 +100,10 @@ class RunLedger:
         """Caller owns the execution lock. Never automatically replay uncertain actions."""
         with self.connect() as db:
             db.execute(
+                "UPDATE runs SET problem=? WHERE state='running' AND problem=''",
+                ("Aedrova closed before this run finished.",),
+            )
+            db.execute(
                 "UPDATE runs SET state='interrupted', updated=? WHERE state='running'",
                 (time.time(),),
             )

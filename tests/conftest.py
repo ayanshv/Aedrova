@@ -55,3 +55,11 @@ def private_run_ledger(tmp_path, monkeypatch):
     from aedrova.agents import open_runs
 
     monkeypatch.setattr(open_runs, "ledger_path", lambda: tmp_path / "open-runs.json")
+
+
+@pytest.fixture(autouse=True)
+def private_failure_record(tmp_path_factory, monkeypatch):
+    """Tests never replace the real record of the last failed AI run on this computer."""
+    from aedrova.agents import runtime
+
+    monkeypatch.setattr(runtime, "FAILURE_FOLDER", tmp_path_factory.mktemp("failure"))

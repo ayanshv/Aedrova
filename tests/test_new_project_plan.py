@@ -233,6 +233,10 @@ def test_a_build_request_carries_no_personal_skills_or_repeated_rules(monkeypatc
     assert values["include_environment_context"] == "false"
 
 
+def test_a_kept_conversation_adds_no_goal_tools_to_every_step(monkeypatch, tmp_path):
+    assert settings(monkeypatch, tmp_path, {"router": True})["features.goals"] == "false"
+
+
 def test_search_is_never_offered_to_a_service_that_refuses_it(monkeypatch, tmp_path):
     assert settings(monkeypatch, tmp_path, {"router": True})["web_search"] == '"disabled"'
     assert settings(monkeypatch, tmp_path, {})["web_search"] == '"live"'

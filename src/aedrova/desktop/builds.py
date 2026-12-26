@@ -383,6 +383,7 @@ class BuildJob(QRunnable):
         self.standalone = False
         self.new_project = False  # building the plan of an empty folder: no code or chat to read
         self.new_project_model = ""  # the model that planned this new project, when Auto chose
+        self.copy_session = False  # this phase's conversation is deleted when the phase ends
         self.runner = LocalRunner(self.signals.progress.emit, self.permission)
         self.runner.live_item = self.signals.live.emit
 
@@ -555,6 +556,32 @@ class BuildJob(QRunnable):
             self.run_id, {**record, "thread": thread, "assignments": self.assignments}
         )
 
+    def keep_copy_session(self):
+        """Keep one conversation for a build in a project copy, only until this phase ends.
+
+        Without it every repair round, and every dropped connection, starts an agent that has
+        to be sent the whole brief and read every file again. A copy has no branch to come back
+        to, so nothing is recorded for Work history and the conversation is always deleted.
+        """
+        if self.bud or self.teammate:
+            return
+        if sys.platform == "win32":
+            from aedrova.agents.windows_sandbox import state_folder
+
+            self.runner.session_home = state_folder()
+        else:
+            self.runner.session_home = Path(tempfile.mkdtemp(prefix="aedrova-build-session-"))
+        self.runner.retry_early_stop = True
+        self.copy_session = True
+
+    def forget_copy_session(self):
+        from aedrova.agents.runtime import forget_session
+
+        try:
+            forget_session(self.runner.session_home, self.runner.thread_id)
+        except (OSError, ValueError):
+            pass  # no conversation was started, or Windows still holds its file
+
     def permission(self, tool, data):
         request = {"tool": tool, "data": data, "event": threading.Event(), "allow": False}
         self.signals.permission.emit(request)
@@ -678,6 +705,7 @@ class BuildJob(QRunnable):
                 plan=self.plan,
                 approved_plan=self.approved,
                 standalone=self.standalone or self.new_project,
+                evidence_included=self.plan,
             )
             if self.new_project:
                 from aedrova.agents import craft
@@ -799,6 +827,8 @@ class BuildJob(QRunnable):
             if direct and not self.plan and not self.resume:
                 branch_run = branch.start(self.project, self.task)
                 self.keep_session(branch_run)
+            if not direct and not self.plan and not self.resume:
+                self.keep_copy_session()
             if direct and not self.plan:
                 self.branch_name = branch_run.branch
                 self.signals.progress.emit(f"Working on branch {branch_run.branch}")
@@ -840,6 +870,8 @@ class BuildJob(QRunnable):
                 prompt += WORKSPACE_TOOLS_BRIEF + (CHECKPOINT_BRIEF if not self.plan else "")
                 if self.workspace_buds and not (self.plan or self.bud or self.teammate):
                     prompt += BUD_TOOLS_BRIEF
+            if self.plan and not quick and not self.standalone:
+                prompt += new_project.planning_evidence(self.context, self.task, context_file)
             from aedrova.agents import requests
 
             claims = None
@@ -1078,6 +1110,9 @@ class BuildJob(QRunnable):
                         "check workspace usage before retrying."
                     )
                 self.runner.managed = None
+        if self.copy_session:
+            self.forget_copy_session()
+            self.runner.session_home = None
         home = self.runner.session_home
         if self.plan and home is not None and not outcome.get("question") and not self.resume:
             from aedrova.agents.runtime import forget_session

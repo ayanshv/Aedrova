@@ -14,6 +14,7 @@ from __future__ import annotations
 import http.client
 import http.server
 import json
+import re
 import threading
 import time
 from urllib.parse import urlsplit
@@ -87,11 +88,47 @@ def restore_names(value, names):
     return value
 
 
+def refusal(status, payload):
+    """Why the service refused a request: its own words, or only the code of an error page."""
+    try:
+        error = json.loads(payload).get("error")
+    except (ValueError, AttributeError):
+        error = None
+    if isinstance(error, dict):
+        error = error.get("message")
+    if not isinstance(error, str) or not error.strip():
+        error = "it answered with an error"
+    return f"{error.strip().rstrip('.')} (code {status})"
+
+
+def stream_problem(event):
+    """Why a streamed reply failed, or None. A model's own error text may repeat the request,
+    so only its code is kept. The service's messages are fixed sentences and are kept whole."""
+    kind = event.get("type")
+    response = event.get("response") if isinstance(event.get("response"), dict) else {}
+    if kind == "response.incomplete":
+        found, text = response.get("incomplete_details"), "the model stopped its reply early"
+        code = found.get("reason") if isinstance(found, dict) else None
+    elif kind in {"response.failed", "error"}:
+        found = response.get("error") if kind == "response.failed" else event.get("error") or event
+        text = "the model reported an error"
+        code = found.get("code") if isinstance(found, dict) else None
+    elif kind is None and isinstance(event.get("error"), dict):
+        text = event["error"].get("message")
+        return text if isinstance(text, str) and text.strip() else "it reported an error"
+    else:
+        return None
+    known = isinstance(code, str) and re.fullmatch(r"[a-z0-9_.-]{1,60}", code)
+    return f"{text} ({code})" if known else text
+
+
 class Relay(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"  # the reply ends when the connection closes, so streams work
 
     def do_POST(self):
         upstream = self.server.upstream
+        self.server.reason = None  # only ever about the latest request
+        answered = False
         try:
             raw = self.rfile.read(int(self.headers.get("content-length") or 0))
             self.patch = False
@@ -124,6 +161,7 @@ class Relay(http.server.BaseHTTPRequestHandler):
                 connection = connection_class(upstream.netloc, timeout=900)
                 connection.request("POST", self.path, body=raw, headers=headers)
                 response = connection.getresponse()
+                answered = True
                 if response.status != 403:
                     break
                 refused = response.read()
@@ -162,6 +200,8 @@ class Relay(http.server.BaseHTTPRequestHandler):
                 else:
                     # A refusal already read above passes through as it came.
                     payload = response.read() if refused is None else refused
+                    if response.status >= 400:
+                        self.server.reason = refusal(response.status, payload)
                     try:
                         obj = restore_names(json.loads(payload), names)
                         payload = json.dumps(restore_patch(obj) if self.patch else obj).encode()
@@ -175,6 +215,8 @@ class Relay(http.server.BaseHTTPRequestHandler):
             finally:
                 connection.close()
         except (OSError, http.client.HTTPException):
+            if not answered:
+                self.server.reason = "it could not be reached"
             self.close_connection = True  # Codex sees a dropped connection and reports it
 
     def trimmed(self, body, budget):
@@ -199,10 +241,16 @@ class Relay(http.server.BaseHTTPRequestHandler):
         return small
 
     def relay_events(self, response, names):
+        self.server.reason = "it closed the connection before the reply was complete"
         for line in response:
             if line.startswith(b"data:"):
                 try:
                     event = restore_names(json.loads(line[5:]), names)
+                    if isinstance(event, dict):
+                        if event.get("type") == "response.completed":
+                            self.server.reason = None
+                        else:
+                            self.server.reason = stream_problem(event) or self.server.reason
                     if self.patch:
                         restore_patch(event)
                     line = b"data: " + json.dumps(event).encode() + b"\n"
@@ -231,12 +279,18 @@ class FlattenProxy:
         self.server.daemon_threads = True
         self.server.upstream = parts
         self.server.portable = self.portable
+        self.server.reason = None
         self.server.budget = None  # set once the service refuses a request as too large
         self.server.shortened = None  # (a history as it was, the same history shortened)
         room = self.limit - context_fit.OVERHEAD if type(self.limit) is int else 0
         self.server.limit = room if room > 0 else None
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         return f"http://127.0.0.1:{self.server.server_port}{parts.path}"
+
+    @property
+    def reason(self):
+        """What went wrong with the latest request, in the service's words, or None."""
+        return self.server.reason if self.server else None
 
     def stop(self):
         if self.server:
